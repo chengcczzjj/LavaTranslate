@@ -1,8 +1,13 @@
 // 屏幕截图（node-screenshots：Windows DXGI/GDI、macOS CoreGraphics）与窗口区域枚举
 import { screen, type Display } from 'electron'
-import { Monitor, Window } from 'node-screenshots'
+import type { Monitor as MonitorType, Window as WindowType } from 'node-screenshots'
 import type { Rect } from '../shared/types'
 import { windowOnCapture } from './capture-geometry'
+
+let nsMod: typeof import('node-screenshots') | null = null
+function getScreenshots() {
+  return (nsMod ??= require('node-screenshots') as typeof import('node-screenshots'))
+}
 
 export interface DisplayCapture {
   display: Display
@@ -15,7 +20,8 @@ export interface DisplayCapture {
 }
 
 interface MonitorInfo {
-  m: Monitor
+  m: MonitorType
+  id: number
   x: number
   y: number
   w: number
@@ -24,30 +30,38 @@ interface MonitorInfo {
 
 /** 将截图显示器与 Electron 显示器对应：Windows 物理像素，macOS 点坐标 / CGDisplayID。 */
 function matchMonitors(displays: Display[]): Map<number, MonitorInfo> {
-  const monitors: MonitorInfo[] = Monitor.all().map((m) => ({ m, x: m.x(), y: m.y(), w: m.width(), h: m.height() }))
+  const { Monitor } = getScreenshots()
+  const mac = process.platform === 'darwin'
+  const monitors: MonitorInfo[] = Monitor.all().map((m) => ({
+    m,
+    id: mac ? m.id() : 0,
+    x: m.x(),
+    y: m.y(),
+    w: m.width(),
+    h: m.height()
+  }))
   const result = new Map<number, MonitorInfo>()
   const used = new Set<MonitorInfo>()
   for (const d of displays) {
-    const mac = process.platform === 'darwin'
-    const pw = Math.round(d.bounds.width * (mac ? 1 : d.scaleFactor))
-    const ph = Math.round(d.bounds.height * (mac ? 1 : d.scaleFactor))
-    // dipToScreenRect 只在 Windows 提供；Mac 上两边都使用 CoreGraphics 点坐标。
-    const phys = process.platform === 'win32' ? screen.dipToScreenRect(null, d.bounds) : d.bounds
     let best: MonitorInfo | null = null
-    let bestScore = Infinity
-    for (const mi of monitors) {
-      if (used.has(mi)) continue
-      // macOS 的 Electron display.id 与 CGDirectDisplayID 相同，优先按 ID 匹配。
-      if (mac && mi.m.id() === d.id) {
-        best = mi
-        break
-      }
-      const sizeDiff = Math.abs(mi.w - pw) + Math.abs(mi.h - ph)
-      const posDiff = Math.abs(mi.x - phys.x) + Math.abs(mi.y - phys.y)
-      const score = sizeDiff * 10 + posDiff
-      if (score < bestScore) {
-        bestScore = score
-        best = mi
+    if (mac) {
+      best = monitors.find((mi) => !used.has(mi) && mi.id === d.id) ?? null
+    }
+    if (!best) {
+      const pw = Math.round(d.bounds.width * (mac ? 1 : d.scaleFactor))
+      const ph = Math.round(d.bounds.height * (mac ? 1 : d.scaleFactor))
+      // dipToScreenRect 只在 Windows 提供；Mac 上两边都使用 CoreGraphics 点坐标。
+      const phys = process.platform === 'win32' ? screen.dipToScreenRect(null, d.bounds) : d.bounds
+      let bestScore = Infinity
+      for (const mi of monitors) {
+        if (used.has(mi)) continue
+        const sizeDiff = Math.abs(mi.w - pw) + Math.abs(mi.h - ph)
+        const posDiff = Math.abs(mi.x - phys.x) + Math.abs(mi.y - phys.y)
+        const score = sizeDiff * 10 + posDiff
+        if (score < bestScore) {
+          bestScore = score
+          best = mi
+        }
       }
     }
     if (best) {
@@ -59,26 +73,35 @@ function matchMonitors(displays: Display[]): Map<number, MonitorInfo> {
 }
 
 /** exclude：不参与窗口吸附的 Windows 句柄（按住空格穿透时，透明遮罩仍在最上面）。 */
-export async function captureAll(exclude: Set<number> = new Set()): Promise<DisplayCapture[]> {
+export async function captureAll(exclude: Set<number> = new Set(), skipWindows = false): Promise<DisplayCapture[]> {
+  const { Window } = getScreenshots()
   const displays = screen.getAllDisplays()
   const map = matchMonitors(displays)
-  // 窗口列表要在遮罩窗口显示之前取
+
+  // 先并行发起底层异步抓屏，利用等待 GPU/系统截图的间隙枚举窗口，隐藏 Window.all() 的同步耗时
+  const rawShots = displays.map((display) => {
+    const mi = map.get(display.id)
+    return mi ? { display, mi, shot: mi.m.captureImage() } : null
+  })
+
   let wins: { x: number; y: number; w: number; h: number }[] = []
-  try {
-    wins = Window.all()
-      .filter((w) => !w.isMinimized() && w.width() > 40 && w.height() > 24 && !exclude.has(w.id()))
-      // Mac 的 nativeWindowHandle 是 NSView 指针，不能当作 CGWindowID。
-      .filter((w) => process.platform !== 'darwin' || w.pid() !== process.pid)
-      .sort((a, b) => b.z() - a.z())
-      .map((w) => ({ x: w.x(), y: w.y(), w: w.width(), h: w.height() }))
-  } catch {
-    wins = []
+  if (!skipWindows) {
+    try {
+      wins = (Window.all() as WindowType[])
+        .filter((w) => !w.isMinimized() && w.width() > 40 && w.height() > 24 && !exclude.has(w.id()))
+        // Mac 的 nativeWindowHandle 是 NSView 指针，不能当作 CGWindowID。
+        .filter((w) => process.platform !== 'darwin' || w.pid() !== process.pid)
+        .map((w) => ({ z: w.z(), x: w.x(), y: w.y(), w: w.width(), h: w.height() }))
+        .sort((a, b) => b.z - a.z)
+    } catch {
+      wins = []
+    }
   }
 
-  const jobs = displays.map(async (display): Promise<DisplayCapture | null> => {
-    const mi = map.get(display.id)
-    if (!mi) return null
-    const img = await mi.m.captureImage()
+  const jobs = rawShots.map(async (entry): Promise<DisplayCapture | null> => {
+    if (!entry) return null
+    const { display, mi, shot } = entry
+    const img = await shot
     const rgba = await img.toRaw(true)
     const windows: Rect[] = []
     for (const w of wins) {
@@ -106,9 +129,19 @@ export function cropRgba(src: Buffer | Uint8Array, srcW: number, r: Rect): Uint8
   return out
 }
 
-/** RGBA → BGRA（Electron nativeImage 需要 BGRA） */
+/** RGBA → BGRA（Electron nativeImage 需要 BGRA；32 位字交换加速 3~4 倍） */
 export function rgbaToBgra(src: Uint8Array): Buffer {
   const out = Buffer.allocUnsafe(src.length)
+  if (src.byteOffset % 4 === 0 && out.byteOffset % 4 === 0 && src.byteLength % 4 === 0) {
+    const n = src.byteLength >>> 2
+    const s32 = new Uint32Array(src.buffer, src.byteOffset, n)
+    const d32 = new Uint32Array(out.buffer, out.byteOffset, n)
+    for (let i = 0; i < n; i++) {
+      const v = s32[i]
+      d32[i] = (((v & 0x00ff0000) >>> 16) | (v & 0x0000ff00) | ((v & 0x000000ff) << 16) | 0xff000000) >>> 0
+    }
+    return out
+  }
   for (let i = 0; i < src.length; i += 4) {
     out[i] = src[i + 2]
     out[i + 1] = src[i + 1]

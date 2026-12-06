@@ -18,7 +18,6 @@
   pointer-events: auto;
   cursor: pointer;
   border-radius: 3px;
-  will-change: opacity, filter;
 }
 
 /* 补丁边界由布局统一计算并裁去相邻文字，不用外扩阴影覆盖旁边的小字。 */
@@ -49,24 +48,27 @@
   position: absolute;
   border-radius: 4px;
   transform-origin: left center;
+  overflow: hidden;
+  background: rgba(255, 90, 31, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(255, 128, 82, 0.45);
+}
+
+.tl-skel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
   background: linear-gradient(
     100deg,
-    rgba(255, 90, 31, 0.1) 0%,
-    rgba(255, 90, 31, 0.1) 35%,
+    transparent 20%,
     rgba(255, 190, 150, 0.42) 50%,
-    rgba(255, 90, 31, 0.1) 65%,
-    rgba(255, 90, 31, 0.1) 100%
+    transparent 80%
   );
-  background-size: 300% 100%;
-  box-shadow: inset 0 0 0 1px rgba(255, 128, 82, 0.45);
+  transform: translate3d(-100%, 0, 0);
   animation: tl-shimmer 1.4s linear infinite;
 }
 
 @keyframes tl-shimmer {
-  from {
-    background-position: 100% 0;
-  }
   to {
-    background-position: -50% 0;
+    transform: translate3d(100%, 0, 0);
   }
 }

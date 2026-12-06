@@ -32,22 +32,43 @@ export function mostlyCjk(text: string) {
 
 // ------------------------------------------------------------------ 测量
 let ctx: CanvasRenderingContext2D | null = null
-const widthCache = new Map<string, number>()
+let lastFont = ''
+const CACHE_GEN_LIMIT = 12_000
+let hotWidthCache = new Map<string, number>()
+let warmWidthCache = new Map<string, number>()
 
 export function measure(font: string, s: string) {
+  if (!s) return 0
   const k = font + '\u0000' + s
-  let w = widthCache.get(k)
-  if (w === undefined) {
-    if (!ctx) ctx = document.createElement('canvas').getContext('2d')!
-    ctx.font = font
-    w = ctx.measureText(s).width
-    if (widthCache.size > 20000) widthCache.clear()
-    widthCache.set(k, w)
+  let w = hotWidthCache.get(k)
+  if (w !== undefined) return w
+  w = warmWidthCache.get(k)
+  if (w !== undefined) {
+    if (hotWidthCache.size >= CACHE_GEN_LIMIT) {
+      warmWidthCache = hotWidthCache
+      hotWidthCache = new Map()
+    }
+    hotWidthCache.set(k, w)
+    return w
   }
+  if (!ctx) ctx = document.createElement('canvas').getContext('2d')!
+  if (font !== lastFont) {
+    ctx.font = font
+    lastFont = font
+  }
+  w = ctx.measureText(s).width
+  if (hotWidthCache.size >= CACHE_GEN_LIMIT) {
+    warmWidthCache = hotWidthCache
+    hotWidthCache = new Map()
+  }
+  hotWidthCache.set(k, w)
   return w
 }
 
-export const fontOf = (weight: number, fs: number, family: string) => `${weight} ${fs}px ${family}`
+/** 量化字号到 0.25px 网格：Canvas 测量与 CSS 渲染使用完全一致的字号，且大幅提升跨段落字宽缓存命中率 */
+export const quantizeFs = (fs: number) => Math.round(fs * 4) / 4
+
+export const fontOf = (weight: number, fs: number, family: string) => `${weight} ${quantizeFs(fs)}px ${family}`
 
 // ------------------------------------------------------------------ 字号
 /**
@@ -70,6 +91,12 @@ export function scriptRatio(srcCjk: boolean, cjk: boolean) {
 // ------------------------------------------------------------------ 折行
 const NO_START = /^[，。、；：？！）」』”’》〉】〕…—,.;:!?)\]}%·]/
 const NO_END = /[（「『“‘《〈【〔([{]$/
+const GRAPHEME_SEG = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+const THAI_WORD_SEG = new Intl.Segmenter('th', { granularity: 'word' })
+
+export function segmentGraphemes(text: string): string[] {
+  return Array.from(GRAPHEME_SEG.segment(text), (s) => s.segment)
+}
 
 /** 切成不可再分的排版单元：方块字逐字、拉丁词整体（带后随空格），并处理避头尾 */
 export function tokenize(text: string): string[] {
@@ -104,43 +131,51 @@ export function breakLines(
   maxLines: number,
   wide: (unit: string, k: number) => Wide = () => 'break'
 ): string[] | null {
-  const us = [...units]
+  let us: string[] | null = null
   const lines: string[] = []
   let i = 0
-  while (i < us.length) {
+  const get = (idx: number) => (us ? us[idx] : units[idx])
+  const len = () => (us ? us.length : units.length)
+  const mutate = (idx: number, val: string) => {
+    if (!us) us = [...units]
+    us[idx] = val
+  }
+  while (i < len()) {
     const k = lines.length
     if (k >= maxLines) return null
     const w = widthOf(k)
     if (!(w > 0)) return null
     let line = ''
-    while (i < us.length) {
-      const next = line + us[i]
+    while (i < len()) {
+      const cur = get(i)
+      const next = line + cur
       if (measure(font, next.trimEnd()) <= w) {
         line = next
         i++
         continue
       }
       if (line) break
-      const how = wide(us[i], k)
+      const how = wide(cur, k)
       if (how === 'fail') return null
-      const word = us[i].trimEnd()
+      const word = cur.trimEnd()
       if (how === 'hyphen' && /^[A-Za-zÀ-ɏ]{6,}$/.test(word)) {
         // 两侧各至少留 3 个字母
         let n = 3
         if (measure(font, word.slice(0, n) + '-') > w) return null
         while (n < word.length - 3 && measure(font, word.slice(0, n + 1) + '-') <= w) n++
         line = word.slice(0, n) + '-'
-        us[i] = us[i].slice(n)
+        mutate(i, cur.slice(n))
       } else if (how === 'break' || how === 'hyphen') {
         let cut = ''
-        for (const { segment: ch } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(us[i])) {
+        for (const { segment: ch } of GRAPHEME_SEG.segment(cur)) {
           if (measure(font, cut + ch) > w) break
           cut += ch
         }
         if (!cut) return null
         line = cut
-        us[i] = us[i].slice(cut.length)
-        if (!us[i]) i++
+        const rest = cur.slice(cut.length)
+        mutate(i, rest)
+        if (!rest) i++
       }
       // 不允许在无上限的空行里一直跳过同一个单元。
       if (how === 'skip' && !Number.isFinite(maxLines)) return null
@@ -153,16 +188,25 @@ export function breakLines(
 
 /** Thai has dictionary word boundaries even without spaces. */
 function proseUnits(text: string, language: string): string[] {
-  let units = tokenize(text)
   if (/^th(?:-|$)/i.test(language)) {
-    units = []
-    for (const { segment } of new Intl.Segmenter('th', { granularity: 'word' }).segment(text)) {
+    const units: string[] = []
+    for (const { segment } of THAI_WORD_SEG.segment(text)) {
       const prev = units.at(-1)
       if (prev !== undefined && (NO_START.test(segment) || NO_END.test(prev) || !segment.trim())) units[units.length - 1] += segment
       else units.push(segment)
     }
+    return units
   }
-  return units
+  return tokenize(text)
+}
+
+/** Fast O(U) line-count probe matching wrapProse's exact feasibility & row count without running O(U^2) balancing DP. */
+export function countProseLines(
+  text: string, font: string, widthOf: (k: number) => number,
+  maxLines: number, language: string, emergency = false
+): number | null {
+  const greedy = breakLines(proseUnits(text, language), font, widthOf, maxLines, () => (emergency ? 'break' : 'fail'))
+  return greedy ? greedy.length : null
 }
 
 /** Keep the minimum column count that fits this font, then balance lengths.
@@ -175,11 +219,13 @@ export function wrapProse(
   const greedy = breakLines(units, font, widthOf, maxLines, () => emergency ? 'break' : 'fail')
   if (!greedy || greedy.length < 2 || emergency || units.length > 100 || greedy.length > 20) return greedy
   const count = greedy.length
-  const memo = new Map<string, { cost: number; rows: string[] } | null>()
+  const stride = count + 1
+  const seen = new Uint8Array((units.length + 1) * stride)
+  const memo = new Array<{ cost: number; rows: string[] } | null>((units.length + 1) * stride)
   const solve = (start: number, row: number): { cost: number; rows: string[] } | null => {
     if (row === count) return start === units.length ? { cost: 0, rows: [] } : null
-    const key = `${start}:${row}`
-    if (memo.has(key)) return memo.get(key)!
+    const idx = start * stride + row
+    if (seen[idx]) return memo[idx]
     const capacity = widthOf(row)
     let best: { cost: number; rows: string[] } | null = null, value = ''
     for (let end = start + 1; end <= units.length - (count - row - 1); end++) {
@@ -191,7 +237,8 @@ export function wrapProse(
       const cost = (1 - advance / capacity) ** 2 + tail.cost
       if (!best || cost < best.cost) best = { cost, rows: [value.trimEnd(), ...tail.rows] }
     }
-    memo.set(key, best)
+    seen[idx] = 1
+    memo[idx] = best
     return best
   }
   return solve(0, 0)?.rows ?? greedy
@@ -200,12 +247,17 @@ export function wrapProse(
 /** Keep whole words at the visible tail too; full text remains available to copy. */
 export function ellipsizeProse(text: string, font: string, widthOf: (k: number) => number, maxLines: number, language: string) {
   const units = proseUnits(text, language)
-  let lo = 0, hi = units.length
-  let best = wrapProse('…', font, widthOf, maxLines, language)
+  let lo = 0, hi = units.length, bestN = -1
   while (lo <= hi) {
     const n = (lo + hi) >> 1
-    const rows = wrapProse(units.slice(0, n).join('').trimEnd() + '…', font, widthOf, maxLines, language)
-    if (rows) { best = rows; lo = n + 1 } else hi = n - 1
+    const cand = units.slice(0, n).join('').trimEnd() + '…'
+    if (countProseLines(cand, font, widthOf, maxLines, language) !== null) {
+      bestN = n
+      lo = n + 1
+    } else {
+      hi = n - 1
+    }
   }
-  return best
+  if (bestN < 0) return wrapProse('…', font, widthOf, maxLines, language)
+  return wrapProse(units.slice(0, bestN).join('').trimEnd() + '…', font, widthOf, maxLines, language)
 }

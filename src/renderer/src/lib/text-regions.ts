@@ -4,6 +4,8 @@ import type { BlockColors, OcrLine, Rect } from '@shared/types'
  * remain relative to the selected image, in physical pixels, like OCR boxes.
  * A connected background separates bubbles even when their text is adjacent.
  * Original glyphs are ignored only AFTER their bubble has been identified. */
+let sharedQueue = new Int32Array(0)
+
 export function sampleTextRegions(
   pixels: Uint8Array, imageW: number, imageH: number,
   selection: Rect, lines: OcrLine[], colors: Record<number, BlockColors>
@@ -16,7 +18,9 @@ export function sampleTextRegions(
   if (width <= 0 || height <= 0) return
   const step = Math.max(1, Math.ceil(Math.sqrt(width * height / 350_000)))
   const cols = Math.ceil(width / step), rows = Math.ceil(height / step)
-  const queue = new Int32Array(cols * rows)
+  const cellCount = cols * rows
+  if (sharedQueue.length < cellCount) sharedQueue = new Int32Array(cellCount)
+  const queue = sharedQueue
   const maps = new Map<string, Int32Array>()
   const groups = new Map<number, { map: Int32Array; lines: OcrLine[]; touches: number }>()
   let regionId = 0
@@ -28,21 +32,26 @@ export function sampleTextRegions(
       return [0, 8, 16].every((shift) => Math.abs(((c >> shift) & 255) - ((value >> shift) & 255)) <= 12)
     }) ?? colors[line.id].bg
     let map = maps.get(bg)
-    if (!map) { map = new Int32Array(cols * rows); maps.set(bg, map) }
+    if (!map) { map = new Int32Array(cellCount); maps.set(bg, map) }
     const rgb = parseInt(bg.slice(1), 16)
     const red = rgb >> 16, green = (rgb >> 8) & 255, blue = rgb & 255
     const blank = (index: number) => {
-      if (map![index]) return map![index] > 0
-      const x0 = index % cols * step, y0 = Math.floor(index / cols) * step
+      const cached = map![index]
+      if (cached) return cached > 0
+      const x0 = (index % cols) * step, y0 = ((index / cols) | 0) * step
+      const yEnd = y0 + step < height ? y0 + step : height
+      const xEnd = x0 + step < width ? x0 + step : width
       // Test every pixel in a cell, so downsampling cannot jump across a thin
       // bubble outline or an illustration. Negative labels cache barriers.
-      for (let y = y0; y < Math.min(height, y0 + step); y++) {
-        for (let x = x0; x < Math.min(width, x0 + step); x++) {
-          const p = ((selection.y + y) * imageW + selection.x + x) * 4
-          if (Math.max(Math.abs(pixels[p] - red), Math.abs(pixels[p + 1] - green), Math.abs(pixels[p + 2] - blue)) > 24) {
-            map![index] = -1
-            return false
-          }
+      for (let y = y0; y < yEnd; y++) {
+        let p = ((selection.y + y) * imageW + selection.x + x0) * 4
+        for (let x = x0; x < xEnd; x++, p += 4) {
+          const dr = pixels[p] - red
+          if (dr > 24 || dr < -24) { map![index] = -1; return false }
+          const dg = pixels[p + 1] - green
+          if (dg > 24 || dg < -24) { map![index] = -1; return false }
+          const db = pixels[p + 2] - blue
+          if (db > 24 || db < -24) { map![index] = -1; return false }
         }
       }
       return true
@@ -67,16 +76,15 @@ export function sampleTextRegions(
       queue[0] = seed
       map[seed] = id
       while (head < tail) {
-        const p = queue[head++], x = p % cols, y = Math.floor(p / cols)
+        const p = queue[head++], x = p % cols, y = (p / cols) | 0
         if (!x) touches |= 1
         if (x === cols - 1) touches |= 2
         if (!y) touches |= 4
         if (y === rows - 1) touches |= 8
-        for (const next of [x > 0 ? p - 1 : -1, x < cols - 1 ? p + 1 : -1, y > 0 ? p - cols : -1, y < rows - 1 ? p + cols : -1]) {
-          if (next < 0 || map[next] || !blank(next)) continue
-          map[next] = id
-          queue[tail++] = next
-        }
+        if (x > 0) { const n = p - 1; if (!map[n] && blank(n)) { map[n] = id; queue[tail++] = n } }
+        if (x < cols - 1) { const n = p + 1; if (!map[n] && blank(n)) { map[n] = id; queue[tail++] = n } }
+        if (y > 0) { const n = p - cols; if (!map[n] && blank(n)) { map[n] = id; queue[tail++] = n } }
+        if (y < rows - 1) { const n = p + cols; if (!map[n] && blank(n)) { map[n] = id; queue[tail++] = n } }
       }
       groups.set(id, { map, lines: [], touches })
     }

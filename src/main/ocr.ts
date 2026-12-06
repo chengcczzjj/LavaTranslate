@@ -1,6 +1,6 @@
 // PP-OCRv6 (small) 文字检测 + 识别，基于 onnxruntime-node（优先 DirectML GPU）
 // 只做屏幕截图场景需要的部分：水平/竖排文字行，不做透视矫正
-import * as ort from 'onnxruntime-node'
+import type * as ortTypes from 'onnxruntime-node'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { OcrLine, Rect } from '../shared/types'
@@ -21,6 +21,14 @@ const CPU_MAX_PIXELS = 1_500_000
 const DET_PAD = 16 // 检测图四周留白（检测空间像素），防止贴边文字漏检
 const REC_H = 48
 const REC_MIN_W = 320
+/** 空闲 5 分钟无截图后自动释放 ORT 会话与内存池（数百 MB），下次按快捷键框选时后台重新预热 */
+const IDLE_RELEASE_MS = 5 * 60_000
+
+let ortLib: typeof ortTypes | null = null
+function getOrt(): typeof ortTypes {
+  // 懒加载原生绑定，避免开机自启或未截图时提前把 onnxruntime / DirectML 载入常驻内存
+  return (ortLib ??= require('onnxruntime-node') as typeof ortTypes)
+}
 
 // 归一化查表：Paddle 按 BGR 通道顺序做 (x/255 - mean) / std
 const DET_LUT = [0, 1, 2].map((c) => {
@@ -42,29 +50,82 @@ interface Box {
 }
 
 export class PaddleOcr {
-  private det!: ort.InferenceSession
-  private rec!: ort.InferenceSession
+  private det!: ortTypes.InferenceSession
+  private rec!: ortTypes.InferenceSession
   private dict: string[] = []
   private ready: Promise<void> | null = null
+  private initialized = false
+  private activeCount = 0
+  private idleTimer: ReturnType<typeof setTimeout> | null = null
+  /** 复用的前后处理缓冲区，消除每次截图高达上百 MB 的 TypedArray 分配与缺页中断；空闲时随会话一并释放 */
+  private detBuf: ArrayBuffer | null = null
+  private seenBuf: ArrayBuffer | null = null
+  private stackBuf: ArrayBuffer | null = null
+  private recBuf: ArrayBuffer | null = null
   /** 识别模型是否已在图里做了 ArgMax（scripts/patch-rec.py） */
   private recArgmax = false
   /** 实际使用的推理后端 */
-  provider: 'dml' | 'cpu' = 'cpu'
+  provider: 'dml' | 'cpu' = process.platform === 'win32' ? 'dml' : 'cpu'
   /** 最近一次识别各阶段耗时（ms） */
   timing: Record<string, number> = {}
 
   constructor(private modelDir: string) {}
 
+  /** 不触发模型加载与 GPU 预热的后端查询，供设置页展示 */
+  expectedProvider(): 'dml' | 'cpu' {
+    return this.provider
+  }
+
+  private clearIdleTimer() {
+    if (!this.idleTimer) return
+    if (typeof clearTimeout === 'function') clearTimeout(this.idleTimer)
+    this.idleTimer = null
+  }
+
+  private scheduleIdleRelease() {
+    this.clearIdleTimer()
+    if (typeof setTimeout !== 'function') return
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null
+      if (this.activeCount === 0) void this.release()
+    }, IDLE_RELEASE_MS)
+    this.idleTimer.unref?.()
+  }
+
+  async release(): Promise<void> {
+    this.clearIdleTimer()
+    if (this.activeCount > 0) return
+    this.detBuf = null
+    this.seenBuf = null
+    this.stackBuf = null
+    this.recBuf = null
+    if (!this.initialized) return
+    this.initialized = false
+    this.ready = null
+    const det = this.det as Partial<ortTypes.InferenceSession> | undefined
+    const rec = this.rec as Partial<ortTypes.InferenceSession> | undefined
+    await Promise.allSettled([det?.release?.(), rec?.release?.()])
+  }
+
   init(): Promise<void> {
+    this.clearIdleTimer()
     if (!this.ready) {
       this.ready = (async () => {
+        const ort = getOrt()
         // Windows 优先 DirectML（GPU）；macOS 用 ONNX Runtime CPU 后端。
         const create = async (ep: 'dml' | 'cpu') => {
-          const opts: ort.InferenceSession.SessionOptions = {
+          const opts: ortTypes.InferenceSession.SessionOptions = {
             graphOptimizationLevel: 'all',
             executionProviders: [ep],
+            executionMode: 'sequential',
+            enableMemPattern: ep !== 'dml',
             logSeverityLevel: 3,
-            ...(ep === 'cpu' ? { intraOpNumThreads: 4 } : {})
+            ...(ep === 'cpu'
+              ? {
+                  intraOpNumThreads: 4,
+                  extra: { session: { intra_op: { allow_spinning: '0' }, memory: { enable_memory_arena_shrinkage: 'cpu:0' } } }
+                }
+              : {})
           }
           return Promise.all([
             ort.InferenceSession.create(join(this.modelDir, 'det.onnx'), opts),
@@ -84,10 +145,12 @@ export class PaddleOcr {
           this.provider = 'cpu'
         }
         this.recArgmax = this.rec.outputNames.includes('best_idx')
-        const lines = readFileSync(join(this.modelDir, 'rec_dict.txt'), 'utf8').split(/\r?\n/)
-        if (lines[lines.length - 1] === '') lines.pop()
-        // CTC: 0 = blank, 1..N = 字典, N+1 = 空格
-        this.dict = ['', ...lines, ' ']
+        if (!this.dict.length) {
+          const lines = readFileSync(join(this.modelDir, 'rec_dict.txt'), 'utf8').split(/\r?\n/)
+          if (lines[lines.length - 1] === '') lines.pop()
+          // CTC: 0 = blank, 1..N = 字典, N+1 = 空格
+          this.dict = ['', ...lines, ' ']
+        }
         // 预热几种常见尺寸，GPU 首次遇到新形状需要编译
         const warm = (w: number, h: number) => {
           const d = new Uint8Array(w * h * 4).fill(255)
@@ -100,14 +163,44 @@ export class PaddleOcr {
           await warm(640, 360)
           await warm(1280, 720)
         }
-      })()
+        this.initialized = true
+        if (this.activeCount === 0) this.scheduleIdleRelease()
+      })().catch((err) => {
+        this.ready = null
+        throw err
+      })
     }
     return this.ready
   }
 
   async recognize(img: RgbaImage): Promise<OcrLine[]> {
-    await this.init()
-    return this.run(img)
+    this.clearIdleTimer()
+    this.activeCount++
+    try {
+      await this.init()
+      return await this.run(img)
+    } finally {
+      if (--this.activeCount === 0 && this.initialized) this.scheduleIdleRelease()
+    }
+  }
+
+  private allocF32(slot: 'detBuf' | 'recBuf', len: number): Float32Array {
+    const bytes = len * 4
+    if (!this[slot] || this[slot]!.byteLength < bytes) this[slot] = new ArrayBuffer(bytes)
+    return new Float32Array(this[slot]!, 0, len)
+  }
+
+  private allocSeen(len: number): Uint8Array {
+    if (!this.seenBuf || this.seenBuf.byteLength < len) this.seenBuf = new ArrayBuffer(len)
+    const out = new Uint8Array(this.seenBuf, 0, len)
+    out.fill(0)
+    return out
+  }
+
+  private allocStack(len: number): Int32Array {
+    const bytes = len * 4
+    if (!this.stackBuf || this.stackBuf.byteLength < bytes) this.stackBuf = new ArrayBuffer(bytes)
+    return new Int32Array(this.stackBuf, 0, len)
   }
 
   private async run(img: RgbaImage): Promise<OcrLine[]> {
@@ -118,7 +211,7 @@ export class PaddleOcr {
     const t1 = performance.now()
     const texts = await this.recognizeBoxes(img, boxes)
     this.timing.rec = performance.now() - t1
-    // 低置信度的行也保留位置，由 Claude 看图补全（例如 OCR 不支持的韩文）
+    // 低置信度的行也保留位置，由模型看图补全（例如 OCR 不支持的韩文）
     return boxes.map((b, i) => ({
       id: i + 1,
       text: texts[i].text,
@@ -132,6 +225,7 @@ export class PaddleOcr {
 
   // ---------------------------------------------------------------- 检测
   private async detect(img: RgbaImage): Promise<Box[]> {
+    const ort = getOrt()
     const { width: W, height: H, data } = img
     // 小图放大以提升细小文字的检出率；大图限制最长边
     let scale = Math.min(2, Math.max(1, 960 / Math.max(W, H)))
@@ -143,14 +237,24 @@ export class PaddleOcr {
     const dw = Math.ceil((cw + DET_PAD * 2) / 32) * 32
     const dh = Math.ceil((ch + DET_PAD * 2) / 32) * 32
     const plane = dw * dh
-    const input = new Float32Array(3 * plane)
+    const input = this.allocF32('detBuf', 3 * plane)
     const [lb, lg, lr] = DET_LUT
 
-    // 留白用边缘像素均值填充
+    // 只填充四周留白区域，避免先把整张 3*plane 写一遍再覆盖中间 96% 的像素
     const bg = borderMean(img)
-    input.fill(lb[bg[2]], 0, plane)
-    input.fill(lg[bg[1]], plane, 2 * plane)
-    input.fill(lr[bg[0]], 2 * plane, 3 * plane)
+    const fillPlanePads = (base: number, val: number) => {
+      input.fill(val, base, base + DET_PAD * dw)
+      input.fill(val, base + (DET_PAD + ch) * dw, base + dh * dw)
+      const rightStart = DET_PAD + cw
+      for (let y = DET_PAD; y < DET_PAD + ch; y++) {
+        const row = base + y * dw
+        input.fill(val, row, row + DET_PAD)
+        input.fill(val, row + rightStart, row + dw)
+      }
+    }
+    fillPlanePads(0, lb[bg[2]])
+    fillPlanePads(plane, lg[bg[1]])
+    fillPlanePads(2 * plane, lr[bg[0]])
 
     if (cw === W && ch === H) {
       for (let y = 0; y < H; y++) {
@@ -192,97 +296,102 @@ export class PaddleOcr {
     const res = await this.det.run({ x: new ort.Tensor('float32', input, [1, 3, dh, dw]) })
     const prob = res[this.det.outputNames[0]].data as Float32Array
 
-    // 积分图，用于 O(1) 求框内平均概率
-    const iw = dw + 1
-    const integ = new Float64Array(iw * (dh + 1))
-    for (let y = 0; y < dh; y++) {
-      let row = 0
-      const o = y * dw
-      const a = y * iw
-      const b = (y + 1) * iw
-      for (let x = 0; x < dw; x++) {
-        row += prob[o + x]
-        integ[b + x + 1] = integ[a + x + 1] + row
-      }
-    }
-
-    // 8 邻域连通域
-    const seen = new Uint8Array(plane)
-    const stack = new Int32Array(plane)
+    // 8 邻域连通域（先判 prob 阈值再读 seen；坐标打包为 (py << 16) | px 省去内层除法取模；直接对候选框求和省去 47MB Float64 积分图）
+    const seen = this.allocSeen(plane)
+    const stack = this.allocStack(plane)
     const boxes: Box[] = []
-    for (let start = 0; start < plane; start++) {
-      if (seen[start] || prob[start] <= DET_THRESH) continue
-      let sp = 0
-      stack[sp++] = start
-      seen[start] = 1
-      let minX = dw, minY = dh, maxX = 0, maxY = 0, area = 0
-      while (sp) {
-        const p = stack[--sp]
-        const px = p % dw
-        const py = (p - px) / dw
-        area++
-        if (px < minX) minX = px
-        if (px > maxX) maxX = px
-        if (py < minY) minY = py
-        if (py > maxY) maxY = py
-        const yA = py > 0 ? py - 1 : 0
-        const yB = py < dh - 1 ? py + 1 : py
-        const xA = px > 0 ? px - 1 : 0
-        const xB = px < dw - 1 ? px + 1 : px
-        for (let ny = yA; ny <= yB; ny++) {
-          for (let nx = xA, q = ny * dw + xA; nx <= xB; nx++, q++) {
-            if (!seen[q] && prob[q] > DET_THRESH) {
-              seen[q] = 1
-              stack[sp++] = q
+    for (let py0 = 0, start = 0; py0 < dh; py0++) {
+      for (let px0 = 0; px0 < dw; px0++, start++) {
+        if (prob[start] <= DET_THRESH || seen[start]) continue
+        let sp = 0
+        stack[sp++] = (py0 << 16) | px0
+        seen[start] = 1
+        let minX = dw, minY = dh, maxX = 0, maxY = 0, area = 0
+        while (sp) {
+          const packed = stack[--sp]
+          const px = packed & 0xffff
+          const py = packed >>> 16
+          area++
+          if (px < minX) minX = px
+          if (px > maxX) maxX = px
+          if (py < minY) minY = py
+          if (py > maxY) maxY = py
+          const yA = py > 0 ? py - 1 : 0
+          const yB = py < dh - 1 ? py + 1 : py
+          const xA = px > 0 ? px - 1 : 0
+          const xB = px < dw - 1 ? px + 1 : px
+          for (let ny = yA; ny <= yB; ny++) {
+            const nyBits = ny << 16
+            for (let nx = xA, q = ny * dw + xA; nx <= xB; nx++, q++) {
+              if (prob[q] > DET_THRESH && !seen[q]) {
+                seen[q] = 1
+                stack[sp++] = nyBits | nx
+              }
             }
           }
         }
+        const bw = maxX - minX + 1
+        const bh = maxY - minY + 1
+        if (Math.min(bw, bh) < 3 || area < 6) continue
+        let sum = 0
+        for (let y = minY; y <= maxY; y++) {
+          let rowSum = 0
+          const rowOff = y * dw
+          for (let x = minX; x <= maxX; x++) rowSum += prob[rowOff + x]
+          sum += rowSum
+        }
+        if (sum / (bw * bh) < DET_BOX_THRESH) continue
+        // DB unclip：按面积/周长外扩
+        const dd = (bw * bh * DET_UNCLIP) / (2 * (bw + bh))
+        const x0 = (minX - dd - DET_PAD) / scale
+        const y0 = (minY - dd - DET_PAD) / scale
+        const x1 = (maxX + 1 + dd - DET_PAD) / scale
+        const y1 = (maxY + 1 + dd - DET_PAD) / scale
+        const rx = Math.max(0, x0)
+        const ry = Math.max(0, y0)
+        const rw = Math.min(W, x1) - rx
+        const rh = Math.min(H, y1) - ry
+        if (rw < 4 || rh < 4) continue
+        boxes.push({ rect: { x: round1(rx), y: round1(ry), w: round1(rw), h: round1(rh) }, vertical: rh >= rw * 2 && rw >= 10 })
       }
-      const bw = maxX - minX + 1
-      const bh = maxY - minY + 1
-      if (Math.min(bw, bh) < 3 || area < 6) continue
-      const sum = integ[(maxY + 1) * iw + maxX + 1] - integ[minY * iw + maxX + 1] - integ[(maxY + 1) * iw + minX] + integ[minY * iw + minX]
-      if (sum / (bw * bh) < DET_BOX_THRESH) continue
-      // DB unclip：按面积/周长外扩
-      const dd = (bw * bh * DET_UNCLIP) / (2 * (bw + bh))
-      const x0 = (minX - dd - DET_PAD) / scale
-      const y0 = (minY - dd - DET_PAD) / scale
-      const x1 = (maxX + 1 + dd - DET_PAD) / scale
-      const y1 = (maxY + 1 + dd - DET_PAD) / scale
-      const rx = Math.max(0, x0)
-      const ry = Math.max(0, y0)
-      const rw = Math.min(W, x1) - rx
-      const rh = Math.min(H, y1) - ry
-      if (rw < 4 || rh < 4) continue
-      boxes.push({ rect: { x: round1(rx), y: round1(ry), w: round1(rw), h: round1(rh) }, vertical: rh >= rw * 2 && rw >= 10 })
     }
     return sortReadingOrder(boxes)
   }
 
   // ---------------------------------------------------------------- 识别
   private async recognizeBoxes(img: RgbaImage, boxes: Box[]) {
-    // Upright CJK is not a rotated horizontal line. Reassemble its glyphs
-    // top-to-bottom without rotating them; also try both sideways directions
-    // for book spines / rotated UI labels. All candidates share normal batches.
-    const candidates = boxes.flatMap((b, i) => {
-      if (!b.vertical) return [{ i, img, box: b, rotation: undefined as 90 | 270 | undefined, glyphs: 0 }]
+    const ort = getOrt()
+    type Candidate = { i: number; img: RgbaImage; box: Box; rotation: 90 | 270 | undefined; glyphs: number; ratio: number }
+    const makeItem = (c: Omit<Candidate, 'ratio'>): Candidate => {
+      const w = c.box.vertical ? c.box.rect.h : c.box.rect.w
+      const h = c.box.vertical ? c.box.rect.w : c.box.rect.h
+      return { ...c, ratio: w / h }
+    }
+
+    // 第一阶段：水平行 + 竖排正立展开条带；若正立条带已高置信度识别出完整 CJK，无需再白跑 90°/270° 两侧旋转推理
+    const primary: Candidate[] = []
+    const fallbacksByBox: Candidate[][] = new Array(boxes.length)
+    boxes.forEach((b, i) => {
+      if (!b.vertical) {
+        primary.push(makeItem({ i, img, box: b, rotation: undefined, glyphs: 0 }))
+        return
+      }
       const strip = unfoldVertical(img, b.rect)
-      return [
-        ...(strip ? [{ i, img: strip, box: { rect: { x: 0, y: 0, w: strip.width, h: strip.height }, vertical: false }, rotation: undefined, glyphs: strip.glyphs }] : []),
-        { i, img, box: b, rotation: 90 as const, glyphs: 0 },
-        { i, img, box: b, rotation: 270 as const, glyphs: 0 }
+      const rotated = [
+        makeItem({ i, img, box: b, rotation: 90, glyphs: 0 }),
+        makeItem({ i, img, box: b, rotation: 270, glyphs: 0 })
       ]
+      if (strip) {
+        primary.push(makeItem({ i, img: strip, box: { rect: { x: 0, y: 0, w: strip.width, h: strip.height }, vertical: false }, rotation: undefined, glyphs: strip.glyphs }))
+        fallbacksByBox[i] = rotated
+      } else {
+        primary.push(...rotated)
+      }
     })
-    const items = candidates.map((candidate) => {
-      const b = candidate.box
-      const w = b.vertical ? b.rect.h : b.rect.w
-      const h = b.vertical ? b.rect.w : b.rect.h
-      return { ...candidate, ratio: w / h }
-    })
-    items.sort((a, b) => a.ratio - b.ratio)
+
     const results: { text: string; score: number; cx: number[]; rotation?: 90 | 270 }[] = new Array(boxes.length)
     const ranks = new Array<number>(boxes.length).fill(-1)
-    const accept = (it: typeof items[number], decoded: ReturnType<PaddleOcr['decodeIdx']>, imgW: number, T: number) => {
+    const accept = (it: Candidate, decoded: ReturnType<PaddleOcr['decodeIdx']>, imgW: number, T: number) => {
       const value = this.withPositions(decoded, it.box, it.ratio, imgW, T)
       // A single confident character from a long unreadable column is not a
       // successful recognition. Prefer a complete upright CJK candidate.
@@ -296,40 +405,55 @@ export class PaddleOcr {
       }
     }
 
-    // 宽高比相近的分到一批，按批内最宽者补齐
-    let k = 0
-    const batches: { batch: typeof items; imgW: number }[] = []
-    while (k < items.length) {
-      const batch = [items[k]]
-      let maxRatio = Math.max(REC_MIN_W / REC_H, items[k].ratio)
-      while (k + batch.length < items.length && batch.length < 24) {
-        const r = Math.max(maxRatio, items[k + batch.length].ratio)
-        if ((batch.length + 1) * r > 260) break
-        batch.push(items[k + batch.length])
-        maxRatio = r
+    const runItems = async (items: Candidate[]) => {
+      if (!items.length) return
+      items.sort((a, b) => a.ratio - b.ratio)
+      let k = 0
+      const batches: { batch: Candidate[]; imgW: number }[] = []
+      while (k < items.length) {
+        const batch = [items[k]]
+        let maxRatio = Math.max(REC_MIN_W / REC_H, items[k].ratio)
+        while (k + batch.length < items.length && batch.length < 24) {
+          const r = Math.max(maxRatio, items[k + batch.length].ratio)
+          if ((batch.length + 1) * r > 260) break
+          // 防止单条长句把整批短标签一起补齐拉宽数倍
+          if (batch.length >= 2 && r > maxRatio * 1.45) break
+          batch.push(items[k + batch.length])
+          maxRatio = r
+        }
+        k += batch.length
+        batches.push({ batch, imgW: Math.ceil((REC_H * maxRatio) / 8) * 8 })
       }
-      k += batch.length
-      batches.push({ batch, imgW: Math.ceil((REC_H * maxRatio) / 8) * 8 })
+
+      for (const { batch, imgW } of batches) {
+        const plane = REC_H * imgW
+        const len = batch.length * 3 * plane
+        const input = this.allocF32('recBuf', len)
+        input.fill(0) // 0 即灰色补齐
+        batch.forEach((it, bi) => this.fillRec(it.img, it.box, it.ratio, imgW, input, bi * 3 * plane, it.rotation))
+        const res = await this.rec.run({ x: new ort.Tensor('float32', input, [batch.length, 3, REC_H, imgW]) })
+        if (this.recArgmax) {
+          const idx = res.best_idx
+          const T = idx.dims[1] as number
+          const ids = idx.data as BigInt64Array | Int32Array
+          const ps = res.best_prob.data as Float32Array
+          batch.forEach((it, bi) => accept(it, this.decodeIdx(ids, ps, bi * T, T), imgW, T))
+        } else {
+          const out = res[this.rec.outputNames[0]]
+          const [, T, C] = out.dims as number[]
+          const probs = out.data as Float32Array
+          batch.forEach((it, bi) => accept(it, this.decodeProbs(probs, bi * T * C, T, C), imgW, T))
+        }
+      }
     }
 
-    for (const { batch, imgW } of batches) {
-      const plane = REC_H * imgW
-      const input = new Float32Array(batch.length * 3 * plane) // 0 即灰色补齐
-      batch.forEach((it, bi) => this.fillRec(it.img, it.box, it.ratio, imgW, input, bi * 3 * plane, it.rotation))
-      const res = await this.rec.run({ x: new ort.Tensor('float32', input, [batch.length, 3, REC_H, imgW]) })
-      if (this.recArgmax) {
-        const idx = res.best_idx
-        const T = idx.dims[1] as number
-        const ids = idx.data as BigInt64Array
-        const ps = res.best_prob.data as Float32Array
-        batch.forEach((it, bi) => accept(it, this.decodeIdx(ids, ps, bi * T, T), imgW, T))
-      } else {
-        const out = res[this.rec.outputNames[0]]
-        const [, T, C] = out.dims as number[]
-        const probs = out.data as Float32Array
-        batch.forEach((it, bi) => accept(it, this.decodeProbs(probs, bi * T * C, T, C), imgW, T))
-      }
+    await runItems(primary)
+    // 旋转候选最高可能 rank 为 1.0；仅对未达高置信度的竖排框补跑旋转候选
+    const secondary: Candidate[] = []
+    for (let i = 0; i < fallbacksByBox.length; i++) {
+      if (fallbacksByBox[i] && ranks[i] < 0.94) secondary.push(...fallbacksByBox[i])
     }
+    if (secondary.length) await runItems(secondary)
     return results
   }
 
@@ -366,13 +490,20 @@ export class PaddleOcr {
       }
       return
     }
-    // Sideways text only: try both directions, rather than rotating upright CJK.
+    // Sideways text: precompute 1D coordinate tables outside inner pixel loop.
+    const xCoords = new Int32Array(REC_H)
     for (let y = 0; y < REC_H; y++) {
-      for (let x = 0; x < tw; x++) {
-        const fx = clamp(rect.x + (rotation === 90 ? 1 - (y + 0.5) / REC_H : (y + 0.5) / REC_H) * rect.w - 0.5, 0, W - 1)
-        const fy = clamp(rect.y + (rotation === 90 ? (x + 0.5) / tw : 1 - (x + 0.5) / tw) * rect.h - 0.5, 0, H - 1)
-        const p = ((fy | 0) * W + (fx | 0)) * 4
-        const d = base + y * imgW + x
+      xCoords[y] = clamp(rect.x + (rotation === 90 ? 1 - (y + 0.5) / REC_H : (y + 0.5) / REC_H) * rect.w - 0.5, 0, W - 1) | 0
+    }
+    const yRows = new Int32Array(tw)
+    for (let x = 0; x < tw; x++) {
+      yRows[x] = (clamp(rect.y + (rotation === 90 ? (x + 0.5) / tw : 1 - (x + 0.5) / tw) * rect.h - 0.5, 0, H - 1) | 0) * W
+    }
+    for (let y = 0; y < REC_H; y++) {
+      const ix = xCoords[y]
+      let d = base + y * imgW
+      for (let x = 0; x < tw; x++, d++) {
+        const p = (yRows[x] + ix) * 4
         out[d] = REC_LUT[data[p + 2]]
         out[d + plane] = REC_LUT[data[p + 1]]
         out[d + 2 * plane] = REC_LUT[data[p]]
@@ -380,7 +511,7 @@ export class PaddleOcr {
     }
   }
 
-  private decodeIdx(ids: BigInt64Array, ps: Float32Array, off: number, T: number) {
+  private decodeIdx(ids: BigInt64Array | Int32Array, ps: Float32Array, off: number, T: number) {
     const chars: string[] = []
     const steps: number[] = []
     let last = 0

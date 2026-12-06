@@ -109,7 +109,7 @@
   }
 }
 
-/* 工作中的流光边框 */
+/* 工作中的流光边框：仅在 working 阶段运行动画与高斯模糊，避免翻译完成后以 60~144fps 持续重绘不可见的渐变层 */
 .sel-glow {
   position: absolute;
   inset: -3px;
@@ -121,11 +121,16 @@
     linear-gradient(#000 0 0);
   mask-composite: exclude;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.6s var(--ease);
+}
+
+.sel-frame.working .sel-glow {
+  opacity: 1;
   animation: glow-rot 2.6s linear infinite;
 }
 
-.sel-glow::after {
+.sel-frame.working .sel-glow::after {
   content: '';
   position: absolute;
   inset: -2px;
@@ -134,15 +139,9 @@
   opacity: 0.9;
 }
 
-.sel-frame.working .sel-glow {
-  opacity: 1;
-}
-
 /* 按着 Alt 暂停翻译：流光停住、变暗 */
 .sel-frame.paused .sel-glow {
   opacity: 0.4;
-}
-.sel-frame.paused .sel-glow {
   animation-play-state: paused;
 }
 

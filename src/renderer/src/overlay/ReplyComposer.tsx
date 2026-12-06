@@ -115,12 +115,15 @@ export const ReplyComposer = forwardRef<HTMLDivElement, ReplyProps>(function Rep
   const [shownKey, setShownKey] = useState('')
   const [copied, setCopied] = useState(false)
   const [menu, setMenu] = useState(false)
+  const [historyNonEmpty, setHistoryNonEmpty] = useState(() => readHistory().length > 0)
   const input = useRef<HTMLTextAreaElement>(null)
   const req = useRef(0)
   const timer = useRef(0)
   const composing = useRef(false)
   const after = useRef<'close' | 'stay' | null>(null)
   const histIdx = useRef(-1)
+  const rawAcc = useRef('')
+  const deltaRaf = useRef(0)
 
   const keyOf = (t: string, l: string, tone: Tone, b = both) => `${b ? '⇄' : ''}${langBase(l)}|${tone}|${t.trim()}`
   const key = keyOf(text, to, p.tone)
@@ -133,9 +136,23 @@ export const ReplyComposer = forwardRef<HTMLDivElement, ReplyProps>(function Rep
   const live = useRef({ raw, text, to, p })
   live.current = { raw, text, to, p }
 
+  const flushDelta = () => {
+    if (deltaRaf.current) {
+      cancelAnimationFrame(deltaRaf.current)
+      deltaRaf.current = 0
+    }
+    setRaw(rawAcc.current)
+    live.current.raw = rawAcc.current
+  }
+
   const translate = (t: string, l = to, tone = p.tone, b = both) => {
     window.clearTimeout(timer.current)
     timer.current = 0
+    if (deltaRaf.current) {
+      cancelAnimationFrame(deltaRaf.current)
+      deltaRaf.current = 0
+    }
+    rawAcc.current = ''
     if (!t.trim()) {
       req.current = ++seq
       window.lens.replyCancel()
@@ -159,6 +176,7 @@ export const ReplyComposer = forwardRef<HTMLDivElement, ReplyProps>(function Rep
     setCopied(true)
     const t = live.current.text.trim()
     localStorage.setItem(HISTORY_KEY, JSON.stringify([t, ...readHistory().filter((h) => h !== t)].slice(0, 30)))
+    setHistoryNonEmpty(true)
     localStorage.setItem(LAST_TO_KEY, live.current.to)
     // 关闭前留一瞬间给「已复制」的反馈
     if (close) window.setTimeout(() => live.current.p.onCopied(true), 220)
@@ -171,13 +189,23 @@ export const ReplyComposer = forwardRef<HTMLDivElement, ReplyProps>(function Rep
   useEffect(() => {
     const off = window.lens.onReply(({ requestId, event }) => {
       if (requestId !== req.current) return
-      if (event.type === 'delta') setRaw((r) => r + event.text)
-      else if (event.type === 'done') {
+      if (event.type === 'delta') {
+        rawAcc.current += event.text
+        if (!deltaRaf.current) {
+          deltaRaf.current = requestAnimationFrame(() => {
+            deltaRaf.current = 0
+            setRaw(rawAcc.current)
+            live.current.raw = rawAcc.current
+          })
+        }
+      } else if (event.type === 'done') {
+        flushDelta()
         setStatus('done')
         const then = after.current
         after.current = null
         if (then) window.setTimeout(() => copy(then === 'close'), 0)
       } else {
+        flushDelta()
         setStatus('error')
         setError(event.message)
         after.current = null
@@ -193,6 +221,7 @@ export const ReplyComposer = forwardRef<HTMLDivElement, ReplyProps>(function Rep
     }, 40)
     return () => {
       off()
+      if (deltaRaf.current) cancelAnimationFrame(deltaRaf.current)
       window.clearTimeout(f)
       window.clearTimeout(timer.current)
       window.lens.replyCancel()
@@ -328,7 +357,7 @@ export const ReplyComposer = forwardRef<HTMLDivElement, ReplyProps>(function Rep
     : i.t(peerForeign ? 'rp.autoPeer' : 'rp.autoLast', { to: i.langLabel(autoTo, nameOf(autoTo) ?? autoTo) })
 
   const hasOut = status !== 'idle'
-  const hasHistory = !text && readHistory().length > 0
+  const hasHistory = !text && historyNonEmpty
 
   return (
     <motion.div

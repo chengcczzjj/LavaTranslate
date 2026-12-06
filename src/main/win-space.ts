@@ -1,6 +1,5 @@
 import { Worker } from 'node:worker_threads'
 import { join } from 'node:path'
-import { load } from 'koffi'
 import { CAPTURE_LEASE_MS, deadline, HOOK_WAKE, KEY_STATE as S, KEY_STATE_SIZE, MAIN_LEASE_MS } from './win-space-state'
 
 /** The worker stays idle without a hook unless Win+Space or capture needs it. */
@@ -15,6 +14,13 @@ export class WinSpaceHotkey {
   private pending = new Map<number, (ok: boolean) => void>()
   private post: ((id: number, msg: number, w: number, l: number) => number) | null = null
 
+  /** 只注册回调，不提前创建 Worker 线程；只有用到 Win+Space、热键录制或框选空格穿透时才按需启动 */
+  configure(onPress: (recording: boolean) => void, onScroll?: () => void, onExpired?: () => void) {
+    if (process.platform !== 'win32') return
+    this.stopped = false
+    this.callbacks = { onPress, onScroll, onExpired }
+  }
+
   async start(onPress: (recording: boolean) => void, onScroll?: () => void, onExpired?: () => void): Promise<boolean> {
     if (process.platform !== 'win32') return false
     this.stopped = false
@@ -28,6 +34,7 @@ export class WinSpaceHotkey {
   private async spawn(onPress: (recording: boolean) => void, onScroll?: () => void, onExpired?: () => void): Promise<boolean> {
     this.state = new Int32Array(new SharedArrayBuffer(KEY_STATE_SIZE * 4))
     try {
+      const { load } = require('koffi') as typeof import('koffi')
       this.post = load('user32.dll').func('int __stdcall PostThreadMessageW(uint32_t id, uint32_t msg, uintptr_t w, intptr_t l)')
       const worker = new Worker(join(__dirname, 'win-space-worker.js'), { workerData: this.state.buffer })
       this.worker = worker
@@ -110,6 +117,11 @@ export class WinSpaceHotkey {
 
   async setMode(mode: 0 | 1 | 2): Promise<boolean> {
     if (mode !== 0 && !this.ready && !(await this.ensureStarted())) return false
+    if (mode === 0 && !this.ready) {
+      Atomics.store(this.state, S.mode, 0)
+      Atomics.add(this.state, S.reset, 1)
+      return true
+    }
     Atomics.store(this.state, S.mode, mode)
     if (!mode) Atomics.add(this.state, S.reset, 1)
     return this.apply()
@@ -118,6 +130,12 @@ export class WinSpaceHotkey {
   /** Only a live renderer renews this lease; the main heartbeat cannot extend it. */
   async setCaptureSpace(enabled: boolean, lease = CAPTURE_LEASE_MS): Promise<boolean> {
     if (enabled && !this.ready && !(await this.ensureStarted())) return false
+    if (!enabled && !this.ready) {
+      Atomics.store(this.state, S.captureUntil, 0)
+      Atomics.store(this.state, S.capture, 0)
+      Atomics.store(this.state, S.held, 0)
+      return true
+    }
     Atomics.store(this.state, S.captureUntil, enabled ? deadline(lease) : 0)
     const previous = Atomics.exchange(this.state, S.capture, Number(enabled))
     if (!enabled) {
