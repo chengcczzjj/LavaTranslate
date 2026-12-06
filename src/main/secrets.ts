@@ -17,11 +17,18 @@ export function encryptSecret(plain: string): string {
   return ENC + safeStorage.encryptString(plain).toString('base64')
 }
 
+const decryptCache = new Map<string, string>()
+
 export function decryptSecret(stored: string): string {
   if (!stored || !stored.startsWith(ENC)) return stored
   if (isMac) return ''
+  const hit = decryptCache.get(stored)
+  if (hit !== undefined) return hit
   try {
-    return safeStorage.decryptString(Buffer.from(stored.slice(ENC.length), 'base64'))
+    const plain = safeStorage.decryptString(Buffer.from(stored.slice(ENC.length), 'base64'))
+    if (decryptCache.size >= 64) decryptCache.delete(decryptCache.keys().next().value as string)
+    decryptCache.set(stored, plain)
+    return plain
   } catch {
     return ''
   }

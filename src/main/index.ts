@@ -60,9 +60,16 @@ import { acceleratorLabel } from '../shared/hotkeys'
 import { PIN_COMPACT_SIZE, PIN_MARGIN } from '../shared/pin'
 import { macUpdateText } from '../shared/mac-update'
 import { WinSpaceHotkey } from './win-space'
-import { OpenAIEngine, TranslateError, type Engine } from '../core/translator'
+import {
+  LiveCache,
+  OpenAIEngine,
+  TranslateError,
+  exportModelCaps,
+  importModelCaps,
+  type CachedLangMeta,
+  type Engine
+} from '../core/translator'
 import { cancelSignIn, listPlanModels, refresh as refreshChatGPT, SignInExpired, signIn as signInChatGPT } from './chatgpt'
-import { fakeModelServer, FixtureEngine, MockEngine, runAutotest, runEngineTest, runI18nShots, runPassTest, runReview, runSignInTest } from './devtest'
 import { EventEmitter } from 'node:events'
 import { logError } from './diagnostics'
 
@@ -78,8 +85,9 @@ const preload = join(__dirname, '../preload/index.js')
 /** 窗口图标：.ico 含 16~256 多种尺寸，任务栏、Alt+Tab 都清晰 */
 const appIcon = join(resources, process.platform === 'win32' ? 'icon.ico' : 'icon.png')
 const AUTOTEST = !!process.env.LENS_AUTOTEST || !!process.env.LENS_REVIEW
-const fixtureEngine = process.env.LENS_REVIEW ? new FixtureEngine() : null
-const mockEngine = fixtureEngine ?? (process.env.LENS_MOCK || process.env.LENS_PASSTEST ? new MockEngine() : null)
+let fixtureEngine: Engine | null = null
+let mockEngine: Engine | null = null
+let mockTranslateCalls: (() => number) | null = null
 const pipeline = new EventEmitter()
 
 // 自测数据目录由 bootstrap 在导入原生模块前设置。
@@ -100,6 +108,52 @@ let settingsWin: BrowserWindow | null = null
 let quitting = false
 const ocr = new PaddleOcr(join(resources, 'models'))
 let engine: Engine | null = null
+
+function modelCapsPath(): string | null {
+  return typeof app.getPath === 'function' ? join(app.getPath('userData'), 'model-caps.json') : null
+}
+
+function loadModelCaps() {
+  if (typeof importModelCaps !== 'function') return
+  const p = modelCapsPath()
+  if (!p || !existsSync(p)) return
+  try {
+    importModelCaps(JSON.parse(readFileSync(p, 'utf8')))
+  } catch {
+    /* 缓存文件损坏时忽略并重新学习 */
+  }
+}
+
+let capsSaveTimer: NodeJS.Timeout | null = null
+let lastSavedCaps = ''
+
+function flushModelCaps() {
+  if (capsSaveTimer) {
+    clearTimeout(capsSaveTimer)
+    capsSaveTimer = null
+  }
+  if (typeof exportModelCaps !== 'function') return
+  const p = modelCapsPath()
+  if (!p) return
+  const json = JSON.stringify(exportModelCaps())
+  if (json === lastSavedCaps || json === '{}') return
+  try {
+    mkdirSync(app.getPath('userData'), { recursive: true })
+    writeFileSync(p, json)
+    lastSavedCaps = json
+  } catch {
+    /* 写盘失败不影响主流程 */
+  }
+}
+
+function scheduleSaveModelCaps() {
+  if (typeof exportModelCaps !== 'function') return
+  const json = JSON.stringify(exportModelCaps())
+  if (json === lastSavedCaps || json === '{}') return
+  if (capsSaveTimer) clearTimeout(capsSaveTimer)
+  capsSaveTimer = setTimeout(flushModelCaps, 1500)
+  capsSaveTimer.unref?.()
+}
 
 // ------------------------------------------------------------------ 页面加载
 function loadPage(win: BrowserWindow, page: 'overlay' | 'settings' | 'pin') {
@@ -138,6 +192,7 @@ function buildEngine(s: Settings): Engine | null {
 
 /** 按当前服务创建引擎；没填 Key 或没选模型时返回 null */
 function engineFor(s: Settings, id = s.provider): Engine | null {
+  if (typeof resolveProvider !== 'function') return null
   const r = resolveProvider(s, id)
   if (!r || !r.model) return null
   return new OpenAIEngine({ baseURL: r.baseURL, apiKey: r.apiKey }, r.model, { api: r.info.api, chatExtra: r.info.chatExtra })
@@ -239,7 +294,6 @@ let captures = new Map<number, DisplayCapture>()
 let overlayActive = false
 /** 每次开始 / 取消都换代，防止权限框或截图返回后重新打开已经取消的界面。 */
 let captureGeneration = 0
-let releaseTimer: NodeJS.Timeout | null = null
 
 function isOverlayHealthy(o: Overlay): boolean {
   if (typeof o.win.isDestroyed === 'function' && o.win.isDestroyed()) return false
@@ -330,6 +384,9 @@ function createOverlay(display: Display): Overlay {
         hardTimer = null
         if (overlay.loaded) return
         overlay.loaded = true
+        if (!overlayActive && !AUTOTEST && (typeof win.isDestroyed !== 'function' || !win.isDestroyed())) {
+          win.webContents.setBackgroundThrottling?.(true)
+        }
         resolve()
       }
       overlay.markReady = done
@@ -431,6 +488,7 @@ function resetOtherOverlays(keepDisplayId: number) {
     if (o.win.isVisible()) o.win.hide()
     o.win.setIgnoreMouseEvents?.(false)
     o.win.webContents.send('overlay:reset')
+    if (!AUTOTEST) o.win.webContents.setBackgroundThrottling?.(true)
   }
 }
 
@@ -451,6 +509,9 @@ function startQuick() {
   passthrough = null
   for (const ctl of translations.values()) ctl.abort()
   translations.clear()
+  const cur = settings.get()
+  ;(engine ?? buildEngine(cur))?.warm?.()
+  void ensureFreshToken(cur.provider)
   if (overlayActive && framesShown) {
     const cursorPt = screen.getCursorScreenPoint()
     const cursorDisplay = screen.getDisplayNearestPoint(cursorPt)
@@ -472,7 +533,10 @@ function startQuick() {
         : null
       const workArea = targetDisplay ? relativeWorkArea(targetDisplay) : undefined
       quickDisplayId = target.displayId
+      captures.clear()
+      ocrCache.clear()
       resetOtherOverlays(target.displayId)
+      target.win.webContents.setBackgroundThrottling?.(false)
       target.win.setIgnoreMouseEvents?.(false)
       target.win.webContents.send('overlay:quick', { show: true, cursor, workArea })
       if (deferred) showOverlayWindow(target)
@@ -493,7 +557,6 @@ async function openQuick() {
   if (generation !== captureGeneration) return
   overlayActive = true
   framesShown = false
-  if (releaseTimer) clearTimeout(releaseTimer)
   syncOverlays()
   const displays = screen.getAllDisplays()
   const cursor = screen.getCursorScreenPoint()
@@ -505,6 +568,7 @@ async function openQuick() {
     quickDisplayId = null
     return
   }
+  target.win.webContents.setBackgroundThrottling?.(false)
   if (!target.loaded) {
     await target.ready
     if (generation !== captureGeneration || !overlayActive || !isOverlayHealthy(target)) return
@@ -556,7 +620,6 @@ async function startCapture(fromHotkey = false) {
     await winSpace.setCaptureSpace(true, 3000)
     if (generation !== captureGeneration || !overlayActive) return
   }
-  if (releaseTimer) clearTimeout(releaseTimer)
   try {
     const allowed = await ensureScreenCapture()
     if (generation !== captureGeneration || !overlayActive) return
@@ -568,6 +631,14 @@ async function startCapture(fromHotkey = false) {
       return
     }
     syncOverlays()
+    for (const o of overlays.values()) {
+      if (isOverlayHealthy(o)) o.win.webContents.setBackgroundThrottling?.(false)
+    }
+    // 截图与后续框选期间同步预热 TLS 连接、OAuth 令牌及闲置释放过的 OCR 会话
+    const cur = settings.get()
+    ;(engine ?? buildEngine(cur))?.warm?.()
+    void ensureFreshToken(cur.provider)
+    if (!AUTOTEST && !mockEngine && typeof ocr.init === 'function') void ocr.init().catch(() => {})
     const caps = await captureAll()
     if (generation !== captureGeneration || !overlayActive) return
     const pending = caps.map((c) => overlays.get(c.display.id)).filter((o): o is Overlay => !!o && !o.loaded)
@@ -597,6 +668,7 @@ function presentCaptures(caps: DisplayCapture[], refresh = false) {
   quickDisplayId = null
   if (refresh) captureRevealAt = 0
   clearAllShowTimers()
+  ;(engine ?? buildEngine(s))?.warm?.()
   captures = new Map(caps.map((c) => [c.display.id, c]))
   ocrCache.clear()
   const cursor = screen.getCursorScreenPoint()
@@ -604,6 +676,7 @@ function presentCaptures(caps: DisplayCapture[], refresh = false) {
   for (const cap of caps) {
     const o = overlays.get(cap.display.id)
     if (!o || !isOverlayHealthy(o)) continue
+    o.win.webContents.setBackgroundThrottling?.(false)
     const b = cap.display.bounds
     const frame: CaptureFrame = {
       displayId: cap.display.id,
@@ -733,7 +806,7 @@ function fadeOut(win: BrowserWindow, ms: number) {
       if (win.isDestroyed()) return resolve()
       const t = Math.min(1, (Date.now() - start) / ms)
       win.setOpacity(from * (1 - t * t))
-      if (t < 1) setTimeout(tick, 8)
+      if (t < 1) setTimeout(tick, 16)
       else resolve()
     }
     tick()
@@ -772,14 +845,13 @@ async function doHide(immediate: boolean) {
     if (o.win.isVisible()) o.win.hide()
     o.win.setIgnoreMouseEvents?.(false)
     o.win.webContents.send('overlay:reset')
+    if (!overlayActive && !AUTOTEST) o.win.webContents.setBackgroundThrottling?.(true)
   }
-  // 截图数据保留片刻，便于连续操作；之后释放内存
-  if (releaseTimer) clearTimeout(releaseTimer)
-  releaseTimer = setTimeout(() => {
+  // 关闭遮罩后立即释放主进程持有的多屏 RGBA 原始截图与选区 OCR 缓存（块级译文留在轻量的 LiveCache 中）
+  if (!overlayActive) {
     captures.clear()
     ocrCache.clear()
-  }, 30_000)
-  releaseTimer.unref?.()
+  }
 }
 
 ipcMain.on('overlay:close', () => hideOverlays())
@@ -903,6 +975,7 @@ async function endPassthrough(p: NonNullable<typeof passthrough>) {
 // ------------------------------------------------------------------ 翻译流程
 const translations = new Map<number, AbortController>()
 const ocrCache = new Map<string, OcrLine[]>()
+let liveCache: LiveCache | null = null
 
 ipcMain.on('translate:start', async (e, msg: TranslateRequestMsg) => {
   const sender = e.sender
@@ -952,20 +1025,53 @@ ipcMain.on('translate:start', async (e, msg: TranslateRequestMsg) => {
     const signInProblem = await ensureFreshToken()
     if (ctl.signal.aborted) return
     if (signInProblem) return send({ type: 'error', message: signInProblem, code: 'auth' })
-    const eng = engine ?? buildEngine(s)
+    const cur = settings.get()
+    const eng = engine ?? buildEngine(cur)
     if (!eng) return send({ type: 'error', message: engineStatus().detail, code: 'config' })
+
+    // 3. 块级译文缓存（滚动续读、微调选区、来回切换语言时 0ms 复用已译段落，仅把新增行发给模型）
+    const cache = typeof LiveCache === 'function' && !AUTOTEST && !mockEngine ? (liveCache ??= new LiveCache()) : null
+    cache?.useTarget(`${cur.provider}|${eng.name}|${target.code}|${cur.styleHint}`)
+    const bypassRead = !!msg.manual && cur.autoTranslate
+    const matched = cache && !bypassRead ? cache.match(lines, msg.requestId) : { blocks: [], rest: lines, lang: undefined }
+    if (matched.blocks.length) {
+      send({ type: 'translating' })
+      if (matched.lang) send({ type: 'lang', ...matched.lang })
+      for (const block of matched.blocks) send({ type: 'block', block })
+      if (!matched.rest.length) {
+        const ms = Date.now() - t0
+        send({ type: 'done', ms, firstTokenMs: 0, engine: eng.name })
+        pipeline.emit('end', { ok: true, ms, ocrMs: ocr.timing, firstTokenMs: 0 })
+        return
+      }
+    } else {
+      send({ type: 'translating' })
+    }
+
+    const targetLines = matched.blocks.length ? matched.rest : lines
     const { image, factor } = encodeForModel(crop, rect.w, rect.h)
-    const promptLines = factor === 1 ? lines : lines.map((l) => ({ ...l, box: scaleRect(l.box, factor) }))
-    send({ type: 'translating' })
+    const promptLines = factor === 1 ? targetLines : targetLines.map((l) => ({ ...l, box: scaleRect(l.box, factor) }))
+    let seenLang: CachedLangMeta | undefined = matched.lang
+    const onEvent = (ev: TranslateEvent) => {
+      if (ev.type === 'lang') {
+        seenLang = { code: ev.code, name: ev.name, chat: ev.chat }
+        cache?.setLang(seenLang)
+      } else if (ev.type === 'block') {
+        cache?.add(lines!, ev.block, seenLang)
+      }
+      send(ev)
+    }
     const res = await eng.translate(
-      { image, lines: promptLines, target, styleHint: s.styleHint },
-      send,
+      { image, lines: promptLines, target, styleHint: cur.styleHint },
+      onEvent,
       ctl.signal
     )
+    scheduleSaveModelCaps()
     send({ type: 'done', ms: Date.now() - t0, firstTokenMs: res.firstTokenMs, engine: eng.name, usage: res.usage })
     pipeline.emit('end', { ok: true, ms: Date.now() - t0, ocrMs: ocr.timing, firstTokenMs: res.firstTokenMs, usage: res.usage })
   } catch (err) {
     if (ctl.signal.aborted) return
+    scheduleSaveModelCaps()
     const te = err instanceof TranslateError ? err : new TranslateError(String(err), 'unknown')
     const message = (await chatgptAuthProblem(te)) ?? errorText(te)
     if (ctl.signal.aborted) return
@@ -1007,9 +1113,11 @@ ipcMain.on('reply:start', async (e, msg: ReplyStartMsg) => {
       (d) => send({ type: 'delta', text: d }),
       ctl.signal
     )
+    scheduleSaveModelCaps()
     if (!ctl.signal.aborted) send({ type: 'done', ms: Date.now() - t0 })
   } catch (err) {
     if (ctl.signal.aborted) return
+    scheduleSaveModelCaps()
     const message = (await chatgptAuthProblem(err)) ?? errorText(err)
     if (ctl.signal.aborted) return
     send({ type: 'error', message })
@@ -1062,7 +1170,7 @@ ipcMain.handle('image:copy', async (e, rect: Rect) => {
   const o = overlayOf(e.sender)
   if (!o) return false
   const img = await o.win.webContents.capturePage(roundRect(rect))
-  await copyPng(img.toPNG())
+  await writeClipImage(img)
   return true
 })
 
@@ -1073,12 +1181,14 @@ ipcMain.handle('image:copy-raw', async (e, rect: Rect) => {
   if (!cap) return false
   const r = clampRect(rect, cap.width, cap.height)
   const img = nativeImage.createFromBitmap(rgbaToBgra(cropRgba(cap.rgba, cap.width, r)), { width: r.w, height: r.h })
-  await copyPng(img.toPNG())
+  await writeClipImage(img)
   return true
 })
 
-function copyPng(png: Buffer) {
-  return clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })])
+function writeClipImage(img: Electron.NativeImage) {
+  const png = img.toPNG()
+  const view = new Uint8Array(png.buffer as ArrayBuffer, png.byteOffset, png.byteLength)
+  return clipboard.write([new ClipboardItem({ 'image/png': new Blob([view], { type: 'image/png' }) })])
 }
 
 ipcMain.handle('image:save', async (e, rect: Rect) => {
@@ -1160,19 +1270,27 @@ function flyPin(p: PinWin) {
   const dx = p.home.x - b.x
   const dy = p.home.y - b.y
   if (Math.hypot(dx, dy) < 4) {
-    p.win.setBounds({ ...b, ...p.home })
+    p.win.setPosition(p.home.x, p.home.y)
     return settlePin(p)
   }
   const t0 = Date.now()
   // 快起慢停（ease-out quint），和界面里的动画一个手感
   const ease = (t: number) => 1 - Math.pow(1 - t, 5)
+  let lastX = b.x
+  let lastY = b.y
   p.fly = setInterval(() => {
     if (p.win.isDestroyed()) return settlePin(p)
     const t = Math.min(1, (Date.now() - t0) / PIN_FLY_MS)
     const e = ease(t)
-    p.win.setBounds({ x: Math.round(b.x + dx * e), y: Math.round(b.y + dy * e), width: b.width, height: b.height })
+    const nx = Math.round(b.x + dx * e)
+    const ny = Math.round(b.y + dy * e)
+    if (nx !== lastX || ny !== lastY) {
+      lastX = nx
+      lastY = ny
+      p.win.setPosition(nx, ny)
+    }
     if (t >= 1) settlePin(p)
-  }, 8)
+  }, 16)
 }
 
 ipcMain.on('pin:create', (e, payload: PinPayload) => {
@@ -1216,7 +1334,10 @@ ipcMain.on('pin:create', (e, payload: PinPayload) => {
     drags.delete(id)
   })
   win.webContents.once('did-finish-load', () => {
+    if (win.isDestroyed()) return
     win.webContents.send('pin:data', payload)
+    // 渲染进程收到数据后释放主进程持有的原图 base64、OCR 行与颜色数组，保留缩放与状态元数据
+    pin.payload = { ...payload, image: '', lines: [], colors: {} }
   })
   loadPage(win, 'pin')
   ipcMain.once(`pin:ready:${id}`, () => {
@@ -1253,13 +1374,18 @@ ipcMain.on('pin:drag', (e, on: boolean) => {
   if (pin?.fly) settlePin(pin)
   const start = screen.getCursorScreenPoint()
   const [wx, wy] = win.getPosition()
+  let lastX = start.x
+  let lastY = start.y
   drags.set(
     id,
     setInterval(() => {
       if (win.isDestroyed()) return clearInterval(drags.get(id))
       const p = screen.getCursorScreenPoint()
+      if (p.x === lastX && p.y === lastY) return
+      lastX = p.x
+      lastY = p.y
       win.setPosition(wx + p.x - start.x, wy + p.y - start.y)
-    }, 8)
+    }, 16)
   )
 })
 
@@ -1435,9 +1561,9 @@ ipcMain.on('update:install', () => {
   if (!updateState().manualInstall) quitting = true
   installNow()
 })
-ipcMain.handle('ocr:info', async () => {
-  await ocr.init().catch(() => {})
-  return ocr.provider === 'dml' ? t('ocr.gpu') : t('ocr.cpu')
+ipcMain.handle('ocr:info', () => {
+  const ep = typeof ocr.expectedProvider === 'function' ? ocr.expectedProvider() : ocr.provider
+  return ep === 'dml' ? t('ocr.gpu') : t('ocr.cpu')
 })
 ipcMain.on('capture:start', () => void startCapture())
 ipcMain.on('settings:open', () => {
@@ -1470,8 +1596,10 @@ ipcMain.handle('engine:test', async () => {
       },
       ctl.signal
     )
+    scheduleSaveModelCaps()
     return { ok: true, message: t('test.result', { got, s: ((Date.now() - t0) / 1000).toFixed(1) }) }
   } catch (err) {
+    scheduleSaveModelCaps()
     return { ok: false, message: (await chatgptAuthProblem(err)) ?? errorText(err) }
   }
 })
@@ -1632,6 +1760,16 @@ export const startup = app.whenReady().then(async () => {
   migrateLegacy()
   let s = settings.load()
   if (!s.installId) s = settings.update({ installId: `urn:uuid:${randomUUID()}` })
+  loadModelCaps()
+  if (process.env.LENS_REVIEW || process.env.LENS_MOCK || process.env.LENS_PASSTEST) {
+    const dev = await import('./devtest')
+    if (process.env.LENS_REVIEW) fixtureEngine = new dev.FixtureEngine()
+    mockEngine = fixtureEngine ?? new dev.MockEngine()
+    if (mockEngine instanceof dev.MockEngine) {
+      const m = mockEngine
+      mockTranslateCalls = () => m.translateCalls
+    }
+  }
   sentLang = uiLang()
   updateMacMenu()
   if (isMac) app.dock?.setIcon(nativeImage.createFromPath(appIcon))
@@ -1677,14 +1815,20 @@ export const startup = app.whenReady().then(async () => {
     }
   })
 
-  await winSpace.start((recording) => {
+  const onWinSpacePress = (recording: boolean) => {
     if (recording) settingsWin?.webContents.send('hotkey:recorded', 'Super+Space')
     else onHotkey()
-  }, requestScrollAtCursor, () => {
+  }
+  const onWinSpaceExpired = () => {
     if (quitting) return
     if (overlayActive) logError('overlay expired', `framesShown=${framesShown} heartbeats=${overlayHeartbeats.size}/${captures.size}`)
     void hideOverlays(true)
-  })
+  }
+  if (typeof winSpace.configure === 'function') {
+    winSpace.configure(onWinSpacePress, requestScrollAtCursor, onWinSpaceExpired)
+  } else {
+    await winSpace.start(onWinSpacePress, requestScrollAtCursor, onWinSpaceExpired)
+  }
   const ok = await registerHotkey(s.hotkey)
   if (process.platform === 'win32') {
     const releaseInput = () => { void hideOverlays(true); void winSpace.setMode(0) }
@@ -1725,7 +1869,8 @@ export const startup = app.whenReady().then(async () => {
   }
 
   if (process.env.LENS_PASSTEST) {
-    setTimeout(() => void runPassTest({ hide: () => hideOverlays(), overlays: () => [...overlays.values()].map((o) => o.win), modelCalls: () => (mockEngine as MockEngine).translateCalls }), 1500)
+    const { runPassTest } = await import('./devtest')
+    setTimeout(() => void runPassTest({ hide: () => hideOverlays(), overlays: () => [...overlays.values()].map((o) => o.win), modelCalls: () => mockTranslateCalls?.() ?? 0 }), 1500)
     return
   }
 
@@ -1736,9 +1881,13 @@ export const startup = app.whenReady().then(async () => {
   }
 
   // LENS_SIGNIN_TEST=1：ChatGPT 登录刷新与设置保存（令牌接口用假响应，不需要真账号）
-  if (process.env.LENS_SIGNIN_TEST) return void runSignInTest({ ensure: ensureFreshToken, authProblem: chatgptAuthProblem, status: engineStatus })
+  if (process.env.LENS_SIGNIN_TEST) {
+    const { runSignInTest } = await import('./devtest')
+    return void runSignInTest({ ensure: ensureFreshToken, authProblem: chatgptAuthProblem, status: engineStatus })
+  }
 
   if (process.env.LENS_ENGINE_TEST) {
+    const { fakeModelServer, runEngineTest } = await import('./devtest')
     const img = nativeImage.createFromPath(join(process.env.LENS_AUTOTEST_ROOT || app.getAppPath(), '.scratch', process.env.LENS_ENGINE_IMAGE ?? 'test1.png'))
     const size = img.getSize()
     const bgra = img.toBitmap()
@@ -1776,13 +1925,14 @@ export const startup = app.whenReady().then(async () => {
   }
 
   if (process.env.LENS_REVIEW) {
+    const { runReview } = await import('./devtest')
     await ocr.init()
     const display = screen.getPrimaryDisplay()
     setTimeout(() => {
       void runReview({
         display,
         mock: null,
-        engine: fixtureEngine!,
+        engine: fixtureEngine! as any,
         scenarios: process.env.LENS_REVIEW === '1' ? [] : process.env.LENS_REVIEW!.split(','),
         setTarget: (code) => settings.update({ targetLang: code }),
         setSettings: (p) => {
@@ -1804,20 +1954,22 @@ export const startup = app.whenReady().then(async () => {
   }
 
   if (AUTOTEST) {
+    const dev = await import('./devtest')
+    const mock = mockEngine instanceof dev.MockEngine ? mockEngine : null
     await ocr.init()
     const display = screen.getPrimaryDisplay()
     if (process.env.LENS_I18N) {
       const langs = process.env.LENS_I18N === 'all' ? UI_LANGS.map((l) => l.code) : process.env.LENS_I18N.split(',')
       setTimeout(
         () =>
-          void runI18nShots(
+          void dev.runI18nShots(
             {
               display,
               openSettings: () => {
                 openSettings()
                 return settingsWin!
               },
-              mock: mockEngine instanceof MockEngine ? mockEngine : null,
+              mock,
               setSettings: (p) => {
                 settings.update(p)
               },
@@ -1836,13 +1988,13 @@ export const startup = app.whenReady().then(async () => {
       return
     }
     setTimeout(() => {
-      void runAutotest({
+      void dev.runAutotest({
         display,
         openSettings: () => {
           openSettings()
           return settingsWin!
         },
-        mock: mockEngine instanceof MockEngine ? mockEngine : null,
+        mock,
         setSettings: (p) => {
           settings.update(p)
         },
@@ -1882,6 +2034,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   quitting = true
+  flushModelCaps()
   engine?.dispose()
   globalShortcut.unregisterAll()
   winSpace.stop()

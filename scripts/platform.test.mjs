@@ -65,3 +65,39 @@ test('non-overlapping and invalid monitor rectangles are ignored', () => {
   assert.equal(windowOnCapture({ x: 1500, y: 0, w: 600, h: 400 }, monitor, image), null)
   assert.equal(windowOnCapture({ x: 0, y: 0, w: 600, h: 400 }, { ...monitor, w: 0 }, image), null)
 })
+
+const liveCacheJs = stripTypeScriptTypes(readFileSync(new URL('../src/core/live-cache.ts', import.meta.url), 'utf8'))
+const { LiveCache } = await import(`data:text/javascript;base64,${Buffer.from(liveCacheJs).toString('base64')}`)
+
+test('LiveCache preserves multi-scope LRU entries across target switches, guards low-confidence lines, and restores lang metadata', () => {
+  const cache = new LiveCache()
+  const lines1 = [
+    { id: 1, text: 'Hello world', score: 0.98, box: { x: 0, y: 0, w: 100, h: 20 } },
+    { id: 2, text: 'Continue reading below', score: 0.96, box: { x: 0, y: 24, w: 160, h: 20 } },
+    { id: 3, text: 'blurry', score: 0.32, box: { x: 0, y: 48, w: 60, h: 20 } }
+  ]
+  cache.useTarget('openai|gpt-5-mini|zh-Hans|')
+  cache.setLang({ code: 'en', name: '英语', chat: true })
+  cache.add(lines1, { key: 'b1', lineIds: [1, 2], source: 'Hello world Continue reading below', translation: '你好世界，继续往下读', role: 'paragraph' })
+  // Low-confidence (< 0.5) OCR lines rely on image context and must not poison text cache
+  cache.add(lines1, { key: 'b2', lineIds: [3], source: 'Actual image text', translation: '图片真实文字', role: 'ui' })
+
+  // Switching to Japanese and back to Chinese retains cached Chinese blocks without wiping
+  cache.useTarget('openai|gpt-5-mini|ja|')
+  assert.equal(cache.match(lines1.slice(0, 2), 2).blocks.length, 0)
+  cache.add(lines1, { key: 'jb1', lineIds: [1, 2], source: 'Hello world Continue reading below', translation: 'こんにちは世界、続きを読む', role: 'paragraph' })
+
+  cache.useTarget('openai|gpt-5-mini|zh-Hans|')
+  const scrolled = [
+    { id: 10, text: '  HELLO   world ', score: 0.95, box: { x: 0, y: 0, w: 100, h: 20 } },
+    { id: 11, text: 'continue reading below', score: 0.95, box: { x: 0, y: 24, w: 160, h: 20 } },
+    { id: 12, text: 'Brand new paragraph', score: 0.97, box: { x: 0, y: 60, w: 140, h: 20 } },
+    { id: 13, text: 'blurry', score: 0.91, box: { x: 0, y: 84, w: 60, h: 20 } }
+  ]
+  const partial = cache.match(scrolled, 7)
+  assert.equal(partial.blocks.length, 1)
+  assert.deepEqual(partial.blocks[0].lineIds, [10, 11])
+  assert.equal(partial.blocks[0].translation, '你好世界，继续往下读')
+  assert.deepEqual(partial.lang, { code: 'en', name: '英语', chat: true })
+  assert.deepEqual(partial.rest.map((l) => l.id), [12, 13])
+})

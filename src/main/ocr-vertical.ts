@@ -1,6 +1,20 @@
 import type { Rect } from '../shared/types'
 import type { RgbaImage } from './ocr'
 
+const histR = new Uint32Array(256)
+const histG = new Uint32Array(256)
+const histB = new Uint32Array(256)
+
+function histMedian(hist: Uint32Array, total: number): number {
+  const target = (total >> 1) + 1
+  let acc = 0
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v]
+    if (acc >= target) return v
+  }
+  return 255
+}
+
 /** Turn upright glyphs in a vertical column into a horizontal recognition strip.
  * Projection gaps separate glyphs; nearby fragments (こ / 三 / ellipsis) stay
  * together. Samples remain upright and preserve their relative dimensions. */
@@ -10,23 +24,42 @@ export function unfoldVertical(img: RgbaImage, rect: Rect): (RgbaImage & { glyph
   const x1 = Math.min(width, Math.floor(rect.x + rect.w * 0.88))
   const y0 = Math.max(0, Math.floor(rect.y))
   const y1 = Math.min(height, Math.ceil(rect.y + rect.h))
-  const edges: number[][] = [[], [], []]
-  for (let y = y0; y < y1; y++) for (const x of [x0, x1 - 1]) {
-    const p = (y * width + x) * 4
-    for (let c = 0; c < 3; c++) edges[c].push(data[p + c])
-  }
   if (x1 <= x0 || y1 <= y0) return null
-  const bg = edges.map((v) => v.sort((a, b) => a - b)[v.length >> 1])
+
+  histR.fill(0)
+  histG.fill(0)
+  histB.fill(0)
+  let edgeCount = 0
+  const xR = x1 - 1
+  for (let y = y0; y < y1; y++) {
+    const pL = (y * width + x0) * 4
+    histR[data[pL]]++
+    histG[data[pL + 1]]++
+    histB[data[pL + 2]]++
+    const pR = (y * width + xR) * 4
+    histR[data[pR]]++
+    histG[data[pR + 1]]++
+    histB[data[pR + 2]]++
+    edgeCount += 2
+  }
+  const bg0 = histMedian(histR, edgeCount)
+  const bg1 = histMedian(histG, edgeCount)
+  const bg2 = histMedian(histB, edgeCount)
+
   const runs: { top: number; bottom: number }[] = []
   let left = x1, right = x0, start = -1
   for (let y = y0; y < y1; y++) {
     let ink = false
+    const rowOff = y * width
     for (let x = x0; x < x1; x++) {
-      const p = (y * width + x) * 4
-      if (Math.max(Math.abs(bg[0] - data[p]), Math.abs(bg[1] - data[p + 1]), Math.abs(bg[2] - data[p + 2])) < 64) continue
+      const p = (rowOff + x) * 4
+      const dr = Math.abs(bg0 - data[p])
+      const dg = Math.abs(bg1 - data[p + 1])
+      const db = Math.abs(bg2 - data[p + 2])
+      if (dr < 64 && dg < 64 && db < 64) continue
       ink = true
-      left = Math.min(left, x)
-      right = Math.max(right, x + 1)
+      if (x < left) left = x
+      if (x + 1 > right) right = x + 1
     }
     if (ink && start < 0) start = y
     if (!ink && start >= 0) { runs.push({ top: start, bottom: y }); start = -1 }
@@ -45,15 +78,36 @@ export function unfoldVertical(img: RgbaImage, rect: Rect): (RgbaImage & { glyph
   if (glyphs.length < 2 || glyphs.some((g) => g.bottom - g.top > em * 1.65)) return null
   const side = 48, outW = side * glyphs.length
   const out = new Uint8Array(outW * side * 4)
-  for (let p = 0; p < out.length; p += 4) { out[p] = bg[0]; out[p + 1] = bg[1]; out[p + 2] = bg[2]; out[p + 3] = 255 }
+  const out32 = new Uint32Array(out.buffer)
+  const bgWord = ((255 << 24) | (bg2 << 16) | (bg1 << 8) | bg0) >>> 0
+  out32.fill(bgWord)
+
+  const aligned = data.byteOffset % 4 === 0
+  const src32 = aligned ? new Uint32Array(data.buffer, data.byteOffset, data.byteLength >>> 2) : null
+
   glyphs.forEach((g, i) => {
     const h = g.bottom - g.top
     const scale = 40 / Math.max(em, h)
     const wOut = Math.round(em * scale), hOut = Math.round(h * scale)
-    for (let y = 0; y < hOut; y++) for (let x = 0; x < wOut; x++) {
-      const source = ((g.top + Math.min(h - 1, Math.floor(y / scale))) * width + left + Math.min(em - 1, Math.floor(x / scale))) * 4
-      const dest = ((y + Math.floor((side - hOut) / 2)) * outW + i * side + x + Math.floor((side - wOut) / 2)) * 4
-      out.set(data.subarray(source, source + 4), dest)
+    const padX = i * side + ((side - wOut) >> 1)
+    const padY = (side - hOut) >> 1
+    for (let y = 0; y < hOut; y++) {
+      const sy = (g.top + Math.min(h - 1, (y / scale) | 0)) * width + left
+      const dy = (y + padY) * outW + padX
+      if (src32) {
+        for (let x = 0; x < wOut; x++) {
+          out32[dy + x] = src32[sy + Math.min(em - 1, (x / scale) | 0)]
+        }
+      } else {
+        for (let x = 0; x < wOut; x++) {
+          const source = (sy + Math.min(em - 1, (x / scale) | 0)) * 4
+          const dest = (dy + x) * 4
+          out[dest] = data[source]
+          out[dest + 1] = data[source + 1]
+          out[dest + 2] = data[source + 2]
+          out[dest + 3] = data[source + 3]
+        }
+      }
     }
   })
   return { data: out, width: outW, height: side, glyphs: glyphs.length }

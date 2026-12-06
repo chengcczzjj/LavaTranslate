@@ -8,16 +8,20 @@ import { unfoldVertical } from '../src/main/ocr-vertical.ts'
 
 const require = createRequire(import.meta.url)
 function harness(platform) {
-  const calls = { create: [], det: [], rec: [] }
+  const calls = { create: [], det: [], rec: [], released: 0 }
   class Tensor { constructor(type, data, dims) { Object.assign(this, { type, data, dims }) } }
   const ort = { Tensor, InferenceSession: { create: async (file, options) => {
     calls.create.push(options)
     const det = file.endsWith('det.onnx')
-    return { outputNames: det ? ['prob'] : ['best_idx'], run: async ({ x }) => {
-      if (det) { calls.det.push(x.dims); return { prob: { data: new Float32Array(x.dims[2] * x.dims[3]) } } }
-      calls.rec.push(x.dims)
-      return { best_idx: { dims: [x.dims[0], 1], data: new BigInt64Array(x.dims[0]) }, best_prob: { data: new Float32Array(x.dims[0]) } }
-    } }
+    return {
+      outputNames: det ? ['prob'] : ['best_idx'],
+      release: async () => { calls.released++ },
+      run: async ({ x }) => {
+        if (det) { calls.det.push(x.dims); return { prob: { data: new Float32Array(x.dims[2] * x.dims[3]) } } }
+        calls.rec.push(x.dims)
+        return { best_idx: { dims: [x.dims[0], 1], data: new BigInt64Array(x.dims[0]) }, best_prob: { data: new Float32Array(x.dims[0]) } }
+      }
+    }
   } } }
   const { code } = transformSync(readFileSync(new URL('../src/main/ocr.ts', import.meta.url), 'utf8'), { loader: 'ts', format: 'cjs' })
   const module = { exports: {} }
@@ -29,6 +33,8 @@ function harness(platform) {
 
 test('CPU startup skips synthetic inference and Retina detection stays bounded', async () => {
   const { ocr, calls } = harness('darwin')
+  assert.equal(ocr.expectedProvider(), 'cpu')
+  assert.equal(calls.create.length, 0, 'expectedProvider must not eagerly load ONNX sessions')
   await ocr.init()
   assert.equal(calls.det.length, 0)
   assert.equal(calls.rec.length, 0)
@@ -39,10 +45,16 @@ test('CPU startup skips synthetic inference and Retina detection stays bounded',
   assert(w <= 1600 && h <= 1600)
   assert(w * h < 1_650_000, 'padding must not exceed the CPU pixel budget materially')
   assert.equal(calls.det.length, 1, 'one screenshot should run detection once')
+  await ocr.release()
+  assert.equal(calls.released, 2, 'idle release frees both det and rec ONNX sessions')
+  await ocr.recognize({ data: new Uint8Array(320 * 120 * 4).fill(255), width: 320, height: 120 })
+  assert.equal(calls.create.length, 4, 'subsequent recognize transparently reloads sessions')
 })
 
 test('Windows GPU path retains high resolution and GPU warm-up', async () => {
   const { ocr, calls } = harness('win32')
+  assert.equal(ocr.expectedProvider(), 'dml')
+  assert.equal(calls.create.length, 0)
   await ocr.init()
   assert.equal(ocr.provider, 'dml')
   assert.equal(calls.det.length, 2)

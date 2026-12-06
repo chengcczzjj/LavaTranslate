@@ -215,15 +215,61 @@ export class BlockParser {
   }
 }
 
+export { LiveCache, type CachedLangMeta } from './live-cache'
+
 // ------------------------------------------------------------------ OpenAI 兼容引擎（OpenAI 官方 / Codex 中转 / DeepSeek、通义等）
 /**
  * 推理强度依次尝试；模型不支持该档时退到下一档，最后不带 reasoning。
  * 翻译不需要深度思考：DeepSeek V4、GLM 等默认会先思考几百个 token，关掉后首字快 2–4 倍
  */
-function effortsFor(_model: string): (string | null)[] {
+function effortsFor(model: string): (string | null)[] {
   // 自测对照用：LENS_OPENAI_EFFORT=default 不传推理参数（模型默认会思考）
   if (env('LENS_OPENAI_EFFORT') === 'default') return [null]
+  // 已知不接受 reasoning_effort 的传统对话模型直接跳过，避免浪费一次完整带图 400 请求
+  if (/^(gpt-4|chatgpt-4o|claude-3-[05]-|gemini-1\.|gemini-2\.0|qwen-vl|qwen2|deepseek-chat)/i.test(model)) return [null]
+  // gpt-5 / mini / nano 最低只接受 minimal，不支持 none
+  if (/^gpt-5(?:$|-(?:mini|nano|codex))/i.test(model)) return ['minimal', 'low', null]
   return ['none', 'minimal', 'low', null]
+}
+
+interface LearnedCaps {
+  api?: 'responses' | 'chat'
+  effortIdx?: number
+  textOnly?: boolean
+  noUsage?: boolean
+  noExtra?: boolean
+}
+
+/** 跨引擎重建保留已探测出的服务商/模型能力，避免切换配置后重复触发 404/400 带图重试 */
+const learnedCaps = new Map<string, LearnedCaps>()
+
+function capsKey(baseURL: string, model: string) {
+  return `${baseURL.replace(/\/+$/, '')}|${model}`
+}
+
+function getCaps(baseURL: string, model: string): LearnedCaps | undefined {
+  return learnedCaps.get(capsKey(baseURL, model))
+}
+
+function updateCaps(baseURL: string, model: string, patch: LearnedCaps) {
+  const k = capsKey(baseURL, model)
+  const next = { ...learnedCaps.get(k), ...patch }
+  learnedCaps.delete(k)
+  learnedCaps.set(k, next)
+  while (learnedCaps.size > 128) {
+    learnedCaps.delete(learnedCaps.keys().next().value as string)
+  }
+}
+
+export function exportModelCaps(): Record<string, LearnedCaps> {
+  return Object.fromEntries(learnedCaps)
+}
+
+export function importModelCaps(raw: Record<string, LearnedCaps> | undefined) {
+  if (!raw || typeof raw !== 'object') return
+  for (const [k, v] of Object.entries(raw)) {
+    if (v && typeof v === 'object') updateCaps(k.split('|')[0] ?? '', k.split('|').slice(1).join('|'), v)
+  }
 }
 
 type Part = { type: 'text'; text: string } | { type: 'image'; url: string }
@@ -246,6 +292,14 @@ function imageUnsupported(e: unknown) {
   return e instanceof OpenAI.APIError && /image|vision|multimodal|modalit|unsupported.*(content|type)|content.*type|unknown variant/i.test(e.message)
 }
 
+/** 参数名本身不被识别（如 Unsupported parameter: reasoning_effort），应直接跳到 null 而非逐档尝试 */
+function unsupportedParam(msg: string) {
+  return (
+    /(unknown|unrecognized|unsupported|unexpected|extra|unpermitted)\s+(parameter|field|key|argument|property)|extra_forbidden|additional properties/i.test(msg) &&
+    !/(invalid|unsupported)\s+value|must be one of|enum|allowed values|supported values/i.test(msg)
+  )
+}
+
 export class OpenAIEngine implements Engine {
   readonly name: string
   private client: OpenAI
@@ -253,6 +307,8 @@ export class OpenAIEngine implements Engine {
   private effortIdx = 0
   /** 模型不支持看图：只发 OCR 文本 */
   private textOnly = false
+  /** 服务商不支持 stream_options.include_usage */
+  private noUsage = false
   /** 先用 Responses（与 Codex 相同），服务商没有这个接口时改用 Chat Completions 并记住 */
   private api: 'responses' | 'chat'
   /** Chat Completions 里关掉思考的参数（各家写法不同）；服务商不认时去掉并记住 */
@@ -264,8 +320,13 @@ export class OpenAIEngine implements Engine {
     opts: { api?: 'responses' | 'chat' | 'auto'; chatExtra?: Record<string, unknown>; timeout?: number; maxRetries?: number } = {}
   ) {
     this.name = model
-    this.api = opts.api === 'chat' || env('LENS_OPENAI_API') === 'chat' ? 'chat' : 'responses'
-    this.extra = env('LENS_OPENAI_EFFORT') === 'default' ? null : (opts.chatExtra ?? null)
+    const saved = getCaps(creds.baseURL, model)
+    const defaultApi = opts.api === 'chat' || env('LENS_OPENAI_API') === 'chat' ? 'chat' : 'responses'
+    this.api = opts.api === 'chat' || opts.api === 'responses' ? defaultApi : (saved?.api ?? defaultApi)
+    this.effortIdx = env('LENS_OPENAI_EFFORT') === 'default' ? 0 : (saved?.effortIdx ?? 0)
+    this.textOnly = saved?.textOnly ?? false
+    this.noUsage = saved?.noUsage ?? false
+    this.extra = env('LENS_OPENAI_EFFORT') === 'default' || saved?.noExtra ? null : (opts.chatExtra ?? null)
     this.client = new OpenAI({
       apiKey: creds.apiKey,
       baseURL: creds.baseURL,
@@ -285,13 +346,17 @@ export class OpenAIEngine implements Engine {
   private async withEffort<T>(call: (effort: string | null) => Promise<T>): Promise<T> {
     const efforts = effortsFor(this.model)
     for (;;) {
-      const effort = efforts[Math.min(this.effortIdx, efforts.length - 1)]
+      const idx = Math.min(this.effortIdx, efforts.length - 1)
+      const effort = efforts[idx]
       try {
-        return await call(effort)
+        const res = await call(effort)
+        updateCaps(this.creds.baseURL, this.model, { effortIdx: idx })
+        return res
       } catch (e) {
         if (e instanceof OpenAI.BadRequestError && effort && !badKey(e)) {
-          // 明确是这一档不支持：试下一档；其他 400（可能根本不认 reasoning 参数）：直接不带它重试
-          this.effortIdx = /reason|effort/i.test(e.message) ? this.effortIdx + 1 : efforts.length - 1
+          // 字段本身不认：直接去掉推理参数；只是枚举档位不支持：换下一档
+          this.effortIdx = !unsupportedParam(e.message) && /reason|effort/i.test(e.message) ? idx + 1 : efforts.length - 1
+          updateCaps(this.creds.baseURL, this.model, { effortIdx: this.effortIdx })
           continue
         }
         throw e
@@ -323,10 +388,12 @@ export class OpenAIEngine implements Engine {
             { signal }
           )
         )
+        updateCaps(this.creds.baseURL, this.model, { api: 'responses' })
         return await this.drain(stream, onText)
       } catch (e) {
         if (!missingEndpoint(e)) throw e
         this.api = 'chat'
+        updateCaps(this.creds.baseURL, this.model, { api: 'chat' })
       }
     }
     return this.chat(instructions, parts, signal, onText)
@@ -374,16 +441,21 @@ export class OpenAIEngine implements Engine {
     const open = (usage: boolean) =>
       this.extra ? create(usage, this.extra) : this.withEffort((effort) => create(usage, effort ? { reasoning_effort: effort } : {}))
     let stream
-    for (let usage = true; ; ) {
+    for (let usage = !this.noUsage; ; ) {
       try {
         stream = await open(usage)
         break
       } catch (e) {
         if (!(e instanceof OpenAI.BadRequestError)) throw e
         // 少数服务不认 stream_options
-        if (usage && /stream_options|include_usage/i.test(e.message)) usage = false
-        else if (this.extra && !badKey(e)) this.extra = null
-        else throw e
+        if (usage && /stream_options|include_usage/i.test(e.message)) {
+          usage = false
+          this.noUsage = true
+          updateCaps(this.creds.baseURL, this.model, { noUsage: true })
+        } else if (this.extra && !badKey(e)) {
+          this.extra = null
+          updateCaps(this.creds.baseURL, this.model, { noExtra: true })
+        } else throw e
       }
     }
     let usage: TranslateResult['usage']
@@ -428,6 +500,7 @@ export class OpenAIEngine implements Engine {
         // 纯文本模型：去掉截图，只用 OCR 文本翻译
         if (this.textOnly || firstTokenMs !== undefined || !imageUnsupported(e)) throw e
         this.textOnly = true
+        updateCaps(this.creds.baseURL, this.model, { textOnly: true })
         usage = await this.run(SYSTEM_PROMPT, parts(), signal, onText)
       }
       parser.end()

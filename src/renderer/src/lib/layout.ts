@@ -1,5 +1,5 @@
 import type { BlockColors, OcrLine, TranslatedBlock } from '@shared/types'
-import { breakLines, ellipsizeProse, familyFor, fontOf, inkFactor, isCjk, longUnit, measure, mostlyCjk, MONO, scriptRatio, tokenize, wrapProse, type Slot } from './fit'
+import { breakLines, ellipsizeProse, familyFor, fontOf, inkFactor, isCjk, longUnit, measure, mostlyCjk, MONO, quantizeFs, scriptRatio, segmentGraphemes, tokenize, wrapProse, type Slot } from './fit'
 import { layoutBubble } from './bubble-layout'
 
 export const PATCH_PAD = 2
@@ -28,45 +28,144 @@ export interface Layout {
   box: Slot
 }
 
+export interface IncrementalLayoutState {
+  lines: OcrLine[]
+  colors: Record<number, BlockColors>
+  scale: number
+  width: number
+  height: number
+  targetLang: string
+  lineMap: Map<number, OcrLine>
+  blocks: TranslatedBlock[]
+  safeIndex: number
+  layouts: Layout[]
+  occupied: Slot[]
+  handled: Set<string>
+}
+
 /** 按流式到达顺序占位，后到的译文既避让所有原文，也避让已经排好的译文。 */
 export function layoutBlocks(
   blocks: TranslatedBlock[], lines: OcrLine[], colors: Record<number, BlockColors>,
   scale: number, width: number, height: number, targetLang: string
 ): Layout[] {
-  if (!(scale > 0 && width > 0 && height > 0)) return []
-  const lineMap = new Map(lines.map((l) => [l.id, l]))
-  const layouts: Layout[] = []
-  const occupied: Slot[] = []
-  const handled = new Set<string>()
-  for (const block of blocks) {
-    if (block.keep || handled.has(block.key)) continue
-    const own = block.lineIds.map((id) => lineMap.get(id)).filter((l): l is OcrLine => !!l)
-    const region = own.length ? colors[own[0].id]?.textRegion : undefined
-    if (!isCjk(targetLang) && region && own.every((l) => l.vertical && !l.rotation && colors[l.id]?.textRegion?.id === region.id)) {
-      const ids = new Set(region.lineIds)
-      const related = blocks.filter((b) => b.lineIds.some((id) => ids.has(id)))
-      // Wait for this bubble's remaining paragraphs; don't lay the first one
-      // across source text that is still being translated. Other bubbles stream.
-      if (!region.lineIds.every((id) => related.some((b) => b.lineIds.includes(id)))) continue
-      if (related.every((b) => !b.keep && b.lineIds.every((id) => ids.has(id)))) {
-        const regionLines = region.lineIds.map((id) => lineMap.get(id)!).filter(Boolean)
-        const obstacles = [...lines.filter((l) => !ids.has(l.id)).map((l) => ({ x: l.box.x / scale, y: l.box.y / scale, w: l.box.w / scale, h: l.box.h / scale })), ...occupied]
-        const group = layoutBubble(related, regionLines, region.box, colors, scale, targetLang, width, height, obstacles)
-        if (group) {
-          layouts.push(...group)
-          occupied.push(...group.flatMap((l) => l.pieces.filter((p) => p.text)))
-          related.forEach((b) => handled.add(b.key))
+  return layoutBlocksIncremental(null, blocks, lines, colors, scale, width, height, targetLang).layouts
+}
+
+/**
+ * 流式增量排版：在无未完成竖排气泡的前缀处保存检查点，新块到达时直接从 safeIndex 续排，
+ * 将流式过程从 O(N^2) 降为 O(N)，结果与全量 layoutBlocks 完全一致。
+ */
+export function layoutBlocksIncremental(
+  prev: IncrementalLayoutState | null,
+  blocks: TranslatedBlock[], lines: OcrLine[], colors: Record<number, BlockColors>,
+  scale: number, width: number, height: number, targetLang: string
+): { layouts: Layout[]; state: IncrementalLayoutState | null } {
+  if (!(scale > 0 && width > 0 && height > 0)) return { layouts: [], state: null }
+
+  const sameSession =
+    !!prev &&
+    prev.lines === lines &&
+    prev.colors === colors &&
+    prev.scale === scale &&
+    prev.width === width &&
+    prev.height === height &&
+    prev.targetLang === targetLang
+
+  let canResume = sameSession && prev!.safeIndex <= blocks.length
+  if (canResume) {
+    for (let i = 0; i < prev!.safeIndex; i++) {
+      if (prev!.blocks[i] !== blocks[i]) {
+        canResume = false
+        break
+      }
+    }
+  }
+
+  const lineMap = sameSession ? prev!.lineMap : new Map(lines.map((l) => [l.id, l]))
+  const layouts = canResume ? [...prev!.layouts] : []
+  const occupied = canResume ? [...prev!.occupied] : []
+  const handled = canResume ? new Set(prev!.handled) : new Set<string>()
+  const startIdx = canResume ? prev!.safeIndex : 0
+
+  let safeIndex = startIdx
+  let safeLayoutsLen = layouts.length
+  let safeOccupiedLen = occupied.length
+  let safeHandled: Set<string> | null = null
+  let sawDeferred = false
+
+  for (let i = startIdx; i < blocks.length; i++) {
+    const block = blocks[i]
+    if (!block.keep && !handled.has(block.key)) {
+      const own = block.lineIds.map((id) => lineMap.get(id)).filter((l): l is OcrLine => !!l)
+      const region = own.length ? colors[own[0].id]?.textRegion : undefined
+      let placedBubble = false
+      if (!isCjk(targetLang) && region && own.every((l) => l.vertical && !l.rotation && colors[l.id]?.textRegion?.id === region.id)) {
+        const ids = new Set(region.lineIds)
+        const related = blocks.filter((b) => b.lineIds.some((id) => ids.has(id)))
+        // Wait for this bubble's remaining paragraphs; don't lay the first one
+        // across source text that is still being translated. Other bubbles stream.
+        if (!region.lineIds.every((id) => related.some((b) => b.lineIds.includes(id)))) {
+          if (!sawDeferred) {
+            sawDeferred = true
+            safeHandled = new Set(handled)
+          }
           continue
+        }
+        if (related.every((b) => !b.keep && b.lineIds.every((id) => ids.has(id)))) {
+          const regionLines = region.lineIds.map((id) => lineMap.get(id)!).filter(Boolean)
+          const obstacles = [...lines.filter((l) => !ids.has(l.id)).map((l) => ({ x: l.box.x / scale, y: l.box.y / scale, w: l.box.w / scale, h: l.box.h / scale })), ...occupied]
+          const group = layoutBubble(related, regionLines, region.box, colors, scale, targetLang, width, height, obstacles)
+          if (group) {
+            layouts.push(...group)
+            for (const g of group) for (const p of g.pieces) if (p.text) occupied.push(p)
+            related.forEach((b) => handled.add(b.key))
+            placedBubble = true
+          }
+        }
+      }
+      if (!placedBubble) {
+        const layout = layoutBlock(block, lineMap, lines, colors, scale, width, height, targetLang, occupied)
+        if (layout) {
+          layouts.push(layout)
+          // 补丁始终在文字下层；只为字占位，避免反复叠加补丁留白，把相邻段落无故挤开。
+          for (const p of layout.pieces) if (p.text) occupied.push(p)
         }
       }
     }
-    const layout = layoutBlock(block, lineMap, lines, colors, scale, width, height, targetLang, occupied)
-    if (!layout) continue
-    layouts.push(layout)
-    // 补丁始终在文字下层；只为字占位，避免反复叠加补丁留白，把相邻段落无故挤开。
-    occupied.push(...layout.pieces.filter((p) => p.text))
+    if (!sawDeferred) {
+      // 若某个竖排气泡把未来下标 (> i) 的关联块提前排好了，要等循环走到所有已排块之后才能作为安全检查点
+      let aheadHandled = false
+      if (handled.size > 0) {
+        for (let j = i + 1; j < blocks.length; j++) {
+          if (handled.has(blocks[j].key)) {
+            aheadHandled = true
+            break
+          }
+        }
+      }
+      if (!aheadHandled) {
+        safeIndex = i + 1
+        safeLayoutsLen = layouts.length
+        safeOccupiedLen = occupied.length
+      }
+    }
   }
-  return layouts
+
+  const state: IncrementalLayoutState = {
+    lines,
+    colors,
+    scale,
+    width,
+    height,
+    targetLang,
+    lineMap,
+    blocks: blocks.slice(0, safeIndex),
+    safeIndex,
+    layouts: layouts.slice(0, safeLayoutsLen),
+    occupied: occupied.slice(0, safeOccupiedLen),
+    handled: sawDeferred && safeHandled ? safeHandled : new Set(handled)
+  }
+  return { layouts, state }
 }
 
 const overlaps = (a: Slot, b: Slot) => a.x < b.x + b.w - 1e-6 && a.x + a.w > b.x + 1e-6 && a.y < b.y + b.h - 1e-6 && a.y + a.h > b.y + 1e-6
@@ -161,30 +260,40 @@ function layoutBlock(
   const valid = (fit: Fit | null): Fit | null => {
     if (!fit) return null
     const ps = fit.pieces.filter((p) => p.text)
-    for (const [i, p] of ps.entries()) {
-      if (p.x < 0 || p.y < 0 || p.x + p.w > layerW + 0.01 || p.y + p.h > layerH + 0.01 ||
-        guards.some((g) => overlaps(p, g)) || ps.slice(0, i).some((q) => overlaps(p, q))) return null
+    if (!ps.length) return null
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i]
+      if (p.x < 0 || p.y < 0 || p.x + p.w > layerW + 0.01 || p.y + p.h > layerH + 0.01) return null
+      for (let j = 0; j < i; j++) if (overlaps(p, ps[j])) return null
+      for (let g = 0; g < guards.length; g++) if (overlaps(p, guards[g])) return null
     }
-    return ps.length ? fit : null
+    return fit
   }
   // 原文字号：各行由笔画高度估计，取中位数
   const srcFs = median(ls.map((l, i) => lineFontSize(l, colors[l.id], geo[i], scale)))
-  const base = Math.max(8, srcFs * scriptRatio(srcCjk, cjk))
+  const base = quantizeFs(Math.max(8, srcFs * scriptRatio(srcCjk, cjk)))
   // 大字号的方块字用粗体会显得过重
   const weight = bold ? (cjk && base > 26 ? 500 : 600) : 400
   const done = (fit: Fit, align: Layout['align']): Layout => {
     const ps = fit.pieces
     const patches = ps.flatMap((p) => {
       const r = grow(p, PATCH_PAD)
-      const clipped = { x: Math.max(0, r.x), y: Math.max(0, r.y), w: Math.min(layerW, r.x + r.w) - Math.max(0, r.x), h: Math.min(layerH, r.y + r.h) - Math.max(0, r.y) }
-      return blockers.reduce<Slot[]>((parts, b) => parts.flatMap((q) => subtract(q, grow(b, 1))), [clipped])
-        .filter((q) => q.w > 0 && q.h > 0).map((q) => ({ ...q, text: '', bg: p.bg }))
+      const cx = Math.max(0, r.x), cy = Math.max(0, r.y)
+      const clipped = { x: cx, y: cy, w: Math.min(layerW, r.x + r.w) - cx, h: Math.min(layerH, r.y + r.h) - cy }
+      if (clipped.w <= 0 || clipped.h <= 0) return []
+      let parts: Slot[] = [clipped]
+      for (let i = 0; i < blockers.length && parts.length > 0; i++) {
+        const gb = grow(blockers[i], 1)
+        if (!overlaps(clipped, gb)) continue
+        parts = parts.flatMap((q) => subtract(q, gb))
+      }
+      return parts.filter((q) => q.w > 0 && q.h > 0).map((q) => ({ ...q, text: '', bg: p.bg }))
     })
     const x0 = Math.min(...ps.map((q) => q.x))
     const y0 = Math.min(...ps.map((q) => q.y))
     const x1 = Math.max(...ps.map((q) => q.x + q.w))
     const y1 = Math.max(...ps.map((q) => q.y + q.h))
-    return { key: block.key, pieces: ps, patches, truncated: !!fit.truncated, fullText: block.translation, fontSize: fit.fontSize, fg, family, weight, align, box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } }
+    return { key: block.key, pieces: ps, patches, truncated: !!fit.truncated, fullText: block.translation, fontSize: quantizeFs(fit.fontSize), fg, family, weight, align, box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } }
   }
 
   if (ls.every((l) => l.vertical)) {
@@ -214,11 +323,12 @@ function layoutBlock(
       // A paragraph may span several unequal-height columns. Keep each column
       // inside its own source box and flow from the right column to the left.
       // Upright text uses grapheme advances; sideways text uses actual widths.
-      const chars = Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text.replace(/\s*\n\s*/g, ' ')), (s) => s.segment)
-      const topSize = Math.min(base, ...textColumns.map((c) => c.slot.w * 0.86))
+      const chars = segmentGraphemes(text.replace(/\s*\n\s*/g, ' '))
+      const topSize = quantizeFs(Math.min(base, ...textColumns.map((c) => c.slot.w * 0.86)))
       if (topSize <= 0) return null
-      const minSize = Math.min(topSize, Math.max(8, topSize * 0.5))
-      const placeColumns = (fs: number, truncate = false, emergency = false): Fit | null => {
+      const minSize = quantizeFs(Math.min(topSize, Math.max(8, topSize * 0.5)))
+      const placeColumns = (rawFs: number, truncate = false, emergency = false): Fit | null => {
+        const fs = quantizeFs(rawFs)
         const font = fontOf(weight, fs, family)
         if (sideways) {
           const prose = text.replace(/\s*\n\s*/g, ' ')
@@ -260,7 +370,7 @@ function layoutBlock(
         const last = pieces.findLast((p) => p.text)
         if (!last) return null
         if (at < chars.length) {
-          const tail = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(last.text)].map((s) => s.segment)
+          const tail = segmentGraphemes(last.text)
           tail.pop()
           while (tail.length && !upright && measure(font, tail.join('') + '…') > last.h - 2) tail.pop()
           last.text = tail.join('') + '…'
@@ -463,10 +573,13 @@ function layoutBlock(
   const multi = rows.length > 1
   const wrapOk = multi || !(block.role === 'ui' || block.role === 'code') || units.length > 8
   const borrowAt = multi ? 0.86 : 0.76
-  const floor = Math.min(base, Math.max(8, base * 0.5))
+  const floor = quantizeFs(Math.min(base, Math.max(8, base * 0.5)))
   const sizes: number[] = []
-  for (let fs = base; fs > floor; fs *= 0.95) sizes.push(fs)
-  sizes.push(floor)
+  for (let fs = base; fs > floor; fs *= 0.95) {
+    const qfs = quantizeFs(fs)
+    if (sizes[sizes.length - 1] !== qfs) sizes.push(qfs)
+  }
+  if (sizes[sizes.length - 1] !== floor) sizes.push(floor)
   for (const fs of sizes) {
     const fit = inSlots(fs) ?? (wrapOk ? reflow(fs, Math.min(ownBottom, extBottom)) : null) ?? (wrapOk && fs <= base * borrowAt ? reflow(fs, extBottom) : null)
     if (fit) return done(fit, align)
@@ -478,7 +591,7 @@ function layoutBlock(
 
 /** 仅在完整译文怎么排都放不下时使用；按字素截断，不切开 emoji/组合字符。 */
 function ellipsize(text: string, font: string, width: (k: number) => number, maxLines: number) {
-  const chars = Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (s) => s.segment)
+  const chars = segmentGraphemes(text)
   let lo = 0, hi = chars.length
   let best = breakLines(['…'], font, width, maxLines)
   while (lo <= hi) {

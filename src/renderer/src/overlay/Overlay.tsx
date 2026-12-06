@@ -31,7 +31,7 @@ type Drag =
   | { kind: 'draw'; x0: number; y0: number }
   | { kind: 'press'; x0: number; y0: number; rect: Rect; block: string | null }
   | { kind: 'move'; x0: number; y0: number; rect: Rect }
-  | { kind: 'resize'; x0: number; y0: number; rect: Rect; edge: Edge }
+  | { kind: 'resize'; x0: number; y0: number; rect: Rect; edge: Edge; started?: boolean }
   | { kind: 'quick'; x0: number; y0: number; x: number; y: number; w: number; h: number }
 
 interface FrameMeta {
@@ -56,7 +56,8 @@ const SAME_LIMIT = 40
 export function Overlay() {
   const i = useI18n()
   const canvas = useRef<HTMLCanvasElement>(null)
-  const pixels = useRef<Uint8Array | null>(null)
+  /** 按住空格穿透前仅拍下当前选区小图，用于返回后比对选区画面是否变化，不再常驻整屏 31.6MB 像素数组 */
+  const prevSelCrop = useRef<{ rect: Rect; data: Uint8ClampedArray } | null>(null)
   const [meta, setMeta] = useState<FrameMeta | null>(null)
   const [workArea, setWorkArea] = useState<Rect | null>(null)
   const [stage, setStage] = useState<Stage>('hidden')
@@ -119,20 +120,90 @@ export function Overlay() {
   /** 暂停期间收到的翻译事件，松开 Alt 后按顺序补上；不暂停时为 null */
   const held = useRef<TranslateEvent[] | null>(null)
   const applyRef = useRef<(e: TranslateEvent) => void>(() => {})
+  const pendingBlocks = useRef<TranslatedBlock[]>([])
+  const blockRaf = useRef(0)
+  const selRaf = useRef(0)
+  const pendingSel = useRef<Rect | null>(null)
+  const quickDragRaf = useRef(0)
+  const pendingQuickDrag = useRef<QuickOrigin | null>(null)
+  const qArea = useMemo(() => quickArea(vw, vh, workArea), [vw, vh, workArea])
   const altChipRef = useRef<HTMLDivElement>(null)
   const [altChipW, setAltChipW] = useState(0)
   /** 原文 / 译文每切换一次加一：选区上扫过一道光 */
   const [sweepN, setSweepN] = useState(0)
-  /** 帧回调只注册一次，靠它读当前状态 */
-  const live = useRef({ stage, sel, snap, meta })
-  live.current = { stage, sel, snap, meta }
+  /** 帧与指针回调只注册一次，靠它读当前状态 */
+  const live = useRef({ stage, sel, snap, meta, vw, vh, adjusting, qArea })
+  live.current = { stage, sel, snap, meta, vw, vh, adjusting, qArea }
 
   const scale = meta?.scale ?? window.devicePixelRatio
+
+  const flushBlocks = useCallback(() => {
+    if (blockRaf.current) {
+      cancelAnimationFrame(blockRaf.current)
+      blockRaf.current = 0
+    }
+    if (!pendingBlocks.current.length) return
+    const batch = pendingBlocks.current
+    pendingBlocks.current = []
+    setBlocks((bs) => [...bs, ...batch])
+  }, [])
+
+  const clearPendingBlocks = useCallback(() => {
+    if (blockRaf.current) {
+      cancelAnimationFrame(blockRaf.current)
+      blockRaf.current = 0
+    }
+    pendingBlocks.current = []
+  }, [])
+
+  const cancelSelRaf = useCallback(() => {
+    if (selRaf.current) {
+      cancelAnimationFrame(selRaf.current)
+      selRaf.current = 0
+    }
+    pendingSel.current = null
+    if (quickDragRaf.current) {
+      cancelAnimationFrame(quickDragRaf.current)
+      quickDragRaf.current = 0
+    }
+    pendingQuickDrag.current = null
+  }, [])
+
+  const scheduleQuickDrag = useCallback((origin: QuickOrigin) => {
+    pendingQuickDrag.current = origin
+    if (!quickDragRaf.current) {
+      quickDragRaf.current = requestAnimationFrame(() => {
+        quickDragRaf.current = 0
+        if (pendingQuickDrag.current) {
+          const next = pendingQuickDrag.current
+          pendingQuickDrag.current = null
+          setQuickDragged(next)
+        }
+      })
+    }
+  }, [])
+
+  const scheduleSel = useCallback((r: Rect) => {
+    pendingSel.current = r
+    if (!selRaf.current) {
+      selRaf.current = requestAnimationFrame(() => {
+        selRaf.current = 0
+        if (pendingSel.current) {
+          const next = pendingSel.current
+          pendingSel.current = null
+          setSel(next)
+        }
+      })
+    }
+  }, [])
 
   // ------------------------------------------------------------ 帧
   const reset = useCallback(() => {
     reqId.current++
     drag.current = null
+    clearPendingBlocks()
+    cancelSelRaf()
+    prevSelCrop.current = null
     setStage('hidden')
     setShown(false)
     setSel(null)
@@ -162,15 +233,18 @@ export function Overlay() {
     setPassing(false)
     held.current = null
     setAltPeek(false)
-  }, [])
+  }, [clearPendingBlocks, cancelSelRaf])
 
   /** 松开 Alt：恢复译文，补上暂停期间到达的翻译结果 */
   const endAlt = useCallback(() => {
     const q = held.current
     held.current = null
     setAltPeek(false)
-    if (q) for (const ev of q) applyRef.current(ev)
-  }, [])
+    if (q) {
+      for (const ev of q) applyRef.current(ev)
+      flushBlocks()
+    }
+  }, [flushBlocks])
 
   useEffect(() => {
     let revealTimer = 0
@@ -201,13 +275,13 @@ export function Overlay() {
       const prev = live.current
       const keep = f.refresh && !f.quick && prev.meta?.width === f.width && prev.meta.height === f.height && prev.meta.scale === f.scale
         ? (prev.stage === 'selected' ? prev.sel : scrollSelection.current) : null
-      const same = prev.stage === 'selected' && !!keep && !!pixels.current && sameRegion(pixels.current, f.pixels, f.width, selPhys.current)
+      const same = prev.stage === 'selected' && !!keep && !!prevSelCrop.current && sameCropRegion(prevSelCrop.current, f.pixels, f.width, f.height)
+      prevSelCrop.current = null
       scrollSelection.current = null
       setPassing(false)
       const draft = replyDraft.current
       if (!same) reset()
       else endAlt()
-      pixels.current = f.pixels.byteLength ? f.pixels : null
       const c = canvas.current
       if (c) {
         if (f.width > 0 && f.height > 0 && f.pixels.byteLength > 0) {
@@ -287,6 +361,9 @@ export function Overlay() {
     })
     const offQuick = window.lens.onQuick((msg) => {
       reqId.current++
+      clearPendingBlocks()
+      cancelSelRaf()
+      prevSelCrop.current = null
       window.lens.cancel()
       drag.current = null
       held.current = null
@@ -307,7 +384,6 @@ export function Overlay() {
       setQuickDragged(null)
       setQuickDragging(false)
       setRpH(0)
-      pixels.current = null
       const c = canvas.current
       if (c) {
         c.width = 1
@@ -319,13 +395,26 @@ export function Overlay() {
     })
     const offPassing = window.lens.onPassing((rect) => {
       cancelReveal()
+      const c = canvas.current
+      const r = selPhys.current
+      if (live.current.stage === 'selected' && c && r.w > 0 && r.h > 0 && c.width > 1 && c.height > 1) {
+        const ctx = c.getContext('2d')
+        if (ctx) {
+          const cx = Math.max(0, Math.min(c.width - 1, Math.round(r.x)))
+          const cy = Math.max(0, Math.min(c.height - 1, Math.round(r.y)))
+          const cw = Math.max(1, Math.min(c.width - cx, Math.round(r.w)))
+          const ch = Math.max(1, Math.min(c.height - cy, Math.round(r.h)))
+          prevSelCrop.current = { rect: { x: cx, y: cy, w: cw, h: ch }, data: ctx.getImageData(cx, cy, cw, ch).data }
+        }
+      } else {
+        prevSelCrop.current = null
+      }
       scrollSelection.current = live.current.stage === 'idle' ? rect : null
       setPassing(true)
     })
     const offReset = window.lens.onReset(() => {
       cancelReveal()
       reset()
-      pixels.current = null
       const c = canvas.current
       if (c) {
         c.width = 1
@@ -335,6 +424,8 @@ export function Overlay() {
     window.lens.overlayReady?.()
     return () => {
       cancelReveal()
+      clearPendingBlocks()
+      cancelSelRaf()
       window.removeEventListener('resize', syncViewport)
       offFrame()
       offShown()
@@ -342,7 +433,7 @@ export function Overlay() {
       offPassing()
       offReset()
     }
-  }, [reset, endAlt])
+  }, [reset, endAlt, clearPendingBlocks, cancelSelRaf])
 
   useEffect(() => window.lens.onSettings((s) => setAutoTranslate(s.autoTranslate)), [])
 
@@ -361,6 +452,7 @@ export function Overlay() {
       selPhys.current = phys
       // 按着 Alt 时重新开始翻译（换语言、重试）：仍然暂停，丢掉旧请求攒下的结果
       if (held.current) held.current = []
+      clearPendingBlocks()
       setPhase('ocr')
       setBlocks([])
       if (!opts.reuseOcr) setColors({})
@@ -374,20 +466,36 @@ export function Overlay() {
       }
       window.lens.translate({ requestId: id, displayId: meta.displayId, rect: phys, targetLang: opts.lang ?? target, reuseOcr: !!opts.reuseOcr, manual: opts.manual })
     },
-    [meta, target]
+    [meta, target, clearPendingBlocks]
   )
 
   applyRef.current = (event: TranslateEvent) => {
     switch (event.type) {
       case 'ocr': {
-        // OCR 一出来就按行采样颜色，译文到达时直接可用
-        const px = pixels.current
-        if (px && meta) {
+        // OCR 一出来就按选区所在的横向条带临时取样颜色，取完即释放，避免常驻整屏像素数组
+        const c = canvas.current
+        if (c && meta && event.lines.length > 0) {
           const o = selPhys.current
-          const cs: Record<number, BlockColors> = {}
-          for (const l of event.lines) cs[l.id] = sampleColors(px, meta.width, meta.height, { x: l.box.x + o.x, y: l.box.y + o.y, w: l.box.w, h: l.box.h }, l.box.h)
-          sampleTextRegions(px, meta.width, meta.height, o, event.lines, cs)
-          setColors(cs)
+          const bandY = Math.max(0, Math.floor(o.y) - 4)
+          const bandBottom = Math.min(meta.height, Math.ceil(o.y + o.h) + 4)
+          const bandH = bandBottom - bandY
+          const ctx = bandH > 0 && o.w > 0 ? c.getContext('2d') : null
+          if (ctx) {
+            const raw = ctx.getImageData(0, bandY, meta.width, bandH).data
+            const bandPx = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+            const cs: Record<number, BlockColors> = {}
+            for (const l of event.lines) {
+              cs[l.id] = sampleColors(
+                bandPx,
+                meta.width,
+                bandH,
+                { x: l.box.x + o.x, y: l.box.y + o.y - bandY, w: l.box.w, h: l.box.h },
+                l.box.h
+              )
+            }
+            sampleTextRegions(bandPx, meta.width, bandH, { x: o.x, y: o.y - bandY, w: o.w, h: o.h }, event.lines, cs)
+            setColors(cs)
+          }
         }
         setLines(event.lines)
         break
@@ -399,16 +507,20 @@ export function Overlay() {
         setLang({ code: event.code, name: event.name, chat: event.chat })
         break
       case 'recognized':
+        flushBlocks()
         setRecognized(event.reason)
         setPhase('done')
         break
       case 'block':
-        setBlocks((bs) => [...bs, event.block])
+        pendingBlocks.current.push(event.block)
+        if (!blockRaf.current) blockRaf.current = requestAnimationFrame(flushBlocks)
         break
       case 'done':
+        flushBlocks()
         setPhase('done')
         break
       case 'error':
+        flushBlocks()
         setPhase('error')
         setError({ message: event.message, code: event.code })
         break
@@ -437,23 +549,25 @@ export function Overlay() {
     () => (phase === 'translating' ? new Set(lines.filter((l) => !covered.has(l.id)).map((l) => l.id)) : null),
     [phase, lines, covered]
   )
-  const progress = { done: lines.filter((l) => covered.has(l.id)).length, total: lines.length }
+  const progress = useMemo(
+    () => ({ done: lines.reduce((n, l) => n + (covered.has(l.id) ? 1 : 0), 0), total: lines.length }),
+    [lines, covered]
+  )
 
   // ------------------------------------------------------------ 指针交互
   const pointAt = (e: React.MouseEvent | MouseEvent) => ({ x: e.clientX, y: e.clientY })
 
   const finalize = useCallback(
     (r: Rect) => {
+      cancelSelRaf()
       const rect = clampRect(r, vw, vh)
       setSel(rect)
       setStage('selected')
       setAdjusting(false)
       startTranslate(rect)
     },
-    [startTranslate, vw, vh]
+    [startTranslate, vw, vh, cancelSelRaf]
   )
-
-  const qArea = useMemo(() => quickArea(vw, vh, workArea), [vw, vh, workArea])
 
   const startQuickDrag = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0 || stage !== 'quick') return
@@ -488,118 +602,6 @@ export function Overlay() {
     drag.current = { kind: 'pending', x0: p.x, y0: p.y }
   }
 
-  useEffect(() => {
-    const move = (e: MouseEvent) => {
-      const p = pointAt(e)
-      const d = drag.current
-      if (!d) {
-        if (stage === 'idle' && meta) {
-          const w = meta.windows.find((r) => inside(p.x * meta.scale, p.y * meta.scale, r))
-          const next = w ? toCss(w, meta.scale) : null
-          setSnap((prev) => (sameRect(prev, next) ? prev : next))
-        }
-        return
-      }
-      if (d.kind === 'quick') {
-        if (e.buttons === 0) {
-          drag.current = null
-          setQuickDragging(false)
-          return
-        }
-        setQuickDragged(clampQuickDrag(d.x + p.x - d.x0, d.y + p.y - d.y0, d.w, d.h, qArea))
-        return
-      }
-      const dist = Math.hypot(p.x - d.x0, p.y - d.y0)
-      if (d.kind === 'pending' && dist > 3) {
-        drag.current = { kind: 'draw', x0: d.x0, y0: d.y0 }
-        reqId.current++
-        window.lens.cancel()
-        setStage('drawing')
-        setReplyOpen(false)
-        replyDismissed.current = false
-        setSnap(null)
-        setLines([])
-        setBlocks([])
-        setPhase('idle')
-        setSel(norm(d.x0, d.y0, p.x, p.y))
-      } else if (d.kind === 'draw') {
-        setSel(clampRect(norm(d.x0, d.y0, p.x, p.y), vw, vh))
-      } else if (d.kind === 'press' && dist > 3) {
-        drag.current = { kind: 'move', x0: d.x0, y0: d.y0, rect: d.rect }
-        reqId.current++
-        window.lens.cancel()
-        setAdjusting(true)
-        setBlocks([])
-        setLines([])
-        setPhase('idle')
-      } else if (d.kind === 'move') {
-        const r = d.rect
-        setSel({
-          x: Math.max(0, Math.min(vw - r.w, r.x + p.x - d.x0)),
-          y: Math.max(0, Math.min(vh - r.h, r.y + p.y - d.y0)),
-          w: r.w,
-          h: r.h
-        })
-      } else if (d.kind === 'resize') {
-        if (!adjusting) {
-          reqId.current++
-          window.lens.cancel()
-          setAdjusting(true)
-          setBlocks([])
-          setLines([])
-          setPhase('idle')
-        }
-        setSel(clampRect(resize(d.rect, d.edge, p.x - d.x0, p.y - d.y0), vw, vh))
-      }
-    }
-    const up = (e: MouseEvent) => {
-      const d = drag.current
-      if (!d || e.button !== 0) return
-      drag.current = null
-      // 用松开时的坐标直接算最终选区：最后一次 mousemove 的状态可能还没渲染
-      const p = pointAt(e)
-      if (d.kind === 'quick') {
-        if (p.x !== d.x0 || p.y !== d.y0) setQuickDragged(clampQuickDrag(d.x + p.x - d.x0, d.y + p.y - d.y0, d.w, d.h, qArea))
-        setQuickDragging(false)
-      } else if (d.kind === 'pending') {
-        if (stage === 'idle' && snap) finalize(snap)
-      } else if (d.kind === 'draw') {
-        const r = clampRect(norm(d.x0, d.y0, p.x, p.y), vw, vh)
-        if (r.w >= MIN_SIZE && r.h >= MIN_SIZE) finalize(r)
-        else {
-          setSel(null)
-          setStage('idle')
-        }
-      } else if (d.kind === 'press') {
-        if (d.block) copyBlock(d.block, e.altKey)
-      } else if (d.kind === 'move') {
-        const r = d.rect
-        finalize({
-          x: Math.max(0, Math.min(vw - r.w, r.x + p.x - d.x0)),
-          y: Math.max(0, Math.min(vh - r.h, r.y + p.y - d.y0)),
-          w: r.w,
-          h: r.h
-        })
-      } else if (d.kind === 'resize') {
-        finalize(clampRect(resize(d.rect, d.edge, p.x - d.x0, p.y - d.y0), vw, vh))
-      }
-    }
-    const blur = () => {
-      if (drag.current?.kind === 'quick') {
-        drag.current = null
-        setQuickDragging(false)
-      }
-    }
-    window.addEventListener('mousemove', move)
-    window.addEventListener('mouseup', up)
-    window.addEventListener('blur', blur)
-    return () => {
-      window.removeEventListener('mousemove', move)
-      window.removeEventListener('mouseup', up)
-      window.removeEventListener('blur', blur)
-    }
-  })
-
   const onContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
     window.lens.close()
@@ -622,6 +624,131 @@ export function Overlay() {
     window.lens.copyText(b.keep || original ? b.source : b.translation)
     flash(currentI18n().t(original && !b.keep ? 'ov.copiedSource' : 'ov.copiedBlock'))
   }
+
+  const pointerBridge = useRef({ finalize, copyBlock })
+  pointerBridge.current = { finalize, copyBlock }
+
+  useEffect(() => {
+    const move = (e: MouseEvent) => {
+      const p = pointAt(e)
+      const d = drag.current
+      const cur = live.current
+      if (!d) {
+        if (cur.stage === 'idle' && cur.meta) {
+          const w = cur.meta.windows.find((r) => inside(p.x * cur.meta!.scale, p.y * cur.meta!.scale, r))
+          const next = w ? toCss(w, cur.meta.scale) : null
+          setSnap((prev) => (sameRect(prev, next) ? prev : next))
+        }
+        return
+      }
+      if (d.kind === 'quick') {
+        if (e.buttons === 0) {
+          drag.current = null
+          cancelSelRaf()
+          setQuickDragging(false)
+          return
+        }
+        scheduleQuickDrag(clampQuickDrag(d.x + p.x - d.x0, d.y + p.y - d.y0, d.w, d.h, cur.qArea))
+        return
+      }
+      const dist = Math.hypot(p.x - d.x0, p.y - d.y0)
+      if (d.kind === 'pending' && dist > 3) {
+        drag.current = { kind: 'draw', x0: d.x0, y0: d.y0 }
+        reqId.current++
+        clearPendingBlocks()
+        window.lens.cancel()
+        setStage('drawing')
+        setReplyOpen(false)
+        replyDismissed.current = false
+        setSnap(null)
+        setLines([])
+        setBlocks([])
+        setPhase('idle')
+        setSel(norm(d.x0, d.y0, p.x, p.y))
+      } else if (d.kind === 'draw') {
+        scheduleSel(clampRect(norm(d.x0, d.y0, p.x, p.y), cur.vw, cur.vh))
+      } else if (d.kind === 'press' && dist > 3) {
+        drag.current = { kind: 'move', x0: d.x0, y0: d.y0, rect: d.rect }
+        reqId.current++
+        clearPendingBlocks()
+        window.lens.cancel()
+        setAdjusting(true)
+        setBlocks([])
+        setLines([])
+        setPhase('idle')
+      } else if (d.kind === 'move') {
+        const r = d.rect
+        scheduleSel({
+          x: Math.max(0, Math.min(cur.vw - r.w, r.x + p.x - d.x0)),
+          y: Math.max(0, Math.min(cur.vh - r.h, r.y + p.y - d.y0)),
+          w: r.w,
+          h: r.h
+        })
+      } else if (d.kind === 'resize') {
+        if (!d.started) {
+          d.started = true
+          reqId.current++
+          clearPendingBlocks()
+          window.lens.cancel()
+          setAdjusting(true)
+          setBlocks([])
+          setLines([])
+          setPhase('idle')
+        }
+        scheduleSel(clampRect(resize(d.rect, d.edge, p.x - d.x0, p.y - d.y0), cur.vw, cur.vh))
+      }
+    }
+    const up = (e: MouseEvent) => {
+      const d = drag.current
+      if (!d || e.button !== 0) return
+      drag.current = null
+      cancelSelRaf()
+      const cur = live.current
+      const { finalize: done, copyBlock: copyOne } = pointerBridge.current
+      // 用松开时的坐标直接算最终选区：最后一次 mousemove 的状态可能还没渲染
+      const p = pointAt(e)
+      if (d.kind === 'quick') {
+        if (p.x !== d.x0 || p.y !== d.y0) setQuickDragged(clampQuickDrag(d.x + p.x - d.x0, d.y + p.y - d.y0, d.w, d.h, cur.qArea))
+        setQuickDragging(false)
+      } else if (d.kind === 'pending') {
+        if (cur.stage === 'idle' && cur.snap) done(cur.snap)
+      } else if (d.kind === 'draw') {
+        const r = clampRect(norm(d.x0, d.y0, p.x, p.y), cur.vw, cur.vh)
+        if (r.w >= MIN_SIZE && r.h >= MIN_SIZE) done(r)
+        else {
+          setSel(null)
+          setStage('idle')
+        }
+      } else if (d.kind === 'press') {
+        if (d.block) copyOne(d.block, e.altKey)
+      } else if (d.kind === 'move') {
+        const r = d.rect
+        done({
+          x: Math.max(0, Math.min(cur.vw - r.w, r.x + p.x - d.x0)),
+          y: Math.max(0, Math.min(cur.vh - r.h, r.y + p.y - d.y0)),
+          w: r.w,
+          h: r.h
+        })
+      } else if (d.kind === 'resize') {
+        done(clampRect(resize(d.rect, d.edge, p.x - d.x0, p.y - d.y0), cur.vw, cur.vh))
+      }
+    }
+    const blur = () => {
+      if (drag.current?.kind === 'quick') {
+        drag.current = null
+        cancelSelRaf()
+        setQuickDragging(false)
+      }
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      window.removeEventListener('blur', blur)
+    }
+  }, [scheduleSel, scheduleQuickDrag, cancelSelRaf, clearPendingBlocks])
 
   const copyAll = useCallback(() => {
     if (!blocks.length) return
@@ -699,19 +826,18 @@ export function Overlay() {
     void copyShot(inPanel ? 'panel' : 'sel', e.altKey)
   }
 
-  /** 钉在桌面；按着 Alt 看原文时钉不翻译的原图 */
+  /** 钉在桌面；按着 Alt 看原文时钉不翻译的原图（后台线程编码 PNG，不阻塞界面） */
   const pin = useCallback(
     (alt = false) => {
       const original = alt || altPeek
       if (!sel || (!blocks.length && !original) || !canvas.current) return
-      const o = selPhys.current
+      const o = { ...selPhys.current }
       const c = document.createElement('canvas')
       c.width = o.w
       c.height = o.h
       c.getContext('2d')!.drawImage(canvas.current, o.x, o.y, o.w, o.h, 0, 0, o.w, o.h)
-      window.lens.pin({
+      const basePayload = {
         screenRect: { x: o.x / scale, y: o.y / scale, w: o.w / scale, h: o.h / scale },
-        image: c.toDataURL('image/png'),
         scale,
         lines,
         blocks: original ? [] : blocks,
@@ -720,7 +846,17 @@ export function Overlay() {
         targetLang: target,
         targetName: LANGUAGES.find((l) => l.code === target)?.name ?? target,
         original
-      })
+      }
+      if (typeof c.toBlob === 'function') {
+        c.toBlob((blob) => {
+          if (!blob) return
+          const fr = new FileReader()
+          fr.onload = () => window.lens.pin({ ...basePayload, image: String(fr.result) })
+          fr.readAsDataURL(blob)
+        }, 'image/png')
+      } else {
+        window.lens.pin({ ...basePayload, image: c.toDataURL('image/png') })
+      }
     },
     [sel, blocks, lines, colors, lang, target, scale, altPeek]
   )
@@ -967,14 +1103,6 @@ export function Overlay() {
   }, [stage, endAlt])
 
   // ------------------------------------------------------------ 布局
-  useLayoutEffect(() => {
-    const el = toolbarRef.current
-    if (!el) return
-    const ro = new ResizeObserver(() => setTbSize({ w: el.offsetWidth, h: el.offsetHeight }))
-    ro.observe(el)
-    return () => ro.disconnect()
-  })
-
   const tbPos = useMemo(() => {
     if (!sel) return null
     const gap = 10
@@ -995,10 +1123,36 @@ export function Overlay() {
     return { x, y, pickerUp }
   }, [sel, tbSize, vw, vh])
 
+  const working = phase === 'ocr' || phase === 'translating'
+  const maskRect = stage === 'idle' ? snap : sel
+  const scrollRect = passing && (sel ?? scrollSelection.current)
+  const showToolbar = stage === 'selected' && !adjusting && !capturing && tbPos
+  const hasToolbar = Boolean(showToolbar)
+
+  useLayoutEffect(() => {
+    if (!hasToolbar) return
+    const el = toolbarRef.current
+    if (!el) return
+    const sync = () => {
+      const w = el.offsetWidth
+      const h = el.offsetHeight
+      setTbSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }))
+    }
+    sync()
+    const ro = new ResizeObserver(sync)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [hasToolbar])
+
   useLayoutEffect(() => {
     const el = replyRef.current
     if (!el) return
-    const ro = new ResizeObserver(() => setRpH(el.offsetHeight))
+    const sync = () => {
+      const h = el.offsetHeight
+      setRpH((prev) => (prev === h ? prev : h))
+    }
+    sync()
+    const ro = new ResizeObserver(sync)
     ro.observe(el)
     return () => ro.disconnect()
   }, [replyOpen, quickHere, shown, stage, adjusting, capturing])
@@ -1006,13 +1160,12 @@ export function Overlay() {
   const rpPos = useMemo(() => (sel && tbPos ? replyPlace(sel, tbPos, tbSize, Math.max(rpH, RP_RESERVE), vw, vh) : null), [sel, tbPos, tbSize, rpH, vw, vh])
   const quickOrigin = useMemo(() => quickDragged ?? initialQuickOrigin(quickCursor, qArea), [quickDragged, quickCursor, qArea])
   const quickPos = useMemo(() => resolveQuickLayout(quickOrigin, rpH, vw, vh, qArea), [quickOrigin, rpH, vw, vh, qArea])
-
-  const working = phase === 'ocr' || phase === 'translating'
-  const maskRect = stage === 'idle' ? snap : sel
-  const scrollRect = passing && (sel ?? scrollSelection.current)
-  const showToolbar = stage === 'selected' && !adjusting && !capturing && tbPos
   const showReply = !!showToolbar && replyOpen && !!rpPos
   const s = scale
+  const tbStyle = useMemo(() => (tbPos ? { left: tbPos.x, top: tbPos.y } : { left: 0, top: 0 }), [tbPos?.x, tbPos?.y])
+  const openSettingsCb = useCallback(() => window.lens.openSettings(), [])
+  const closeOverlayCb = useCallback(() => window.lens.close(), [])
+  const toggleToolbarReply = useCallback(() => toggleReply(), [toggleReply])
 
   // 按住 Alt 时的说明条：放在选区上方或下方，和工具条错开；都放不下就贴在选区里顶部
   const showAltChip = altPeek && stage === 'selected' && !adjusting && !capturing && !!sel
@@ -1228,7 +1381,7 @@ export function Overlay() {
         {showToolbar && (
           <Toolbar
             ref={toolbarRef}
-            style={{ left: tbPos!.x, top: tbPos!.y }}
+            style={tbStyle}
             phase={phase}
             recognized={recognized}
             error={error}
@@ -1248,10 +1401,10 @@ export function Overlay() {
             onPin={pin}
             onSave={saveImage}
             onRetry={retry}
-            onSettings={() => window.lens.openSettings()}
-            onClose={() => window.lens.close()}
+            onSettings={openSettingsCb}
+            onClose={closeOverlayCb}
             reply={replyOpen}
-            onReply={() => toggleReply()}
+            onReply={toggleToolbarReply}
           />
         )}
       </AnimatePresence>
@@ -1423,14 +1576,21 @@ function toCss(r: Rect, s: number): Rect {
   return { x: r.x / s, y: r.y / s, w: r.w / s, h: r.h / s }
 }
 
-/** 两帧截图在选区（物理像素）里是否一样；零星几个像素的变化不算 */
-function sameRegion(a: Uint8Array, b: Uint8Array, width: number, r: Rect) {
-  if (a.length !== b.length) return false
+/** 两帧截图在选区（物理像素）里是否一样；仅用穿透前拍下的选区小图与新帧比对，零星几个像素的变化不算 */
+function sameCropRegion(crop: { rect: Rect; data: Uint8ClampedArray }, nextPx: Uint8Array, width: number, height: number) {
+  const r = crop.rect
+  if (r.x < 0 || r.y < 0 || r.x + r.w > width || r.y + r.h > height) return false
+  if (nextPx.length !== width * height * 4) return false
+  const a = crop.data
   let diff = 0
+  let ai = 0
   for (let y = r.y; y < r.y + r.h; y++) {
-    const end = (y * width + r.x + r.w) * 4
-    for (let i = (y * width + r.x) * 4; i < end; i += 4) {
-      if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 48 && ++diff > SAME_LIMIT) return false
+    let bi = (y * width + r.x) * 4
+    const end = bi + r.w * 4
+    for (; bi < end; bi += 4, ai += 4) {
+      if (Math.abs(a[ai] - nextPx[bi]) + Math.abs(a[ai + 1] - nextPx[bi + 1]) + Math.abs(a[ai + 2] - nextPx[bi + 2]) > 48 && ++diff > SAME_LIMIT) {
+        return false
+      }
     }
   }
   return true

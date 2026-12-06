@@ -35,8 +35,9 @@ function allowed() {
   if (consumed && Date.now() - lastSpace > 5000) release()
   const alive = !Atomics.load(state, S.stop) && live(Atomics.load(state, S.mainUntil))
   const mode = alive ? Atomics.load(state, S.mode) : 0
-  const capture = alive && !!Atomics.load(state, S.capture) && live(Atomics.load(state, S.captureUntil))
-  if ((!alive || !capture) && Atomics.exchange(state, S.capture, 0)) parentPort!.postMessage('expired')
+  const wasCapture = Atomics.load(state, S.capture)
+  const capture = alive && !!wasCapture && live(Atomics.load(state, S.captureUntil))
+  if (wasCapture && !capture && Atomics.exchange(state, S.capture, 0)) parentPort!.postMessage('expired')
   if (!alive || (consumed === 'scroll' && !capture) || (consumed === 'shortcut' && mode !== 1) || (consumed === 'record' && mode !== 2)) release()
   return { mode, capture }
 }
@@ -49,9 +50,11 @@ function holdForScroll(capture: boolean) {
 
 const callback = koffi.register((code: number, message: number, data: unknown) => {
   if (code < 0) return next(null, code, message, data)
+  const key = koffi.decode(data, 'uint32_t')
+  // 日常打字快路径：未消费空格且不在框选期时，非空格按键无需执行租期时钟与多次原子读写
+  if (!consumed && key !== 0x20 && !Atomics.load(state, S.capture)) return next(null, code, message, data)
   const { mode, capture } = allowed()
   if (!mode && !capture) return next(null, code, message, data)
-  const key = koffi.decode(data, 'uint32_t')
   const up = message === 0x0101 || message === 0x0105
   if (up && consumed === 'shortcut' && (key === 0x5b || key === 0x5c) && !down(key === 0x5b ? 0x5c : 0x5b) && capture) holdForScroll(capture)
   if (key === 0x20) {
@@ -103,7 +106,7 @@ try {
   const message = Buffer.alloc(48)
   peekMessage(message, null, 0, 0, 0)
   Atomics.store(state, S.thread, threadId())
-  timer = setTimer(null, 0, 100, null)
+  timer = setTimer(null, 0, 250, null)
   if (!timer) throw new Error('Keyboard watchdog timer unavailable')
   synchronize()
   parentPort!.postMessage('ready')

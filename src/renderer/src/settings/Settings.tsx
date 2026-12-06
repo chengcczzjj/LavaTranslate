@@ -24,7 +24,7 @@ import {
   Sparkles,
   Zap
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   KEY_PROVIDERS,
   LANGUAGES,
@@ -87,12 +87,12 @@ export function Settings() {
       setS(n)
       refreshStatus()
     })
-    // 登录在外部终端完成，定期刷新状态
-    const t = setInterval(refreshStatus, 2500)
+    // 从浏览器完成登录切回设置窗口时刷新一次状态，无需后台常驻轮询
+    window.addEventListener('focus', refreshStatus)
     return () => {
       off()
       offUpd()
-      clearInterval(t)
+      window.removeEventListener('focus', refreshStatus)
     }
   }, [refreshStatus, loadSettings])
 
@@ -757,6 +757,8 @@ function perM(v: number | null) {
   return '$' + (v >= 10 ? Math.round(v) : Number(v.toFixed(v >= 1 ? 2 : 3)))
 }
 
+const modelListCache = new Map<string, ModelInfo[]>()
+
 /** 当前服务的模型列表（价格从低到高） */
 function ModelList({ s, update }: { s: S; update: Upd }) {
   const i = useI18n()
@@ -765,30 +767,53 @@ function ModelList({ s, update }: { s: S; update: Upd }) {
   const conf = s.providers[info.id]
   const ready = !!conf?.key && (info.id !== 'custom' || !!conf.baseUrl)
   const plan = info.id === 'chatgpt'
-  const [models, setModels] = useState<{ state: 'idle' | 'load' | 'ok' | 'fail'; list: ModelInfo[]; msg?: string }>({ state: 'idle', list: [] })
+  const cacheKey = `${info.id}|${conf?.baseUrl ?? ''}|${conf?.key ?? ''}`
+  const [models, setModels] = useState<{ state: 'idle' | 'load' | 'ok' | 'fail'; list: ModelInfo[]; msg?: string }>(() => {
+    const cached = ready ? modelListCache.get(cacheKey) : undefined
+    return cached ? { state: 'ok', list: cached } : { state: 'idle', list: [] }
+  })
   const [q, setQ] = useState('')
   const [all, setAll] = useState(false)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
+    const key = `${info.id}|${conf?.baseUrl ?? ''}|${conf?.key ?? ''}`
+    if (!force) {
+      const cached = modelListCache.get(key)
+      if (cached) {
+        setModels({ state: 'ok', list: cached })
+        return
+      }
+    }
     setModels((m) => ({ ...m, state: 'load' }))
     const r = await window.lens.listModels(info.id)
+    if (r.ok) {
+      modelListCache.delete(key)
+      modelListCache.set(key, r.models)
+      while (modelListCache.size > 16) modelListCache.delete(modelListCache.keys().next().value as string)
+    }
     setModels({ state: r.ok ? 'ok' : 'fail', list: r.models, msg: r.message })
-  }, [info.id])
+  }, [info.id, conf?.baseUrl, conf?.key])
 
-  // Key 变了（新填 / 换了）就重新拉一次
+  // Key 变了（新填 / 换了）或切回已填好的服务：命中缓存则 0ms 展示，未命中再拉取
   useEffect(() => {
-    if (ready) void load()
+    if (ready) void load(false)
     else setModels({ state: 'idle', list: [] })
-  }, [ready, conf?.key, conf?.baseUrl, load])
+  }, [ready, load])
 
   const choose = (model: string) => update({ providers: { [info.id]: { model } } })
-  const chat = models.list.filter((m) => !NON_CHAT.test(m.id))
+  const chat = useMemo(() => models.list.filter((m) => !NON_CHAT.test(m.id)), [models.list])
   const needle = q.trim().toLowerCase()
-  const shown = (all ? models.list : chat).filter((m) => m.id.toLowerCase().includes(needle))
+  const shown = useMemo(
+    () => (all ? models.list : chat).filter((m) => m.id.toLowerCase().includes(needle)),
+    [all, models.list, chat, needle]
+  )
   const hidden = models.list.length - chat.length
   // 推荐只用服务商目录里写好的；中转 / 自定义服务不知道哪些模型真能用，不推荐
-  const pick = info.suggest.find((id) => models.list.some((m) => m.id === id))
-  const manual = needle && !models.list.some((m) => m.id.toLowerCase() === needle) ? q.trim() : ''
+  const pick = useMemo(() => info.suggest.find((id) => models.list.some((m) => m.id === id)), [info.suggest, models.list])
+  const manual = useMemo(
+    () => (needle && !models.list.some((m) => m.id.toLowerCase() === needle) ? q.trim() : ''),
+    [needle, models.list, q]
+  )
 
   return (
     <>
@@ -810,7 +835,7 @@ function ModelList({ s, update }: { s: S; update: Upd }) {
           </div>
         )}
         {ready && (
-          <button className="link" onClick={() => void load()} disabled={models.state === 'load'}>
+          <button className="link" onClick={() => void load(true)} disabled={models.state === 'load'}>
             <RefreshCw size={12} className={models.state === 'load' ? 'spin' : ''} /> {t('common.refresh')}
           </button>
         )}
@@ -848,16 +873,13 @@ function ModelList({ s, update }: { s: S; update: Upd }) {
                     <span className="pm-call r">—</span>
                   </button>
                 )}
-                {shown.map((m, n) => (
-                  <motion.button
+                {shown.map((m) => (
+                  <button
                     key={m.id}
                     className={`price-row${m.id === conf?.model ? ' on' : ''}`}
                     onClick={() => void choose(m.id)}
-                    initial={{ opacity: 0, y: 4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: Math.min(n * 0.015, 0.25), duration: 0.22 }}
                   >
-                    <span className="radio">{m.id === conf?.model && <motion.span layoutId="model-dot" className="radio-dot" />}</span>
+                    <span className="radio">{m.id === conf?.model && <span className="radio-dot" />}</span>
                     <span className="pm-name">
                       <span className="pm-id">{m.id}</span>
                       {m.id === pick && <span className="tag rec">{t('models.rec')}</span>}
@@ -870,7 +892,7 @@ function ModelList({ s, update }: { s: S; update: Upd }) {
                     </span>
                     <span className="pm-io r">{plan ? '' : m.input == null ? <span className="muted">{t('models.unknownPrice')}</span> : `${perM(m.input)} / ${perM(m.output)}`}</span>
                     <span className="pm-call r">{plan ? <span className="muted">{t('models.plan')}</span> : m.perCall == null ? '—' : money(m.perCall * 1000)}</span>
-                  </motion.button>
+                  </button>
                 ))}
                 {!shown.length && !manual && <div className="empty-row">{q ? t('models.noMatch') : t('models.noneReturned')}</div>}
               </div>

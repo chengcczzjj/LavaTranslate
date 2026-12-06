@@ -79,30 +79,51 @@ function explainPermission(kind: 'ScreenCapture' | 'ListenEvent') {
 }
 
 /** 在创建截图前检查，拒绝时不能继续抓到只有桌面背景的假截图。 */
+let screenGranted = false
+let listenGranted = false
+
 export async function ensureScreenCapture(): Promise<boolean> {
-  if (!isMac || systemPreferences.getMediaAccessStatus('screen') === 'granted') return true
+  if (!isMac || screenGranted) return true
+  if (systemPreferences.getMediaAccessStatus('screen') === 'granted') {
+    screenGranted = true
+    return true
+  }
   // macOS 对「从未申请」也可能报告 denied；必须显式申请，才能出现在系统授权列表。
   api()?.requestCapture()
-  if (systemPreferences.getMediaAccessStatus('screen') === 'granted') return true
+  if (systemPreferences.getMediaAccessStatus('screen') === 'granted') {
+    screenGranted = true
+    return true
+  }
   await explainPermission('ScreenCapture')
   return false
 }
 
 /** 只在用户使用空格穿透时申请；普通截图翻译不需要输入监控。 */
 export async function ensureKeyMonitoring(): Promise<boolean> {
-  if (!isMac) return true
+  if (!isMac || listenGranted) return true
   const cg = api()
-  if (cg?.canListen()) return true
+  if (cg?.canListen()) {
+    listenGranted = true
+    return true
+  }
   cg?.requestListen()
-  if (cg?.canListen()) return true
+  if (cg?.canListen()) {
+    listenGranted = true
+    return true
+  }
   await explainPermission('ListenEvent')
   return false
 }
 
 export function macSpaceDown(): boolean | null {
   const cg = api()
+  if (!cg) return null
+  if (!listenGranted) {
+    if (!cg.canListen()) return null
+    listenGranted = true
+  }
   // kCGEventSourceStateHIDSystemState = 1, kVK_Space = 49.
-  return cg?.canListen() ? cg.keyState(1, 49) : null
+  return cg.keyState(1, 49)
 }
 
 export function configureMacOverlay(win: BrowserWindow) {

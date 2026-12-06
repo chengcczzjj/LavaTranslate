@@ -16,7 +16,7 @@ import {
   Settings2,
   X
 } from 'lucide-react'
-import { forwardRef, useEffect, useMemo, useRef, useState } from 'react'
+import { forwardRef, memo, useEffect, useMemo, useRef, useState } from 'react'
 import { LANGUAGES, type ErrorCode, type Phase } from '@shared/types'
 import { Tip } from '../components/Tip'
 import { ShortcutHelp } from './ShortcutHelp'
@@ -50,7 +50,7 @@ export interface ToolbarProps {
   onReply: () => void
 }
 
-export const Toolbar = forwardRef<HTMLDivElement, ToolbarProps & { style: React.CSSProperties }>(function Toolbar(p, ref) {
+export const Toolbar = memo(forwardRef<HTMLDivElement, ToolbarProps & { style: React.CSSProperties }>(function Toolbar(p, ref) {
   const i = useI18n()
   const { t } = i
   const [picker, setPicker] = useState(false)
@@ -203,7 +203,7 @@ export const Toolbar = forwardRef<HTMLDivElement, ToolbarProps & { style: React.
       </AnimatePresence>
     </motion.div>
   )
-})
+}))
 
 function StatusIcon({ phase, paused }: { phase: Phase; paused: boolean }) {
   const busy = phase === 'ocr' || phase === 'translating'

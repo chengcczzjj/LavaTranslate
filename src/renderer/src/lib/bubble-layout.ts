@@ -1,6 +1,6 @@
 import type { BlockColors, OcrLine, Rect, TranslatedBlock } from '@shared/types'
 import type { Layout, Piece } from './layout'
-import { ellipsizeProse, familyFor, fontOf, isCjk, measure, wrapProse } from './fit'
+import { countProseLines, ellipsizeProse, familyFor, fontOf, isCjk, measure, quantizeFs, wrapProse } from './fit'
 
 /** Fit a bubble's paragraphs together. Horizontal scripts follow the original
  * vertical flow with whole lines turned clockwise; keys preserve hover/copy. */
@@ -24,14 +24,26 @@ export function layoutBubble(
   // Leave room for a short phrase (about 15 average-width Latin characters).
   // Maximizing only font size fills tall bubbles with one huge word per row.
   const phraseWidth = Math.max(6, Math.min(15, texts.join(' ').length)) * 0.5
-  const base = Math.min(sizes[sizes.length >> 1] * 1.06, inlineSize / phraseWidth)
-  const floor = Math.min(base, Math.max(10, base * 0.55))
+  const base = quantizeFs(Math.min(sizes[sizes.length >> 1] * 1.06, inlineSize / phraseWidth))
+  const floor = quantizeFs(Math.min(base, Math.max(10, base * 0.55)))
   const family = familyFor(language)
   const weight = own.filter((l) => colors[l.id].bold).length * 2 > own.length ? 600 : 400
   let placed: string[][] | null = null, fontSize = base
   const clipped = new Set<number>()
+  const canFitAt = (fs: number, emergency = false) => {
+    const qfs = quantizeFs(fs)
+    const lead = qfs * 1.3, maxRows = Math.floor(crossSize / lead), font = fontOf(weight, qfs, family)
+    let remaining = maxRows
+    for (const text of texts) {
+      const n = countProseLines(text, font, () => inlineSize, remaining, language, emergency)
+      if (n === null) return false
+      remaining -= n
+    }
+    return true
+  }
   const fitAt = (fs: number, emergency = false) => {
-    const lead = fs * 1.3, maxRows = Math.floor(crossSize / lead), font = fontOf(weight, fs, family)
+    const qfs = quantizeFs(fs)
+    const lead = qfs * 1.3, maxRows = Math.floor(crossSize / lead), font = fontOf(weight, qfs, family)
     const rows: string[][] = []
     let remaining = maxRows
     for (const text of texts) {
@@ -43,11 +55,17 @@ export function layoutBubble(
     return rows.length === texts.length ? rows : null
   }
   for (let fs = base; fs >= floor; fs = Math.max(floor, fs * 0.95)) {
-    placed = fitAt(fs)
-    if (placed) { fontSize = fs; break }
+    const qfs = quantizeFs(fs)
+    if (canFitAt(qfs)) {
+      placed = fitAt(qfs)
+      if (placed) { fontSize = qfs; break }
+    }
     if (fs === floor) break
   }
-  if (!placed) { placed = fitAt(floor, true); fontSize = floor }
+  if (!placed) {
+    if (canFitAt(floor, true)) placed = fitAt(floor, true)
+    fontSize = floor
+  }
   if (!placed) {
     // Reserve space for each paragraph. Preserve complete strings for copying;
     // only the displayed tail is shortened when the bubble truly cannot fit.
@@ -55,7 +73,7 @@ export function layoutBubble(
     const maxRows = Math.floor(crossSize / (floor * 1.3))
     if (maxRows < texts.length) return null
     const font = fontOf(weight, floor, family)
-    const needed = texts.map((text) => wrapProse(text, font, () => inlineSize, maxRows, language)?.length ?? maxRows)
+    const needed = texts.map((text) => countProseLines(text, font, () => inlineSize, maxRows, language) ?? maxRows)
     const counts = texts.map(() => 1)
     let remaining = maxRows - texts.length
     // Share scarce columns only among paragraphs that still need them. Short

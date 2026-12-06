@@ -8,39 +8,69 @@ interface Bucket {
   b: number
 }
 
-function key(r: number, g: number, b: number) {
-  return ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
+// 复用 12-bit 颜色直方图（4096 桶），避免每行 OCR 分配两个 Map 与数百个 Bucket 对象
+const histN = new Int32Array(4096)
+const histR = new Int32Array(4096)
+const histG = new Int32Array(4096)
+const histB = new Int32Array(4096)
+const histTouched = new Uint16Array(4096)
+let histLen = 0
+
+function resetHist() {
+  for (let i = 0; i < histLen; i++) histN[histTouched[i]] = 0
+  histLen = 0
 }
 
-function top(map: Map<number, Bucket>): Bucket | null {
-  let best: Bucket | null = null
-  for (const v of map.values()) if (!best || v.n > best.n) best = v
-  return best
+function addHist(r: number, g: number, b: number) {
+  const k = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
+  const n = histN[k]
+  if (n === 0) {
+    histTouched[histLen++] = k
+    histN[k] = 1
+    histR[k] = r
+    histG[k] = g
+    histB[k] = b
+  } else {
+    histN[k] = n + 1
+    histR[k] += r
+    histG[k] += g
+    histB[k] += b
+  }
 }
 
-function add(map: Map<number, Bucket>, r: number, g: number, b: number) {
-  const k = key(r, g, b)
-  const v = map.get(k)
-  if (v) {
-    v.n++
-    v.r += r
-    v.g += g
-    v.b += b
-  } else map.set(k, { n: 1, r, g, b })
+function finishHist(): { top: Bucket | null; total: number } {
+  let bestK = -1
+  let bestN = 0
+  let total = 0
+  for (let i = 0; i < histLen; i++) {
+    const k = histTouched[i]
+    const n = histN[k]
+    total += n
+    if (n > bestN) {
+      bestN = n
+      bestK = k
+    }
+  }
+  const top = bestK >= 0 ? { n: bestN, r: histR[bestK], g: histG[bestK], b: histB[bestK] } : null
+  resetHist()
+  return { top, total }
 }
 
-function sum(m: Map<number, Bucket>) {
-  let s = 0
-  for (const v of m.values()) s += v.n
-  return s
+function distSq(r0: number, g0: number, b0: number, r: number, g: number, b: number) {
+  const dr = r0 - r
+  const dg = g0 - g
+  const db = b0 - b
+  return dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11
 }
 
 function dist(a: number[], r: number, g: number, b: number) {
-  const dr = a[0] - r
-  const dg = a[1] - g
-  const db = a[2] - b
-  return Math.sqrt(dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11) * 1.7
+  return Math.sqrt(distSq(a[0], a[1], a[2], r, g, b)) * 1.7
 }
+
+const sqThr = (thr: number) => (thr / 1.7) * (thr / 1.7)
+const THR_60_SQ = sqThr(60)
+const THR_45_SQ = sqThr(45)
+const THR_30_SQ = sqThr(30)
 
 function lum([r, g, b]: number[]) {
   const f = (c: number) => {
@@ -58,25 +88,47 @@ function contrast(a: number[], b: number[]) {
 
 const hex = (c: number[]) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('')
 
+const chanHist = new Uint32Array(256)
+
 /**
  * 文字色。不能用众数或整体平均：ClearType 次像素抗锯齿时 R/G/B 三个子像素各有各的覆盖率，
  * 小字号笔画边缘带蓝/橙色边，数量往往比笔画中心还多。但每个通道在其"完全覆盖"的像素上
  * 取到的正好是文字色 —— 所以逐通道取极值方向的分位数。
  */
 function inkColor(px: Uint8Array, ink: number[], bg: number[]): number[] {
-  return [0, 1, 2].map((c) => {
-    const v = ink.map((i) => px[i + c]).sort((a, b) => a - b)
-    const mean = v.reduce((s, x) => s + x, 0) / v.length
-    return v[Math.round((v.length - 1) * (mean < bg[c] ? 0.06 : 0.94))]
-  })
+  const len = ink.length
+  const out = [0, 0, 0]
+  for (let c = 0; c < 3; c++) {
+    chanHist.fill(0)
+    let sum = 0
+    for (let k = 0; k < len; k++) {
+      const v = px[ink[k] + c]
+      sum += v
+      chanHist[v]++
+    }
+    const target = Math.round((len - 1) * (sum / len < bg[c] ? 0.06 : 0.94))
+    let acc = 0
+    for (let v = 0; v < 256; v++) {
+      acc += chanHist[v]
+      if (acc > target) {
+        out[c] = v
+        break
+      }
+    }
+  }
+  return out
 }
+
+let scratchCore = new Uint8Array(0)
+let scratchRunH = new Uint16Array(0)
+let scratchThickHist = new Uint32Array(256)
 
 const FREE_CAP = 1600
 
 /**
- * @param px 整屏 RGBA 像素
+ * @param px 整屏（或横向条带）RGBA 像素
  * @param W  整屏宽（物理像素）
- * @param r  一行文字的 OCR 框（物理像素，整屏坐标）
+ * @param r  一行文字的 OCR 框（物理像素，与 px 坐标系一致）
  * @param lineH 行高（物理像素）
  */
 export function sampleColors(px: Uint8Array, W: number, H: number, r: Rect, lineH: number): BlockColors {
@@ -88,11 +140,11 @@ export function sampleColors(px: Uint8Array, W: number, H: number, r: Rect, line
   const bh = y1 - y0 + 1
 
   // ---- 背景：框外 1~3px 一圈像素的众数；若外圈被别的元素占据而框内主色更显著，用框内主色
-  const ring = new Map<number, Bucket>()
+  resetHist()
   const at = (x: number, y: number) => {
     if (x < 0 || y < 0 || x >= W || y >= H) return
     const i = (y * W + x) * 4
-    add(ring, px[i], px[i + 1], px[i + 2])
+    addHist(px[i], px[i + 1], px[i + 2])
   }
   for (let t = 1; t <= 3; t++) {
     for (let x = x0 - t; x <= x1 + t; x++) {
@@ -104,28 +156,32 @@ export function sampleColors(px: Uint8Array, W: number, H: number, r: Rect, line
       at(x1 + t, y)
     }
   }
-  const inner = new Map<number, Bucket>()
+  const { top: rb, total: ringTotal } = finishHist()
+
   for (let y = y0; y <= y1; y++) {
-    for (let x = x0; x <= x1; x++) {
-      const i = (y * W + x) * 4
-      add(inner, px[i], px[i + 1], px[i + 2])
+    let i = (y * W + x0) * 4
+    for (let x = x0; x <= x1; x++, i += 4) {
+      addHist(px[i], px[i + 1], px[i + 2])
     }
   }
-  const rb = top(ring)
-  const ib = top(inner)!
-  let bgB = rb ?? ib
-  if (rb && ib.n / Math.max(1, sum(inner)) > 0.45 && rb.n / Math.max(1, sum(ring)) < 0.35) bgB = ib
-  const bg = [bgB.r / bgB.n, bgB.g / bgB.n, bgB.b / bgB.n]
+  const { top: ib, total: innerTotal } = finishHist()
+  let bgB = rb ?? ib!
+  if (rb && ib && ib.n / Math.max(1, innerTotal) > 0.45 && rb.n / Math.max(1, ringTotal) < 0.35) bgB = ib
+  const bg0 = bgB.r / bgB.n
+  const bg1 = bgB.g / bgB.n
+  const bg2 = bgB.b / bgB.n
+  const bg = [bg0, bg1, bg2]
 
   // ---- 文字色：按横向分段各自取色，再取墨迹最多的那一类（行内夹着彩色链接时以正文颜色为准）
   const segW = Math.max(24, Math.round(lineH * 2.5))
   const segs: { ink: number[]; color: number[] }[] = []
   for (let sx = x0; sx <= x1; sx += segW) {
     const ink: number[] = []
+    const sxEnd = Math.min(x1 + 1, sx + segW)
     for (let y = y0; y <= y1; y++) {
-      for (let x = sx; x < Math.min(x1 + 1, sx + segW); x++) {
-        const i = (y * W + x) * 4
-        if (dist(bg, px[i], px[i + 1], px[i + 2]) > 60) ink.push(i)
+      let i = (y * W + sx) * 4
+      for (let x = sx; x < sxEnd; x++, i += 4) {
+        if (distSq(bg0, bg1, bg2, px[i], px[i + 1], px[i + 2]) > THR_60_SQ) ink.push(i)
       }
     }
     if (ink.length >= 6) segs.push({ ink, color: inkColor(px, ink, bg) })
@@ -134,7 +190,7 @@ export function sampleColors(px: Uint8Array, W: number, H: number, r: Rect, line
   if (segs.length) {
     const groups: { segs: typeof segs; n: number }[] = []
     for (const s of segs) {
-      const g = groups.find((g) => dist(g.segs[0].color, s.color[0], s.color[1], s.color[2]) < 45)
+      const g = groups.find((g) => distSq(g.segs[0].color[0], g.segs[0].color[1], g.segs[0].color[2], s.color[0], s.color[1], s.color[2]) < THR_45_SQ)
       if (g) {
         g.segs.push(s)
         g.n += s.ink.length
@@ -151,17 +207,20 @@ export function sampleColors(px: Uint8Array, W: number, H: number, r: Rect, line
 
   // ---- 笔画：只认与背景差异足够大的"笔画中心"像素，避免 ClearType 彩边把细字算粗
   const fgD = dist(bg, fg[0], fg[1], fg[2])
-  const thrCore = Math.max(40, fgD * 0.62)
-  const thrInk = Math.max(36, fgD * 0.45)
-  const isInk = (x: number, y: number, thr: number) => {
-    const i = (y * W + x) * 4
-    return dist(bg, px[i], px[i + 1], px[i + 2]) > thr
-  }
+  const thrCoreSq = sqThr(Math.max(40, fgD * 0.62))
+  const thrInkSq = sqThr(Math.max(36, fgD * 0.45))
 
   // 笔画所在的连续行带：取墨迹总量最大的一段连续非空行（行距处为空行），
   // 排除上下相邻行的笔画，也避免被下划线这类"单行很满"的元素带偏
-  const rows = new Array<number>(bh).fill(0)
-  for (let y = 0; y < bh; y++) for (let x = x0; x <= x1; x++) if (isInk(x, y0 + y, thrInk)) rows[y]++
+  const rows = new Int32Array(bh)
+  for (let y = 0; y < bh; y++) {
+    let i = ((y0 + y) * W + x0) * 4
+    let cnt = 0
+    for (let x = x0; x <= x1; x++, i += 4) {
+      if (distSq(bg0, bg1, bg2, px[i], px[i + 1], px[i + 2]) > thrInkSq) cnt++
+    }
+    rows[y] = cnt
+  }
   let bandT = 0
   let bandB = -1
   let bestSum = 0
@@ -183,49 +242,107 @@ export function sampleColors(px: Uint8Array, W: number, H: number, r: Rect, line
 
   const inkTop = new Array<number>(bw).fill(-1)
   const inkBot = new Array<number>(bw).fill(-1)
-  const core = new Uint8Array(bw * bh)
+  const area = bw * bh
+  if (scratchCore.length < area) scratchCore = new Uint8Array(area)
+  const core = scratchCore
+  let stroke = 0
+
   if (bestSum > 0) {
-    for (let x = 0; x < bw; x++) {
-      for (let y = bandT; y <= bandB; y++) {
-        if (isInk(x0 + x, y0 + y, thrInk)) {
+    if (scratchRunH.length < area) scratchRunH = new Uint16Array(area)
+    const runH = scratchRunH
+    for (let y = bandT; y <= bandB; y++) {
+      const rowOff = y * bw
+      let i = ((y0 + y) * W + x0) * 4
+      let runStart = -1
+      for (let x = 0; x < bw; x++, i += 4) {
+        const dSq = distSq(bg0, bg1, bg2, px[i], px[i + 1], px[i + 2])
+        if (dSq > thrInkSq) {
           if (inkTop[x] < 0) inkTop[x] = y
           inkBot[x] = y
+          if (dSq > thrCoreSq) {
+            core[rowOff + x] = 1
+            if (runStart < 0) runStart = x
+            continue
+          }
         }
-        if (isInk(x0 + x, y0 + y, thrCore)) core[y * bw + x] = 1
+        core[rowOff + x] = 0
+        if (runStart >= 0) {
+          const hLen = x - runStart
+          for (let k = runStart; k < x; k++) runH[rowOff + k] = hLen
+          runStart = -1
+        }
+      }
+      if (runStart >= 0) {
+        const hLen = bw - runStart
+        for (let k = runStart; k < bw; k++) runH[rowOff + k] = hLen
+      }
+    }
+
+    // 粗细：每个笔画像素所在的横向/纵向连续段取较短者 ≈ 该处笔画厚度（竖笔看横向、横笔看纵向），取中位数。
+    // 用横向+纵向两次线性游程替代四向 while 扫描与排序，耗时从 O(bw^2 * bh) 降到 O(bw * bh)
+    const maxThick = Math.min(bw, bandB - bandT + 1)
+    if (scratchThickHist.length <= maxThick) scratchThickHist = new Uint32Array(maxThick + 64)
+    const thickHist = scratchThickHist
+    thickHist.fill(0, 0, maxThick + 1)
+    let coreTotal = 0
+    for (let x = 0; x < bw; x++) {
+      let yStart = -1
+      for (let y = bandT; y <= bandB; y++) {
+        if (core[y * bw + x]) {
+          if (yStart < 0) yStart = y
+        } else if (yStart >= 0) {
+          const vLen = y - yStart
+          for (let ky = yStart; ky < y; ky++) {
+            const hLen = runH[ky * bw + x]
+            thickHist[hLen < vLen ? hLen : vLen]++
+          }
+          coreTotal += vLen
+          yStart = -1
+        }
+      }
+      if (yStart >= 0) {
+        const vLen = bandB - yStart + 1
+        for (let ky = yStart; ky <= bandB; ky++) {
+          const hLen = runH[ky * bw + x]
+          thickHist[hLen < vLen ? hLen : vLen]++
+        }
+        coreTotal += vLen
+      }
+    }
+    if (coreTotal > 0) {
+      const mid = coreTotal >> 1
+      let acc = 0
+      for (let t = 1; t <= maxThick; t++) {
+        acc += thickHist[t]
+        if (acc > mid) {
+          stroke = t
+          break
+        }
       }
     }
   }
 
-  // 粗细：每个笔画像素所在的横向/纵向连续段取较短者 ≈ 该处笔画厚度（竖笔看横向、横笔看纵向），取中位数。
-  // 不能用横向段平均长度：方块字的横笔很长，会把常规体算成粗体
-  const thick: number[] = []
-  for (let y = bandT; y <= bandB; y++) {
-    for (let x = 0; x < bw; x++) {
-      if (!core[y * bw + x]) continue
-      let l = x
-      while (l > 0 && core[y * bw + l - 1]) l--
-      let r = x
-      while (r < bw - 1 && core[y * bw + r + 1]) r++
-      let t = y
-      while (t > bandT && core[(t - 1) * bw + x]) t--
-      let b = y
-      while (b < bandB && core[(b + 1) * bw + x]) b++
-      thick.push(Math.min(r - l + 1, b - t + 1))
-    }
-  }
-  thick.sort((a, b) => a - b)
-  const stroke = thick.length ? thick[thick.length >> 1] : 0
   const bandH = Math.max(1, bandB - bandT + 1)
   // 实测（Segoe/Arial/Verdana/雅黑/游ゴシック 多页面）：常规体 ≤ 0.111，粗体 ≥ 0.123；1px 的笔画一律视为常规体
   const bold = stroke >= 2 && stroke / bandH > 0.118
 
   // ---- 两侧空白：沿笔画带的几条水平线向外走，直到碰到非背景像素
-  const probe = [0.25, 0.5, 0.75].map((f) => y0 + Math.round(bandT + (bandB - bandT) * f))
+  const p0 = (y0 + Math.round(bandT + (bandB - bandT) * 0.25)) * W
+  const p1 = (y0 + Math.round(bandT + (bandB - bandT) * 0.5)) * W
+  const p2 = (y0 + Math.round(bandT + (bandB - bandT) * 0.75)) * W
+  const probeHit = (x: number) => {
+    const i0 = (p0 + x) * 4
+    if (distSq(bg0, bg1, bg2, px[i0], px[i0 + 1], px[i0 + 2]) > THR_30_SQ) return true
+    const i1 = (p1 + x) * 4
+    if (distSq(bg0, bg1, bg2, px[i1], px[i1 + 1], px[i1 + 2]) > THR_30_SQ) return true
+    const i2 = (p2 + x) * 4
+    return distSq(bg0, bg1, bg2, px[i2], px[i2 + 1], px[i2 + 2]) > THR_30_SQ
+  }
   const free = (dir: -1 | 1) => {
     let x = dir < 0 ? x0 - 1 : x1 + 1
     let n = 0
     while (n < FREE_CAP && x >= 0 && x < W) {
-      if (probe.some((y) => isInk(x, y, 30))) break
+      if (probeHit(x)) break
       x += dir
       n++
     }
