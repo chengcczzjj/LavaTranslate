@@ -288,6 +288,7 @@ interface Overlay {
   markReady: () => void
 }
 const overlays = new Map<number, Overlay>()
+const showTimers = new Map<number, NodeJS.Timeout>()
 const revealTimers = new Map<number, NodeJS.Timeout>()
 let captures = new Map<number, DisplayCapture>()
 let overlayActive = false
@@ -300,6 +301,18 @@ function isOverlayHealthy(o: Overlay): boolean {
   return true
 }
 
+function clearShowTimer(displayId: number) {
+  const timer = showTimers.get(displayId)
+  if (!timer) return
+  clearTimeout(timer)
+  showTimers.delete(displayId)
+}
+
+function clearAllShowTimers() {
+  for (const timer of showTimers.values()) clearTimeout(timer)
+  showTimers.clear()
+}
+
 function clearRevealTimer(displayId: number) {
   const timer = revealTimers.get(displayId)
   if (!timer) return
@@ -308,6 +321,7 @@ function clearRevealTimer(displayId: number) {
 }
 
 function destroyOverlay(displayId: number) {
+  clearShowTimer(displayId)
   clearRevealTimer(displayId)
   const o = overlays.get(displayId)
   if (!o) return
@@ -402,6 +416,7 @@ function createOverlay(display: Display): Overlay {
     }
   })
   win.on('closed', () => {
+    clearShowTimer(display.id)
     clearRevealTimer(display.id)
     if (overlays.get(display.id)?.win === win) overlays.delete(display.id)
   })
@@ -439,45 +454,154 @@ ipcMain.on('overlay:ready', (e) => {
 let tHotkey = 0
 /** 连按两次快捷键的间隔上限；比键盘自动重复的延迟（约 500ms）短，按住不放不会误触发 */
 const DOUBLE_PRESS_MS = 400
+/**
+ * 快捷键单按后延后展示截屏遮罩的时长：截屏与画布绘制仍立即在后台执行，
+ * 若在此窗口内按下第二次快捷键则直接弹出输入翻译框，避免先闪一下全屏遮罩。
+ */
+const CAPTURE_REVEAL_DELAY_MS = 260
 let lastHotkey = 0
-/** 截图还没显示出来时就连按了第二次：显示时直接进入输入翻译 */
-let quickPending = false
+let captureRevealAt = 0
+/** 输入翻译模式只显示鼠标所在的那一块屏，不铺全屏遮罩也不占副屏 */
+let quickDisplayId: number | null = null
 let framesShown = false
 let hiding: Promise<void> | null = null
+
+function relativeWorkArea(display: Display): Rect {
+  const b = display.bounds
+  const wa = display.workArea ?? b
+  return { x: wa.x - b.x, y: wa.y - b.y, w: wa.width, h: wa.height }
+}
 
 function onHotkey() {
   const now = Date.now()
   const double = now - lastHotkey < DOUBLE_PRESS_MS
   lastHotkey = double ? 0 : now
   if (double) startQuick()
-  else void startCapture()
+  else void startCapture(true)
 }
 
-/** 直接输入一句话翻译（不框选） */
+function resetOtherOverlays(keepDisplayId: number) {
+  for (const o of overlays.values()) {
+    if (o.displayId === keepDisplayId || !isOverlayHealthy(o)) continue
+    clearShowTimer(o.displayId)
+    clearRevealTimer(o.displayId)
+    if (o.win.isVisible()) o.win.hide()
+    o.win.setIgnoreMouseEvents?.(false)
+    o.win.webContents.send('overlay:reset')
+    if (!AUTOTEST) o.win.webContents.setBackgroundThrottling?.(true)
+  }
+}
+
+function focusOverlayWindow(o: Overlay) {
+  if (!o.win.isVisible()) return
+  if (!revealTimers.has(o.displayId)) o.win.setOpacity?.(1)
+  if (process.platform === 'win32') promoteOverlay(hwndOf(o.win.getNativeWindowHandle()), true)
+  o.win.focus()
+  o.win.webContents.focus()
+}
+
+/** 直接输入一句话翻译（不框选、不显示全屏遮罩） */
 function startQuick() {
+  captureRevealAt = 0
+  if (process.platform === 'win32') void winSpace.setCaptureSpace(false)
+  if (passthrough?.timer) clearTimeout(passthrough.timer)
+  if (passthrough) releasePassKey(passthrough)
+  passthrough = null
+  for (const ctl of translations.values()) ctl.abort()
+  translations.clear()
+  const cur = settings.get()
+  ;(engine ?? buildEngine(cur))?.warm?.()
+  void ensureFreshToken(cur.provider)
   if (overlayActive && framesShown) {
-    const cur = settings.get()
-    ;(engine ?? buildEngine(cur))?.warm?.()
-    void ensureFreshToken(cur.provider)
-    // 输入框显示在鼠标所在的屏；那块屏没有截图时用第一块
-    const cursor = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id
-    const here = captures.has(cursor) ? cursor : [...captures.keys()][0]
-    for (const o of overlays.values()) {
-      if (!captures.has(o.displayId) || !isOverlayHealthy(o)) continue
-      o.win.webContents.send('overlay:quick', o.displayId === here)
-      if (o.displayId === here && o.win.isVisible()) {
-        if (process.platform === 'win32') promoteOverlay(hwndOf(o.win.getNativeWindowHandle()), true)
-        o.win.focus()
-        o.win.webContents.focus()
+    const cursorPt = screen.getCursorScreenPoint()
+    const cursorDisplay = screen.getDisplayNearestPoint(cursorPt)
+    if (quickDisplayId === cursorDisplay.id) {
+      const current = overlays.get(cursorDisplay.id)
+      if (current && isOverlayHealthy(current)) {
+        if (showTimers.has(current.displayId)) showOverlayWindow(current)
+        else focusOverlayWindow(current)
+        return
       }
     }
-    return
+    const here = captures.has(cursorDisplay.id) ? cursorDisplay.id : [...captures.keys()][0]
+    const target = here !== undefined ? overlays.get(here) : undefined
+    if (target && isOverlayHealthy(target)) {
+      const deferred = showTimers.has(target.displayId)
+      const targetDisplay = screen.getAllDisplays().find((d) => d.id === target.displayId)
+      const cursor = targetDisplay && targetDisplay.id === cursorDisplay.id
+        ? { x: cursorPt.x - targetDisplay.bounds.x, y: cursorPt.y - targetDisplay.bounds.y }
+        : null
+      const workArea = targetDisplay ? relativeWorkArea(targetDisplay) : undefined
+      quickDisplayId = target.displayId
+      captures.clear()
+      ocrCache.clear()
+      resetOtherOverlays(target.displayId)
+      target.win.webContents.setBackgroundThrottling?.(false)
+      target.win.setIgnoreMouseEvents?.(false)
+      target.win.webContents.send('overlay:quick', { show: true, cursor, workArea })
+      if (deferred) showOverlayWindow(target)
+      else focusOverlayWindow(target)
+      return
+    }
   }
-  quickPending = true
-  if (!overlayActive) void startCapture()
+  void openQuick()
 }
 
-async function startCapture() {
+async function openQuick() {
+  tHotkey = Date.now()
+  captureRevealAt = 0
+  clearAllShowTimers()
+  refocus = false
+  const generation = ++captureGeneration
+  if (hiding) await hiding
+  if (generation !== captureGeneration) return
+  overlayActive = true
+  framesShown = false
+  syncOverlays()
+  const displays = screen.getAllDisplays()
+  const cursor = screen.getCursorScreenPoint()
+  const cursorDisplay = screen.getDisplayNearestPoint(cursor)
+  const display = displays.find((d) => d.id === cursorDisplay.id) ?? displays[0]
+  const target = display ? overlays.get(display.id) : undefined
+  if (!display || !target || !isOverlayHealthy(target)) {
+    overlayActive = false
+    quickDisplayId = null
+    return
+  }
+  target.win.webContents.setBackgroundThrottling?.(false)
+  if (!target.loaded) {
+    await target.ready
+    if (generation !== captureGeneration || !overlayActive || !isOverlayHealthy(target)) return
+  }
+  resetOtherOverlays(target.displayId)
+  captures.clear()
+  ocrCache.clear()
+  quickDisplayId = target.displayId
+  const s = settings.get()
+  const b = display.bounds
+  const frame: CaptureFrame = {
+    displayId: display.id,
+    width: 0,
+    height: 0,
+    scale: display.scaleFactor || 1,
+    pixels: new Uint8Array(0),
+    cursor: display.id === cursorDisplay.id ? { x: cursor.x - b.x, y: cursor.y - b.y } : null,
+    workArea: relativeWorkArea(display),
+    windows: [],
+    targetLang: s.targetLang,
+    autoTranslate: s.autoTranslate,
+    displayMode: s.displayMode,
+    hotkey: s.hotkey,
+    replyAssist: s.replyAssist,
+    replyTone: s.replyTone,
+    quick: true,
+    refresh: false
+  }
+  target.win.webContents.send('overlay:frame', frame)
+  framesShown = true
+}
+
+async function startCapture(fromHotkey = false) {
   tHotkey = Date.now()
   refocus = false
   if (overlayActive) {
@@ -485,9 +609,12 @@ async function startCapture() {
     return
   }
   const generation = ++captureGeneration
+  captureRevealAt = fromHotkey ? tHotkey + CAPTURE_REVEAL_DELAY_MS : 0
+  clearAllShowTimers()
   if (hiding) await hiding
   if (generation !== captureGeneration) return
   overlayActive = true
+  quickDisplayId = null
   // The native worker owns this short lease, even if capture blocks the main loop.
   if (process.platform === 'win32' && !AUTOTEST) {
     await winSpace.setCaptureSpace(true, 3000)
@@ -499,7 +626,8 @@ async function startCapture() {
     if (!allowed) {
       void winSpace.setCaptureSpace(false)
       overlayActive = false
-      quickPending = false
+      quickDisplayId = null
+      captureRevealAt = 0
       return
     }
     syncOverlays()
@@ -510,8 +638,8 @@ async function startCapture() {
     const cur = settings.get()
     ;(engine ?? buildEngine(cur))?.warm?.()
     void ensureFreshToken(cur.provider)
-    if (!quickPending && !AUTOTEST && !mockEngine && typeof ocr.init === 'function') void ocr.init().catch(() => {})
-    const caps = quickPending ? await captureAll(undefined, true) : await captureAll()
+    if (!AUTOTEST && !mockEngine && typeof ocr.init === 'function') void ocr.init().catch(() => {})
+    const caps = await captureAll()
     if (generation !== captureGeneration || !overlayActive) return
     const pending = caps.map((c) => overlays.get(c.display.id)).filter((o): o is Overlay => !!o && !o.loaded)
     if (pending.length) {
@@ -527,7 +655,8 @@ async function startCapture() {
     // 出错一定要复位，否则之后每次按快捷键都只会在"关闭"分支里空转
     void winSpace.setCaptureSpace(false)
     overlayActive = false
-    quickPending = false
+    quickDisplayId = null
+    captureRevealAt = 0
     logError('capture', e)
     notify(t('notify.captureFailed'), e instanceof Error ? e.message : String(e))
   }
@@ -536,6 +665,9 @@ async function startCapture() {
 function presentCaptures(caps: DisplayCapture[], refresh = false) {
   const s = settings.get()
   overlayActive = true
+  quickDisplayId = null
+  if (refresh) captureRevealAt = 0
+  clearAllShowTimers()
   ;(engine ?? buildEngine(s))?.warm?.()
   captures = new Map(caps.map((c) => [c.display.id, c]))
   ocrCache.clear()
@@ -553,6 +685,7 @@ function presentCaptures(caps: DisplayCapture[], refresh = false) {
       scale: cap.scale,
       pixels: cap.rgba,
       cursor: cap.display.id === cursorDisplay.id ? { x: cursor.x - b.x, y: cursor.y - b.y } : null,
+      workArea: relativeWorkArea(cap.display),
       windows: cap.windows,
       targetLang: s.targetLang,
       autoTranslate: s.autoTranslate,
@@ -560,18 +693,18 @@ function presentCaptures(caps: DisplayCapture[], refresh = false) {
       hotkey: s.hotkey,
       replyAssist: s.replyAssist,
       replyTone: s.replyTone,
-      quick: quickPending,
+      quick: false,
       refresh
     }
     o.win.webContents.send('overlay:frame', frame)
   }
-  quickPending = false
   framesShown = true
 }
 
 function revealOverlay(o: Overlay, fallback = false) {
   clearRevealTimer(o.displayId)
   if (!overlayActive || passthrough || !isOverlayHealthy(o)) return
+  if (quickDisplayId !== null && o.displayId !== quickDisplayId) return
   o.win.setOpacity(1)
   if (process.platform === 'win32') {
     const hwnd = hwndOf(o.win.getNativeWindowHandle())
@@ -589,12 +722,10 @@ function revealOverlay(o: Overlay, fallback = false) {
   }
 }
 
-/** 渲染进程画好截图后才显示窗口，避免闪出上一帧 */
-ipcMain.on('overlay:frame-ready', (e) => {
-  const o = overlayOf(e.sender)
-  if (process.env.LENS_SHOWTEST && o) console.log('[show] frame-ready display', o.displayId, Date.now() - tHotkey, 'ms')
-  if (!o || !overlayActive || passthrough || !isOverlayHealthy(o)) return
-  if (AUTOTEST) return o.win.webContents.send('overlay:shown')
+function showOverlayWindow(o: Overlay, notifySpace = true) {
+  clearShowTimer(o.displayId)
+  if (!overlayActive || passthrough || !isOverlayHealthy(o)) return
+  if (quickDisplayId !== null && o.displayId !== quickDisplayId) return
   const display = screen.getAllDisplays().find((d) => d.id === o.displayId)
   if (display) {
     o.win.setBounds(display.bounds)
@@ -606,7 +737,9 @@ ipcMain.on('overlay:frame-ready', (e) => {
   o.win.setAlwaysOnTop(true, 'screen-saver')
   const cursor = screen.getCursorScreenPoint()
   const cursorDisplay = screen.getDisplayNearestPoint(cursor).id
-  const activeDisplay = (captures.has(cursorDisplay) ? cursorDisplay : captures.keys().next().value) === o.displayId
+  const activeDisplay = quickDisplayId !== null
+    ? quickDisplayId === o.displayId
+    : (captures.has(cursorDisplay) ? cursorDisplay : captures.keys().next().value) === o.displayId
   if (activeDisplay) {
     o.win.show()
     if (process.platform === 'win32') promoteOverlay(hwndOf(o.win.getNativeWindowHandle()), true)
@@ -624,9 +757,31 @@ ipcMain.on('overlay:frame-ready', (e) => {
   timer.unref?.()
   revealTimers.set(o.displayId, timer)
   // The first plain Space can go down before the overlay takes keyboard focus.
-  const spaceHeld = activeDisplay && process.platform === 'win32' && plainSpaceHeld()
+  const spaceHeld = notifySpace && quickDisplayId === null && activeDisplay && process.platform === 'win32' && plainSpaceHeld()
   o.win.webContents.send('overlay:shown')
   if (spaceHeld) requestScrollAtCursor()
+}
+
+/** 渲染进程画好截图后才显示窗口，避免闪出上一帧 */
+ipcMain.on('overlay:frame-ready', (e) => {
+  const o = overlayOf(e.sender)
+  if (process.env.LENS_SHOWTEST && o) console.log('[show] frame-ready display', o.displayId, Date.now() - tHotkey, 'ms')
+  if (!o || !overlayActive || passthrough || !isOverlayHealthy(o)) return
+  if (quickDisplayId !== null && o.displayId !== quickDisplayId) return
+  if (AUTOTEST) return o.win.webContents.send('overlay:shown')
+  const wait = quickDisplayId === null ? captureRevealAt - Date.now() : 0
+  if (wait > 0) {
+    clearShowTimer(o.displayId)
+    const generation = captureGeneration
+    const timer = setTimeout(() => {
+      showTimers.delete(o.displayId)
+      if (generation === captureGeneration) showOverlayWindow(o)
+    }, wait)
+    timer.unref?.()
+    showTimers.set(o.displayId, timer)
+    return
+  }
+  showOverlayWindow(o)
 })
 
 ipcMain.on('overlay:visible', (e) => {
@@ -660,7 +815,9 @@ function fadeOut(win: BrowserWindow, ms: number) {
 
 function hideOverlays(immediate = false) {
   captureGeneration++
-  quickPending = false
+  captureRevealAt = 0
+  quickDisplayId = null
+  clearAllShowTimers()
   for (const timer of revealTimers.values()) clearTimeout(timer)
   revealTimers.clear()
   if (process.platform === 'win32') void winSpace.setCaptureSpace(false)
@@ -715,6 +872,7 @@ const overlayHeartbeats = new Map<number, number>()
 
 ipcMain.on('overlay:space-editing', (e, editing: boolean) => {
   if (process.platform !== 'win32' || !overlayActive || !framesShown || !overlayOf(e.sender)) return
+  if (quickDisplayId !== null) return void winSpace.setCaptureSpace(false)
   if (editing) editingOverlays.add(e.sender.id)
   else editingOverlays.delete(e.sender.id)
   const now = Date.now()
@@ -730,7 +888,14 @@ ipcMain.on('overlay:space-editing', (e, editing: boolean) => {
 })
 
 function requestScrollAtCursor() {
-  if (!overlayActive || !framesShown || passthrough || editingOverlays.size) return
+  if (!overlayActive || !framesShown || passthrough || quickDisplayId !== null || editingOverlays.size) return
+  if (showTimers.size) {
+    captureRevealAt = 0
+    for (const id of [...showTimers.keys()]) {
+      const o = overlays.get(id)
+      if (o) showOverlayWindow(o, false)
+    }
+  }
   const cursor = screen.getCursorScreenPoint()
   const display = screen.getDisplayNearestPoint(cursor)
   const o = overlays.get(display.id)
@@ -739,7 +904,7 @@ function requestScrollAtCursor() {
 
 ipcMain.on('overlay:passthrough', async (e, rect: Rect) => {
   const owner = overlayOf(e.sender)
-  if (!owner || !overlayActive || !framesShown || passthrough || hiding) return
+  if (!owner || !overlayActive || !framesShown || passthrough || hiding || quickDisplayId !== null) return
   if (isMac && overlayActive && macSpaceDown() === null) {
     // 系统权限提示不能被 screen-saver 级别的截图窗口遮挡。
     await hideOverlays(true)

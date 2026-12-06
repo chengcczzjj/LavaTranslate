@@ -30,6 +30,11 @@ export interface ReplyProps {
   menuUp: boolean
   /** 快速输入模式 */
   quick?: boolean
+  /** 允许拖动悬浮框调整位置 */
+  draggable?: boolean
+  /** 当前正在拖动 */
+  dragging?: boolean
+  onDragStart?: (e: React.MouseEvent<HTMLDivElement>) => void
   onTone: (t: Tone) => void
   /** 收起回复框 */
   onCollapse: () => void
@@ -362,9 +367,12 @@ export const ReplyComposer = forwardRef<HTMLDivElement, ReplyProps>(function Rep
   return (
     <motion.div
       ref={ref}
-      className="reply"
+      className={`reply${p.draggable ? ' draggable' : ''}${p.dragging ? ' dragging' : ''}`}
       style={p.style}
-      onMouseDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => {
+        e.stopPropagation()
+        p.onDragStart?.(e)
+      }}
       onDoubleClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.stopPropagation()}
       initial={{ opacity: 0, y: -10, scale: 0.97 }}

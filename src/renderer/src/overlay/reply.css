@@ -17,6 +17,26 @@
   transform-origin: 50% 0;
 }
 
+.reply.draggable,
+.reply.draggable .rp-head,
+.reply.draggable .rp-foot {
+  cursor: grab;
+}
+
+.reply.draggable .rp-input,
+.reply.draggable .rp-back-text {
+  cursor: text;
+}
+
+.reply.draggable .rp-langs {
+  cursor: default;
+}
+
+.reply.dragging,
+.reply.dragging * {
+  cursor: grabbing !important;
+}
+
 .rp-head {
   display: flex;
   align-items: center;
