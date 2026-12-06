@@ -16,6 +16,7 @@ import {
 import { TranslationLayer } from '../components/TranslationLayer'
 import { sampleTextRegions } from '../lib/text-regions'
 import { sampleColors } from '../lib/colors'
+import { clampQuickDrag, initialQuickOrigin, quickArea, resolveQuickLayout, type QuickOrigin } from '../lib/quick-layout'
 import { langBase, ReplyComposer } from './ReplyComposer'
 import { Toolbar } from './Toolbar'
 import { currentI18n, useI18n } from '../lib/i18n'
@@ -31,6 +32,7 @@ type Drag =
   | { kind: 'press'; x0: number; y0: number; rect: Rect; block: string | null }
   | { kind: 'move'; x0: number; y0: number; rect: Rect }
   | { kind: 'resize'; x0: number; y0: number; rect: Rect; edge: Edge }
+  | { kind: 'quick'; x0: number; y0: number; x: number; y: number; w: number; h: number }
 
 interface FrameMeta {
   displayId: number
@@ -44,6 +46,7 @@ const MIN_SIZE = 6
 /** 回复框宽度、预留高度（按展开后的高度预留位置，避免输出变长时跳位） */
 const RP_W = 520
 const RP_RESERVE = 220
+const QUICK_DRAG_SKIP = 'button, textarea, input, .rp-langs, .rp-text, .rp-back-text, .rp-back-tag'
 const EDGES: Edge[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
 /** 按住多久才生效（空格让遮罩让开 / Alt 看原文）：Alt+C 这类组合键、误碰一下空格都不会触发 */
 const HOLD_MS = 150
@@ -55,6 +58,7 @@ export function Overlay() {
   const canvas = useRef<HTMLCanvasElement>(null)
   const pixels = useRef<Uint8Array | null>(null)
   const [meta, setMeta] = useState<FrameMeta | null>(null)
+  const [workArea, setWorkArea] = useState<Rect | null>(null)
   const [stage, setStage] = useState<Stage>('hidden')
   const [shown, setShown] = useState(false)
   const [sel, setSel] = useState<Rect | null>(null)
@@ -96,6 +100,9 @@ export function Overlay() {
   const quickDraft = useRef('')
   /** 快速输入：本屏是否显示输入框（多显示器时只在鼠标所在的屏显示） */
   const [quickHere, setQuickHere] = useState(false)
+  const [quickCursor, setQuickCursor] = useState<{ x: number; y: number } | null>(null)
+  const [quickDragged, setQuickDragged] = useState<QuickOrigin | null>(null)
+  const [quickDragging, setQuickDragging] = useState(false)
   /** 用户手动收起过：这次框选里不再自动弹出 */
   const replyDismissed = useRef(false)
   const replyRef = useRef<HTMLDivElement>(null)
@@ -143,6 +150,10 @@ export function Overlay() {
     setToast(null)
     setCapturing(false)
     setReplyOpen(false)
+    setQuickCursor(null)
+    setQuickDragged(null)
+    setQuickDragging(false)
+    setRpH(0)
     replyDraft.current = ''
     replyPick.current = null
     replyDismissed.current = false
@@ -196,19 +207,25 @@ export function Overlay() {
       const draft = replyDraft.current
       if (!same) reset()
       else endAlt()
-      pixels.current = f.pixels
+      pixels.current = f.pixels.byteLength ? f.pixels : null
       const c = canvas.current
       if (c) {
-        c.width = f.width
-        c.height = f.height
-        const ctx = c.getContext('2d', { alpha: false }) ?? c.getContext('2d')
-        if (ctx) {
-          const view = new Uint8ClampedArray(f.pixels.buffer as ArrayBuffer, f.pixels.byteOffset, f.pixels.byteLength)
-          ctx.putImageData(new ImageData(view, f.width, f.height), 0, 0)
+        if (f.width > 0 && f.height > 0 && f.pixels.byteLength > 0) {
+          c.width = f.width
+          c.height = f.height
+          const ctx = c.getContext('2d', { alpha: false }) ?? c.getContext('2d')
+          if (ctx) {
+            const view = new Uint8ClampedArray(f.pixels.buffer as ArrayBuffer, f.pixels.byteOffset, f.pixels.byteLength)
+            ctx.putImageData(new ImageData(view, f.width, f.height), 0, 0)
+          }
+        } else {
+          c.width = 1
+          c.height = 1
         }
       }
       setFrameNo((n) => n + 1)
       setMeta({ displayId: f.displayId, width: f.width, height: f.height, scale: f.scale, windows: f.windows })
+      setWorkArea(f.workArea ?? null)
       setTarget(f.targetLang)
       setAutoTranslate(f.autoTranslate)
       setMode(f.displayMode)
@@ -218,8 +235,12 @@ export function Overlay() {
       syncViewport()
       quickDraft.current = ''
       if (f.quick) {
+        setQuickCursor(f.cursor)
+        setQuickDragged(null)
+        setQuickDragging(false)
+        setRpH(0)
         setStage('quick')
-        setQuickHere(!!f.cursor)
+        setQuickHere(true)
         setTimeout(() => window.lens.frameReady(), 0)
         return
       }
@@ -264,14 +285,37 @@ export function Overlay() {
         })
       })
     })
-    const offQuick = window.lens.onQuick((here) => {
+    const offQuick = window.lens.onQuick((msg) => {
       reqId.current++
       window.lens.cancel()
+      drag.current = null
+      held.current = null
+      setAltPeek(false)
       setSel(null)
       setSnap(null)
+      setAdjusting(false)
+      setLines([])
+      setBlocks([])
+      setPhase('idle')
+      setHoverKey(null)
+      setTipKey(null)
+      setToast(null)
+      setPassing(false)
       setReplyOpen(false)
+      setQuickCursor(msg.cursor ?? null)
+      if (msg.workArea !== undefined) setWorkArea(msg.workArea)
+      setQuickDragged(null)
+      setQuickDragging(false)
+      setRpH(0)
+      pixels.current = null
+      const c = canvas.current
+      if (c) {
+        c.width = 1
+        c.height = 1
+      }
+      quickDraft.current = ''
       setStage('quick')
-      setQuickHere(here)
+      setQuickHere(msg.show)
     })
     const offPassing = window.lens.onPassing((rect) => {
       cancelReveal()
@@ -409,8 +453,24 @@ export function Overlay() {
     [startTranslate, vw, vh]
   )
 
+  const qArea = useMemo(() => quickArea(vw, vh, workArea), [vw, vh, workArea])
+
+  const startQuickDrag = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || stage !== 'quick') return
+    if ((e.target as HTMLElement).closest(QUICK_DRAG_SKIP)) return
+    const el = replyRef.current
+    if (!el) return
+    e.preventDefault()
+    drag.current = { kind: 'quick', x0: e.clientX, y0: e.clientY, x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight }
+    setQuickDragging(true)
+  }, [stage])
+
   const onMouseDown = (e: React.MouseEvent) => {
-    if (e.button !== 0 || stage === 'hidden' || stage === 'quick') return
+    if (e.button !== 0 || stage === 'hidden') return
+    if (stage === 'quick') {
+      if (!(e.target as HTMLElement).closest('.reply') && !document.querySelector('.rp-langs')) window.lens.close()
+      return
+    }
     const p = pointAt(e)
     const t = e.target as HTMLElement
     const edge = t.closest<HTMLElement>('[data-edge]')?.dataset.edge as Edge | undefined
@@ -438,6 +498,15 @@ export function Overlay() {
           const next = w ? toCss(w, meta.scale) : null
           setSnap((prev) => (sameRect(prev, next) ? prev : next))
         }
+        return
+      }
+      if (d.kind === 'quick') {
+        if (e.buttons === 0) {
+          drag.current = null
+          setQuickDragging(false)
+          return
+        }
+        setQuickDragged(clampQuickDrag(d.x + p.x - d.x0, d.y + p.y - d.y0, d.w, d.h, qArea))
         return
       }
       const dist = Math.hypot(p.x - d.x0, p.y - d.y0)
@@ -485,11 +554,14 @@ export function Overlay() {
     }
     const up = (e: MouseEvent) => {
       const d = drag.current
-      drag.current = null
       if (!d || e.button !== 0) return
+      drag.current = null
       // 用松开时的坐标直接算最终选区：最后一次 mousemove 的状态可能还没渲染
       const p = pointAt(e)
-      if (d.kind === 'pending') {
+      if (d.kind === 'quick') {
+        if (p.x !== d.x0 || p.y !== d.y0) setQuickDragged(clampQuickDrag(d.x + p.x - d.x0, d.y + p.y - d.y0, d.w, d.h, qArea))
+        setQuickDragging(false)
+      } else if (d.kind === 'pending') {
         if (stage === 'idle' && snap) finalize(snap)
       } else if (d.kind === 'draw') {
         const r = clampRect(norm(d.x0, d.y0, p.x, p.y), vw, vh)
@@ -512,11 +584,19 @@ export function Overlay() {
         finalize(clampRect(resize(d.rect, d.edge, p.x - d.x0, p.y - d.y0), vw, vh))
       }
     }
+    const blur = () => {
+      if (drag.current?.kind === 'quick') {
+        drag.current = null
+        setQuickDragging(false)
+      }
+    }
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)
+    window.addEventListener('blur', blur)
     return () => {
       window.removeEventListener('mousemove', move)
       window.removeEventListener('mouseup', up)
+      window.removeEventListener('blur', blur)
     }
   })
 
@@ -921,9 +1001,11 @@ export function Overlay() {
     const ro = new ResizeObserver(() => setRpH(el.offsetHeight))
     ro.observe(el)
     return () => ro.disconnect()
-  }, [replyOpen, stage, adjusting, capturing])
+  }, [replyOpen, quickHere, shown, stage, adjusting, capturing])
 
   const rpPos = useMemo(() => (sel && tbPos ? replyPlace(sel, tbPos, tbSize, Math.max(rpH, RP_RESERVE), vw, vh) : null), [sel, tbPos, tbSize, rpH, vw, vh])
+  const quickOrigin = useMemo(() => quickDragged ?? initialQuickOrigin(quickCursor, qArea), [quickDragged, quickCursor, qArea])
+  const quickPos = useMemo(() => resolveQuickLayout(quickOrigin, rpH, vw, vh, qArea), [quickOrigin, rpH, vw, vh, qArea])
 
   const working = phase === 'ocr' || phase === 'translating'
   const maskRect = stage === 'idle' ? snap : sel
@@ -986,21 +1068,23 @@ export function Overlay() {
         <div className="scroll-outline" style={{ left: scrollRect.x, top: scrollRect.y, width: scrollRect.w, height: scrollRect.h }} />
       )}
 
-      {/* 遮罩：选区/窗口之外压暗 */}
-      <motion.div
-        className="mask"
-        initial={false}
-        animate={
-          maskRect
-            ? { left: maskRect.x, top: maskRect.y, width: maskRect.w, height: maskRect.h, opacity: shown ? 1 : 0 }
-            : { left: vw / 2, top: vh / 2, width: 0, height: 0, opacity: shown ? 1 : 0 }
-        }
-        transition={
-          stage === 'drawing' || drag.current?.kind === 'move' || drag.current?.kind === 'resize'
-            ? { duration: 0 }
-            : { type: 'spring', stiffness: 520, damping: 42, opacity: { duration: 0.22 } }
-        }
-      />
+      {/* 遮罩：选区/窗口之外压暗；快速输入翻译不显示全屏遮罩 */}
+      {stage !== 'quick' && (
+        <motion.div
+          className="mask"
+          initial={false}
+          animate={
+            maskRect
+              ? { left: maskRect.x, top: maskRect.y, width: maskRect.w, height: maskRect.h, opacity: shown ? 1 : 0 }
+              : { left: vw / 2, top: vh / 2, width: 0, height: 0, opacity: shown ? 1 : 0 }
+          }
+          transition={
+            stage === 'drawing' || drag.current?.kind === 'move' || drag.current?.kind === 'resize'
+              ? { duration: 0 }
+              : { type: 'spring', stiffness: 520, damping: 42, opacity: { duration: 0.22 } }
+          }
+        />
+      )}
 
       {/* 窗口吸附高亮 */}
       <AnimatePresence>
@@ -1177,9 +1261,13 @@ export function Overlay() {
         {stage === 'quick' && quickHere && shown && (
           <ReplyComposer
             key="quick"
+            ref={replyRef}
             quick
-            style={{ left: Math.max(8, (vw - Math.min(560, vw - 16)) / 2), top: Math.round(vh * 0.26), width: Math.min(560, vw - 16) }}
-            menuUp={false}
+            draggable
+            dragging={quickDragging}
+            onDragStart={startQuickDrag}
+            style={quickPos.style}
+            menuUp={quickPos.menuUp}
             peer={null}
             context=""
             tone={replyTone}

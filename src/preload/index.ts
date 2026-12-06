@@ -4,6 +4,7 @@ import type {
   EngineStatus,
   ModelInfo,
   OpenAISource,
+  QuickOpenMsg,
   ReplyEvent,
   ReplyStartMsg,
   UpdateState,
@@ -36,8 +37,8 @@ const api = {
   setSpaceEditing: (editing: boolean) => ipcRenderer.send('overlay:space-editing', editing),
   onPassing: (cb: (rect: Rect | null) => void) => on('overlay:passing', cb),
   onReset: (cb: () => void) => on('overlay:reset', cb),
-  /** 连按两次快捷键：进入输入翻译（show：本屏显示输入框） */
-  onQuick: (cb: (show: boolean) => void) => on('overlay:quick', cb),
+  /** 连按两次快捷键：进入输入翻译（附带当前鼠标位置与工作区） */
+  onQuick: (cb: (msg: QuickOpenMsg) => void) => on('overlay:quick', cb),
   frameReady: () => ipcRenderer.send('overlay:frame-ready'),
   overlayReady: () => ipcRenderer.send('overlay:ready'),
   visible: () => ipcRenderer.send('overlay:visible'),

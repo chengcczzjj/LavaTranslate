@@ -12,6 +12,7 @@ const require = createRequire(import.meta.url)
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const noop = () => {}
 const flush = () => new Promise(setImmediate)
+const plain = (value) => JSON.parse(JSON.stringify(value))
 
 function loadTs(file, mocks = {}, globals = {}) {
   const filename = resolve(root, file)
@@ -102,7 +103,7 @@ test('promoteOverlay restores minimized windows, cycles topmost, and still re-as
   assert.ok(log.some((c) => c[0] === 'fg' && c[1] === 777))
 })
 
-function overlayHarness() {
+function overlayHarness(opts = {}) {
   const ipc = new EventEmitter()
   ipc.handle = noop
   const app = Object.assign(new EventEmitter(), {
@@ -179,17 +180,19 @@ function overlayHarness() {
     getNativeWindowHandle() { const b = Buffer.alloc(8); b.writeUInt32LE(this.id, 0); return b }
   }
   const winSpaceCalls = []
+  let onHotkeyPress = noop
   class FakeWinSpace {
     constructor() { this.scrollHeld = false }
-    async start(_onPress, _onScroll, onExpired) { this.onExpired = onExpired; return true }
+    async start(onPress, _onScroll, onExpired) { onHotkeyPress = onPress; this.onExpired = onExpired; return true }
     async setMode(mode) { winSpaceCalls.push(['mode', mode]); return true }
     async setCaptureSpace(on, lease) { winSpaceCalls.push(['capture', on, lease]); return true }
     stop() { winSpaceCalls.push(['stop']) }
   }
   const winapiCalls = []
-  const captureAll = async () => displays.map((display) => ({
+  const defaultCaptureAll = async () => displays.map((display) => ({
     display, width: 1920, height: 1080, scale: 1, rgba: Buffer.alloc(4), windows: []
   }))
+  const captureAll = opts.captureAll ? () => opts.captureAll(displays) : defaultCaptureAll
   const mod = loadTs('src/main/index.ts', {
     electron: {
       app, ipcMain: ipc, powerMonitor, screen,
@@ -238,7 +241,7 @@ function overlayHarness() {
     './devtest': { fakeModelServer: noop, FixtureEngine: class {}, MockEngine: class {}, runAutotest: noop, runEngineTest: noop, runI18nShots: noop, runPassTest: noop, runReview: noop, runSignInTest: noop },
     './diagnostics': { logError: (kind, detail) => { errors.push([kind, detail]); return null } }
   })
-  return { mod, ipc, app, powerMonitor, createdWindows, events, errors, winapiCalls, winSpaceCalls }
+  return { mod, ipc, app, powerMonitor, createdWindows, events, errors, winapiCalls, winSpaceCalls, pressHotkey: () => onHotkeyPress(false) }
 }
 
 test('Windows overlays promote after show/showInactive, self-heal after renderer/GPU crash, fall back from opacity=0, and refresh on resume', async () => {
@@ -368,4 +371,164 @@ test('WinSpaceHotkey respawns an unexpectedly exited worker, but stays stopped a
   hk.stop()
   assert.equal(await hk.setMode(1), false)
   assert.equal(spawns, 2)
+})
+
+test('double-tap quick translation skips flash during deferred reveal, opens only the cursor display with cursor/workArea, and hides secondary overlays', async () => {
+  const expectedWorkArea = { x: 0, y: 0, w: 1920, h: 1040 }
+  let resolveCapture
+  const pendingCapture = new Promise((resolve) => { resolveCapture = resolve })
+  const h1 = overlayHarness({ captureAll: () => pendingCapture })
+  await h1.mod.startup
+  const [a1, a2] = h1.createdWindows
+  h1.ipc.emit('overlay:ready', { sender: a1.webContents })
+  h1.ipc.emit('overlay:ready', { sender: a2.webContents })
+
+  // 1. Second tap arrives while captureAll() is still running: cancel capture, send empty quick frame only to cursor display.
+  h1.pressHotkey()
+  await flush()
+  h1.pressHotkey()
+  await flush()
+  await flush()
+
+  const quickFrames = a1.sent.filter(([c]) => c === 'overlay:frame').map(([, f]) => f)
+  assert.equal(quickFrames.length, 1)
+  assert.equal(quickFrames[0].quick, true)
+  assert.equal(quickFrames[0].width, 0)
+  assert.equal(quickFrames[0].height, 0)
+  assert.equal(quickFrames[0].pixels.byteLength, 0)
+  assert.deepEqual(plain(quickFrames[0].cursor), { x: 100, y: 100 })
+  assert.deepEqual(plain(quickFrames[0].workArea), expectedWorkArea)
+  assert.equal(a2.sent.some(([c]) => c === 'overlay:frame'), false)
+  assert.deepEqual(h1.winSpaceCalls.filter((c) => c[0] === 'capture').at(-1), ['capture', false, undefined])
+
+  // Secondary display frame-ready is ignored; cursor display is shown and focused immediately as active.
+  h1.ipc.emit('overlay:frame-ready', { sender: a2.webContents })
+  assert.equal(a2.visible, false)
+  h1.ipc.emit('overlay:frame-ready', { sender: a1.webContents })
+  assert.equal(a1.visible, true)
+  assert.equal(a1.focused, true)
+  h1.ipc.emit('overlay:visible', { sender: a1.webContents })
+  assert.equal(a1.opacity, 1)
+
+  // Stale in-flight captureAll() result must be ignored after entering quick mode.
+  resolveCapture([
+    { display: { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 }, width: 1920, height: 1080, scale: 1, rgba: Buffer.alloc(4), windows: [] },
+    { display: { id: 2, bounds: { x: 1920, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 }, width: 1920, height: 1080, scale: 1, rgba: Buffer.alloc(4), windows: [] }
+  ])
+  await flush()
+  await flush()
+  assert.equal(a1.sent.filter(([c]) => c === 'overlay:frame').length, 1)
+  assert.equal(a2.sent.some(([c]) => c === 'overlay:frame'), false)
+
+  // 2. Second tap arrives after frame-ready but within the deferred reveal window: capture overlays never flash visible.
+  const h2 = overlayHarness()
+  await h2.mod.startup
+  const [b1, b2] = h2.createdWindows
+  h2.ipc.emit('overlay:ready', { sender: b1.webContents })
+  h2.ipc.emit('overlay:ready', { sender: b2.webContents })
+
+  h2.pressHotkey()
+  await flush()
+  await flush()
+  h2.ipc.emit('overlay:frame-ready', { sender: b1.webContents })
+  h2.ipc.emit('overlay:frame-ready', { sender: b2.webContents })
+  assert.equal(b1.visible, false, 'first hotkey press defers showing primary capture overlay')
+  assert.equal(b2.visible, false, 'first hotkey press defers showing secondary capture overlay')
+
+  b1.sent.length = 0
+  b2.sent.length = 0
+  h2.pressHotkey()
+  await flush()
+  assert.equal(b1.visible, true, 'second hotkey press shows quick box immediately without waiting out delay')
+  assert.equal(b1.focused, true)
+  assert.equal(b2.visible, false, 'secondary display is never shown on fast double-tap')
+  assert.deepEqual(plain(b1.sent), [
+    ['overlay:quick', { show: true, cursor: { x: 100, y: 100 }, workArea: expectedWorkArea }],
+    ['overlay:shown', null]
+  ])
+  assert.deepEqual(b2.sent, [['overlay:reset', undefined]])
+  h2.ipc.emit('overlay:visible', { sender: b1.webContents })
+  assert.equal(b1.opacity, 1)
+
+  // Wait past deferred reveal window to verify secondary display timer was cancelled.
+  await new Promise((r) => setTimeout(r, 290))
+  assert.equal(b2.visible, false)
+  h2.ipc.emit('overlay:close')
+  await flush()
+
+  // 3. Slow double-tap after deferred reveal already showed both monitors (still < 400ms): hide & reset secondary, switch primary to quick mode.
+  const h3 = overlayHarness()
+  await h3.mod.startup
+  const [c1, c2] = h3.createdWindows
+  h3.ipc.emit('overlay:ready', { sender: c1.webContents })
+  h3.ipc.emit('overlay:ready', { sender: c2.webContents })
+
+  h3.pressHotkey()
+  await flush()
+  await flush()
+  h3.ipc.emit('overlay:frame-ready', { sender: c1.webContents })
+  h3.ipc.emit('overlay:frame-ready', { sender: c2.webContents })
+  await new Promise((r) => setTimeout(r, 285))
+  h3.ipc.emit('overlay:visible', { sender: c1.webContents })
+  h3.ipc.emit('overlay:visible', { sender: c2.webContents })
+  assert.equal(c1.visible, true)
+  assert.equal(c2.visible, true)
+
+  c1.sent.length = 0
+  c2.sent.length = 0
+  h3.pressHotkey()
+  await flush()
+  assert.equal(c1.visible, true)
+  assert.equal(c2.visible, false)
+  assert.deepEqual(plain(c1.sent), [['overlay:quick', { show: true, cursor: { x: 100, y: 100 }, workArea: expectedWorkArea }]])
+  assert.deepEqual(c2.sent, [['overlay:reset', undefined]])
+  assert.deepEqual(h3.winSpaceCalls.filter((c) => c[0] === 'capture').at(-1), ['capture', false, undefined])
+})
+
+test('quick-layout places floating box near cursor, flips above bottom edge, clamps on growth and drag, and respects workArea', () => {
+  const ql = loadTs('src/renderer/src/lib/quick-layout.ts')
+  const area = ql.quickArea(1920, 1080, { x: 0, y: 0, w: 1920, h: 1040 })
+  assert.deepEqual(plain(area), { x: 0, y: 0, w: 1920, h: 1040 })
+
+  // Near top-left corner: clamped inside horizontal margin, placed just below cursor.
+  const tl = ql.resolveQuickLayout(ql.initialQuickOrigin({ x: 20, y: 20 }, area), 140, 1920, 1080, area)
+  assert.equal(tl.style.left, 12)
+  assert.equal(tl.style.top, 36)
+  assert.equal(tl.style.width, 560)
+  assert.equal(tl.menuUp, false)
+
+  // Near bottom-right corner on taskbar: clamped right edge, flipped above cursor and above taskbar, dropdown opens upward.
+  const brOrigin = ql.initialQuickOrigin({ x: 1910, y: 1070 }, area)
+  assert.equal(brOrigin.anchor, 'bottom')
+  const br = ql.resolveQuickLayout(brOrigin, 140, 1920, 1080, area)
+  assert.equal(br.style.left, 1920 - 560 - 12)
+  assert.equal(br.style.bottom, 1080 - (1040 - 12))
+  assert.equal(br.menuUp, true)
+
+  // Growth clamping: when a lower-screen top-anchored box grows taller after translation arrives, it stays above workArea bottom.
+  const lowOrigin = ql.initialQuickOrigin({ x: 960, y: 780 }, area)
+  assert.equal(lowOrigin.anchor, 'top')
+  const grown = ql.resolveQuickLayout(lowOrigin, 360, 1920, 1080, area)
+  assert.equal(grown.style.top + 360, 1040 - 12)
+  assert.equal(grown.menuUp, true)
+
+  // macOS menu bar offset at top of workArea.
+  const macArea = ql.quickArea(1440, 900, { x: 0, y: 25, w: 1440, h: 875 })
+  const macTop = ql.resolveQuickLayout(ql.initialQuickOrigin({ x: 700, y: 5 }, macArea), 140, 1440, 900, macArea)
+  assert.equal(macTop.style.top, 25 + 12)
+
+  // Extreme tiny screen where height exceeds workArea keeps top pinned at minY.
+  const tinyArea = ql.quickArea(400, 300, null)
+  const tiny = ql.resolveQuickLayout({ anchor: 'bottom', x: 50, bottomY: 260 }, 350, 400, 300, tinyArea)
+  assert.equal(tiny.style.top, 12)
+  assert.equal(tiny.style.width, 400 - 24)
+
+  // Null cursor falls back to centered upper placement.
+  const fallback = ql.resolveQuickLayout(ql.initialQuickOrigin(null, area), 140, 1920, 1080, area)
+  assert.equal(fallback.style.left, (1920 - 560) / 2)
+  assert.equal(fallback.style.top, Math.round(1040 * 0.26))
+
+  // Drag clamping stays strictly within workArea margins on all four sides.
+  assert.deepEqual(plain(ql.clampQuickDrag(-200, -50, 560, 200, macArea)), { anchor: 'top', x: 12, top: 37 })
+  assert.deepEqual(plain(ql.clampQuickDrag(2000, 1200, 560, 200, macArea)), { anchor: 'top', x: 1440 - 560 - 12, top: 900 - 200 - 12 })
 })

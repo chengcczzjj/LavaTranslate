@@ -199,6 +199,8 @@ export interface CaptureFrame {
   pixels: Uint8Array
   /** 截图时鼠标所在位置（CSS 像素，相对显示器） */
   cursor: { x: number; y: number } | null
+  /** 显示器可用工作区（扣除任务栏 / Dock / 菜单栏，CSS 像素，相对显示器） */
+  workArea?: Rect
   /** 可见窗口区域（物理像素，按 z 序从上到下），用于单击选中窗口 */
   windows: Rect[]
   targetLang: string
@@ -211,6 +213,13 @@ export interface CaptureFrame {
   quick: boolean
   /** 按住空格操作完下面的软件、松开后重新截的图（保留原来的选区） */
   refresh: boolean
+}
+
+/** 切换到快速输入翻译模式：主进程 → 遮罩窗口 */
+export interface QuickOpenMsg {
+  show: boolean
+  cursor: { x: number; y: number } | null
+  workArea?: Rect
 }
 
 export interface PinPayload {
