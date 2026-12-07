@@ -374,3 +374,346 @@ test('saved shortcut labels localize Windows keys and preserve Mac Control versu
   assert.equal(acceleratorLabel('Alt+Space', 'darwin', 'zh-Hans'), '⌥ Option + Space')
   assert.equal(acceleratorLabel('Ctrl+Command+K', 'darwin', 'en'), '⌃ Control + ⌘ Command + K')
 })
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+test('macOS permission dialog runs before-hook first, tracks modal state, and updates screen permission cache', async () => {
+  let status = 'denied'
+  const order = []
+  const beforeGate = deferred()
+  const dialogGate = deferred()
+  const macos = loadTs('src/main/macos.ts', {
+    electron: {
+      app: { isPackaged: true, getLoginItemSettings: () => ({ openAtLogin: false }) },
+      systemPreferences: { getMediaAccessStatus: () => status },
+      dialog: {
+        showMessageBox: async () => {
+          order.push('dialog')
+          await dialogGate.promise
+          return { response: 1 }
+        }
+      },
+      shell: { openExternal: async () => {} }
+    },
+    koffi: {
+      load: () => ({
+        func: (signature) => {
+          if (signature.includes('CGRequestScreenCaptureAccess')) return () => false
+          return () => false
+        }
+      })
+    },
+    './i18n': { uiLang: () => 'zh-Hans' }
+  }, { process: { platform: 'darwin' }, console: { error: noop } })
+
+  assert.equal(macos.hasScreenCapturePermission(), false)
+  assert.equal(macos.isPermissionDialogOpen(), false)
+  macos.onBeforePermissionDialog(async () => {
+    order.push('before')
+    await beforeGate.promise
+  })
+
+  const pending = macos.ensureScreenCapture()
+  assert.deepEqual(order, ['before'])
+  assert.equal(macos.isPermissionDialogOpen(), true)
+
+  beforeGate.resolve()
+  await flush()
+  assert.deepEqual(order, ['before', 'dialog'])
+  assert.equal(macos.isPermissionDialogOpen(), true)
+
+  dialogGate.resolve()
+  assert.equal(await pending, false)
+  assert.equal(macos.isPermissionDialogOpen(), false)
+
+  status = 'granted'
+  assert.equal(macos.hasScreenCapturePermission(), true)
+  status = 'denied'
+  assert.equal(macos.hasScreenCapturePermission(), true)
+})
+
+function macOverlayHarness({ granted = false } = {}) {
+  const ipc = new EventEmitter()
+  ipc.handle = noop
+  const app = Object.assign(new EventEmitter(), {
+    isPackaged: false,
+    requestSingleInstanceLock: () => true,
+    setAppUserModelId: noop,
+    commandLine: { appendSwitch: noop },
+    getPath: () => '/tmp',
+    getVersion: () => '1.4.13',
+    getPreferredSystemLanguages: () => ['zh-CN'],
+    whenReady: () => Promise.resolve(),
+    isReady: () => true,
+    focus: noop,
+    dock: { setIcon: noop, hide: noop },
+    quit: noop
+  })
+  const powerMonitor = new EventEmitter()
+  const display = {
+    id: 11,
+    bounds: { x: 0, y: 0, width: 1440, height: 900 },
+    workArea: { x: 0, y: 25, width: 1440, height: 875 },
+    scaleFactor: 2
+  }
+  const screen = Object.assign(new EventEmitter(), {
+    getAllDisplays: () => [display],
+    getPrimaryDisplay: () => display,
+    getCursorScreenPoint: () => ({ x: 400, y: 300 }),
+    getDisplayNearestPoint: () => display
+  })
+  const windows = []
+  const frames = []
+  const aotLevels = []
+  let nextId = 200
+  class FakeWindow extends EventEmitter {
+    constructor(opts = {}) {
+      super()
+      this.id = ++nextId
+      this.bounds = { x: opts.x ?? 0, y: opts.y ?? 0, width: opts.width ?? 100, height: opts.height ?? 100 }
+      this.visible = false
+      this.focused = false
+      this.opacity = 1
+      this.destroyed = false
+      this.webContents = {
+        id: this.id,
+        send: (channel, payload) => { if (channel === 'overlay:frame') frames.push(payload) },
+        on: noop,
+        focus: () => { this.focused = true },
+        isCrashed: () => false,
+        isDestroyed: () => this.destroyed,
+        setBackgroundThrottling: noop,
+        setIgnoreMenuShortcuts: noop
+      }
+      windows.push(this)
+    }
+    setAlwaysOnTop(flag, level) { aotLevels.push([flag, level]) }
+    setVisibleOnAllWorkspaces() {}
+    setMenu() {}
+    setBounds(b) { this.bounds = b }
+    getBounds() { return this.bounds }
+    setOpacity(v) { this.opacity = v }
+    getOpacity() { return this.opacity }
+    setIgnoreMouseEvents() {}
+    show() { this.visible = true }
+    showInactive() { this.visible = true }
+    hide() { this.visible = false; this.focused = false }
+    focus() { this.focused = true }
+    isVisible() { return this.visible }
+    isFocused() { return this.focused }
+    isMinimized() { return false }
+    restore() {}
+    isDestroyed() { return this.destroyed }
+    destroy() { this.destroyed = true; this.visible = false; this.emit('closed') }
+    loadFile() {}
+    loadURL() {}
+  }
+
+  let onHotkey = null
+  let beforeDialog = null
+  let dialogOpen = false
+  let screenRequests = 0
+  let captureCalls = 0
+  const baseSettings = {
+    hotkey: 'Alt+Space',
+    firstRunDone: true,
+    installId: 'mac-test',
+    providers: {},
+    provider: 'gemini',
+    targetLang: 'zh-Hans',
+    autoTranslate: true,
+    displayMode: 'overlay',
+    replyAssist: true,
+    replyTone: 'auto'
+  }
+  const mod = loadTs('src/main/index.ts', {
+    electron: {
+      app, ipcMain: ipc, powerMonitor, screen,
+      BrowserWindow: FakeWindow,
+      Tray: class extends EventEmitter { setToolTip() {} setContextMenu() {} },
+      Menu: { buildFromTemplate: () => ({}), setApplicationMenu: noop },
+      nativeImage: { createFromPath: () => ({ resize: () => ({}) }) },
+      nativeTheme: { on: noop, shouldUseDarkColors: false },
+      Notification: { isSupported: () => false },
+      globalShortcut: {
+        register: (_key, cb) => { onHotkey = cb; return true },
+        unregister: noop,
+        unregisterAll: noop,
+        isRegistered: () => false
+      },
+      session: { defaultSession: { preconnect: noop } },
+      net: { fetch: async () => ({}) },
+      clipboard: {}, ClipboardItem: class {}, dialog: {}, shell: {}
+    },
+    '../shared/types': { LANGUAGES: [{ code: 'zh-Hans', name: '简体中文', native: '简体中文' }], providerInfo: () => ({ id: 'gemini', api: 'chat' }) },
+    './capture': {
+      captureAll: async () => {
+        captureCalls++
+        return [{ display, width: 2880, height: 1800, scale: 2, rgba: Buffer.alloc(4), windows: [] }]
+      },
+      cropRgba: noop,
+      rgbaToBgra: noop
+    },
+    './credentials': { chatgptSession: () => null, findOpenAISources: () => [], resolveProvider: () => null },
+    '../core/detect': { detectProvider: noop },
+    '../core/lang': { langFor: noop },
+    '../core/platform': { setPlatform: noop },
+    './ocr': { PaddleOcr: class {} },
+    './ocr-language': { matchesTargetLanguage: async () => false },
+    './pricing': { refreshPrices: noop, sortByPrice: () => [] },
+    './updater': { check: noop, initUpdater: noop, installNow: noop, setAutoUpdate: noop, updateState: () => ({ state: 'idle', version: '1.4.13' }) },
+    './settings': { settings: { load: () => baseSettings, get: () => baseSettings, update: () => baseSettings, public: () => baseSettings, onChange: noop } },
+    './offline-survey': { submitOfflineVote: noop },
+    './secrets': { secretLocked: () => false },
+    './i18n': { errorText: String, t: (k) => k, uiLang: () => 'zh-Hans' },
+    '../shared/i18n': { langBase: (s) => s, providerName: (s) => s, UI_LANGS: [] },
+    './winapi': { focusWindowAt: noop, hwndOf: () => 0, keyDown: () => false, VK_SPACE: 0x20, isTopmost: () => true, promoteOverlay: noop, ensureTopmost: noop },
+    './macos': {
+      isMac: true,
+      configureMacOverlay: noop,
+      hasScreenCapturePermission: () => granted,
+      ensureScreenCapture: async () => { screenRequests++; return granted },
+      ensureKeyMonitoring: async () => false,
+      isPermissionDialogOpen: () => dialogOpen,
+      onBeforePermissionDialog: (fn) => { beforeDialog = fn },
+      macSpaceDown: () => null,
+      macSettingsStatus: () => ({ screen: granted, input: false, launchAtLogin: false }),
+      openMacSettings: noop
+    },
+    '../shared/hotkeys': { acceleratorLabel: (v) => v },
+    '../shared/pin': loadTs('src/shared/pin.ts'),
+    '../shared/mac-update': { macUpdateText: () => '' },
+    './win-space': { WinSpaceHotkey: class { configure() {} async setMode() { return true } async setCaptureSpace() { return true } stop() {} } },
+    '../core/translator': { OpenAIEngine: class {}, TranslateError: Error },
+    './chatgpt': { cancelSignIn: noop, listPlanModels: noop, refresh: noop, SignInExpired: Error, signIn: noop },
+    './devtest': { fakeModelServer: noop, FixtureEngine: class {}, MockEngine: class {}, runAutotest: noop, runEngineTest: noop, runI18nShots: noop, runPassTest: noop, runReview: noop, runSignInTest: noop },
+    './diagnostics': { logError: noop }
+  }, { setTimeout, clearTimeout })
+
+  return {
+    mod,
+    ipc,
+    windows,
+    frames,
+    aotLevels,
+    pressHotkey: () => onHotkey(),
+    beforeDialog: () => beforeDialog?.(),
+    setDialogOpen: (open) => { dialogOpen = open },
+    getScreenRequests: () => screenRequests,
+    getCaptureCalls: () => captureCalls
+  }
+}
+
+test('double-pressing hotkey on ungranted Mac opens floating quick overlay without prompting for screen permission', async () => {
+  const h = macOverlayHarness({ granted: false })
+  await h.mod.startup
+  const win = h.windows[0]
+  h.aotLevels.length = 0
+
+  h.pressHotkey()
+  await sleep(30)
+  h.pressHotkey()
+  await flush()
+
+  assert.equal(h.frames.length, 1)
+  assert.equal(h.frames[0].quick, true)
+  assert.equal(h.frames[0].width, 0)
+  assert.equal(h.frames[0].height, 0)
+
+  h.ipc.emit('overlay:frame-ready', { sender: win.webContents })
+  assert.equal(win.isVisible(), true)
+  assert.deepEqual(plain(h.aotLevels), [[true, 'floating']])
+
+  await sleep(460)
+  assert.equal(h.getScreenRequests(), 0)
+  assert.equal(h.getCaptureCalls(), 0)
+})
+
+test('single-pressing hotkey on ungranted Mac defers screen permission prompt past the double-press window', async () => {
+  const h = macOverlayHarness({ granted: false })
+  await h.mod.startup
+
+  h.pressHotkey()
+  await sleep(200)
+  assert.equal(h.getScreenRequests(), 0)
+
+  await sleep(280)
+  assert.equal(h.getScreenRequests(), 1)
+})
+
+test('Mac quick overlay auto-hides after blur debounce unless focus returns first', async () => {
+  const h = macOverlayHarness({ granted: false })
+  await h.mod.startup
+  const win = h.windows[0]
+
+  h.pressHotkey()
+  h.pressHotkey()
+  await flush()
+  h.ipc.emit('overlay:frame-ready', { sender: win.webContents })
+  h.ipc.emit('overlay:visible', { sender: win.webContents })
+  assert.equal(win.isVisible(), true)
+
+  // Brief blur followed by focus keeps the dialog open.
+  win.focused = false
+  win.emit('blur')
+  await sleep(20)
+  win.focused = true
+  win.emit('focus')
+  await sleep(80)
+  assert.equal(win.isVisible(), true)
+
+  // Sustained focus loss hides the quick overlay.
+  win.focused = false
+  win.emit('blur')
+  await sleep(90)
+  assert.equal(win.isVisible(), false)
+})
+
+test('Mac permission dialog hook hides overlays synchronously and blocks reopening while modal is open', async () => {
+  const h = macOverlayHarness({ granted: false })
+  await h.mod.startup
+  const win = h.windows[0]
+
+  h.pressHotkey()
+  h.pressHotkey()
+  await flush()
+  h.ipc.emit('overlay:frame-ready', { sender: win.webContents })
+  h.ipc.emit('overlay:visible', { sender: win.webContents })
+  assert.equal(win.isVisible(), true)
+  assert.equal(win.getOpacity(), 1)
+
+  // Calling the before-dialog hook must hide synchronously before any await yields.
+  const hidePromise = h.beforeDialog()
+  assert.equal(win.isVisible(), false)
+  await hidePromise
+
+  h.setDialogOpen(true)
+  h.frames.length = 0
+  h.pressHotkey()
+  h.pressHotkey()
+  h.ipc.emit('capture:start')
+  await flush()
+  assert.equal(h.frames.length, 0)
+  assert.equal(h.getScreenRequests(), 0)
+  assert.equal(win.isVisible(), false)
+
+  // Even a late frame-ready / visible event while modal is open cannot show or reveal the window.
+  win.setOpacity(0)
+  h.ipc.emit('overlay:frame-ready', { sender: win.webContents })
+  h.ipc.emit('overlay:visible', { sender: win.webContents })
+  assert.equal(win.isVisible(), false)
+  assert.equal(win.getOpacity(), 0)
+
+  // Also guard an already-active overlay session when a modal opens before frame-ready arrives.
+  h.setDialogOpen(false)
+  h.pressHotkey()
+  h.pressHotkey()
+  await flush()
+  assert.equal(h.frames.length, 1)
+  h.setDialogOpen(true)
+  h.ipc.emit('overlay:frame-ready', { sender: win.webContents })
+  h.ipc.emit('overlay:visible', { sender: win.webContents })
+  assert.equal(win.isVisible(), false)
+  assert.equal(win.getOpacity(), 0)
+})
+

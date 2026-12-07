@@ -54,10 +54,21 @@ function api(): Quartz | null {
 
 const chinese = () => uiLang().startsWith('zh')
 let permissionDialog: Promise<void> | null = null
+let beforePermissionDialog: (() => void | Promise<void>) | null = null
+
+export function onBeforePermissionDialog(fn: () => void | Promise<void>) {
+  beforePermissionDialog = fn
+}
+
+export function isPermissionDialogOpen(): boolean {
+  return permissionDialog !== null
+}
 
 function explainPermission(kind: 'ScreenCapture' | 'ListenEvent') {
   if (permissionDialog) return permissionDialog
   permissionDialog = (async () => {
+    // 弹窗打开前必须同步收起任何全屏/置顶遮罩，避免挡住系统或应用模态授权框导致无法点击。
+    await beforePermissionDialog?.()
     const zh = chinese()
     const screen = kind === 'ScreenCapture'
     const permission = screen ? (zh ? '录屏与系统录音' : 'Screen & System Audio Recording') : (zh ? '输入监控' : 'Input Monitoring')
@@ -82,12 +93,17 @@ function explainPermission(kind: 'ScreenCapture' | 'ListenEvent') {
 let screenGranted = false
 let listenGranted = false
 
-export async function ensureScreenCapture(): Promise<boolean> {
+export function hasScreenCapturePermission(): boolean {
   if (!isMac || screenGranted) return true
   if (systemPreferences.getMediaAccessStatus('screen') === 'granted') {
     screenGranted = true
     return true
   }
+  return false
+}
+
+export async function ensureScreenCapture(): Promise<boolean> {
+  if (hasScreenCapturePermission()) return true
   // macOS 对「从未申请」也可能报告 denied；必须显式申请，才能出现在系统授权列表。
   api()?.requestCapture()
   if (systemPreferences.getMediaAccessStatus('screen') === 'granted') {

@@ -105,7 +105,8 @@ test('promoteOverlay restores minimized windows, cycles topmost, and still re-as
 
 function overlayHarness(opts = {}) {
   const ipc = new EventEmitter()
-  ipc.handle = noop
+  const handlers = new Map()
+  ipc.handle = (channel, fn) => { handlers.set(channel, fn) }
   const app = Object.assign(new EventEmitter(), {
     isPackaged: false,
     requestSingleInstanceLock: () => true,
@@ -152,6 +153,7 @@ function overlayHarness(opts = {}) {
           events.push(['send', this.id, channel])
         },
         focus: () => { this.focused = true; events.push(['wcFocus', this.id]) },
+        capturePage: async () => ({ toPNG: () => Buffer.alloc(4) }),
         isCrashed: () => this.crashed,
         isDestroyed: () => this.destroyed
       })
@@ -185,7 +187,11 @@ function overlayHarness(opts = {}) {
     constructor() { this.scrollHeld = false }
     async start(onPress, _onScroll, onExpired) { onHotkeyPress = onPress; this.onExpired = onExpired; return true }
     async setMode(mode) { winSpaceCalls.push(['mode', mode]); return true }
-    async setCaptureSpace(on, lease) { winSpaceCalls.push(['capture', on, lease]); return true }
+    async setCaptureSpace(on, lease) {
+      winSpaceCalls.push(['capture', on, lease])
+      if (opts.setCaptureSpace) return opts.setCaptureSpace(on, lease)
+      return true
+    }
     stop() { winSpaceCalls.push(['stop']) }
   }
   const winapiCalls = []
@@ -205,7 +211,7 @@ function overlayHarness(opts = {}) {
       globalShortcut: { register: () => true, unregister: noop, unregisterAll: noop, isRegistered: () => false },
       session: { defaultSession: { preconnect: noop } },
       net: { fetch: async () => ({}) },
-      clipboard: {}, ClipboardItem: class {}, dialog: {}, shell: {}
+      clipboard: {}, ClipboardItem: class {}, dialog: { showSaveDialog: opts.showSaveDialog ?? (async () => ({ canceled: true })) }, shell: {}
     },
     '../shared/types': { LANGUAGES: [{ code: 'zh-Hans', name: '简体中文', native: '简体中文' }], providerInfo: () => ({ id: 'gemini', api: 'chat' }) },
     './capture': { captureAll, cropRgba: noop, rgbaToBgra: noop },
@@ -241,7 +247,7 @@ function overlayHarness(opts = {}) {
     './devtest': { fakeModelServer: noop, FixtureEngine: class {}, MockEngine: class {}, runAutotest: noop, runEngineTest: noop, runI18nShots: noop, runPassTest: noop, runReview: noop, runSignInTest: noop },
     './diagnostics': { logError: (kind, detail) => { errors.push([kind, detail]); return null } }
   })
-  return { mod, ipc, app, powerMonitor, createdWindows, events, errors, winapiCalls, winSpaceCalls, pressHotkey: () => onHotkeyPress(false) }
+  return { mod, ipc, handlers, app, powerMonitor, createdWindows, events, errors, winapiCalls, winSpaceCalls, pressHotkey: () => onHotkeyPress(false) }
 }
 
 test('Windows overlays promote after show/showInactive, self-heal after renderer/GPU crash, fall back from opacity=0, and refresh on resume', async () => {
@@ -532,3 +538,88 @@ test('quick-layout places floating box near cursor, flips above bottom edge, cla
   assert.deepEqual(plain(ql.clampQuickDrag(-200, -50, 560, 200, macArea)), { anchor: 'top', x: 12, top: 37 })
   assert.deepEqual(plain(ql.clampQuickDrag(2000, 1200, 560, 200, macArea)), { anchor: 'top', x: 1440 - 560 - 12, top: 900 - 200 - 12 })
 })
+
+test('Windows image:save lowers all visible overlays, releases Space capture, keeps owner window open on hotkey, and restores topmost order', async () => {
+  let resolveDialog
+  const dialogPending = new Promise((r) => { resolveDialog = r })
+  const h = overlayHarness({ showSaveDialog: () => dialogPending })
+  await h.mod.startup
+  const [w1, w2] = h.createdWindows
+  h.ipc.emit('overlay:ready', { sender: w1.webContents })
+  h.ipc.emit('overlay:ready', { sender: w2.webContents })
+
+  h.ipc.emit('capture:start')
+  await flush()
+  await flush()
+  h.ipc.emit('overlay:frame-ready', { sender: w1.webContents })
+  h.ipc.emit('overlay:frame-ready', { sender: w2.webContents })
+  assert.equal(w1.visible, true)
+  assert.equal(w2.visible, true)
+
+  h.events.length = 0
+  h.winapiCalls.length = 0
+  h.winSpaceCalls.length = 0
+
+  const saving = h.handlers.get('image:save')({ sender: w1.webContents }, { x: 10, y: 10, w: 100, h: 100 })
+  await flush()
+
+  const lowered = h.events.filter(([k, , flag]) => k === 'aot' && flag === false).map(([, id]) => id)
+  assert.deepEqual(lowered.sort(), [w1.id, w2.id].sort())
+  assert.deepEqual(h.winSpaceCalls.filter((c) => c[0] === 'capture').at(-1), ['capture', false, undefined])
+
+  // Periodic renderer heartbeat (document unfocused while Save dialog is active) must not re-enable Space capture.
+  h.winSpaceCalls.length = 0
+  h.ipc.emit('overlay:space-editing', { sender: w1.webContents }, false)
+  h.ipc.emit('overlay:space-editing', { sender: w2.webContents }, false)
+  assert.equal(h.winSpaceCalls.some((c) => c[0] === 'capture' && c[1] === true), false)
+  assert.equal(h.winSpaceCalls.some((c) => c[0] === 'capture' && c[1] === false), true)
+
+  // Pressing the global hotkey during Save dialog must ignore the trigger without hiding the dialog's owner window.
+  h.pressHotkey()
+  h.pressHotkey()
+  await flush()
+  assert.equal(w1.visible, true)
+  assert.equal(w2.visible, true)
+
+  resolveDialog({ canceled: true })
+  assert.equal(await saving, false)
+
+  assert.deepEqual(
+    h.events.filter(([k, , flag]) => k === 'aot' && flag === true).map(([, id, , level]) => [id, level]),
+    [[w2.id, 'screen-saver'], [w1.id, 'screen-saver']]
+  )
+  assert.deepEqual(
+    h.winapiCalls.filter(([k]) => k === 'promote'),
+    [['promote', w2.id, false], ['promote', w1.id, true]]
+  )
+})
+
+test('Windows double-tap releases capture-space lease if tap 1 finishes a slow setCaptureSpace(true) after quick mode opens', async () => {
+  let resolveFirstLease
+  let firstTruePending = true
+  const h = overlayHarness({
+    setCaptureSpace: (on) => {
+      if (on && firstTruePending) {
+        firstTruePending = false
+        return new Promise((r) => { resolveFirstLease = () => r(true) })
+      }
+      return Promise.resolve(true)
+    }
+  })
+  await h.mod.startup
+  const [w1] = h.createdWindows
+  h.ipc.emit('overlay:ready', { sender: w1.webContents })
+
+  h.pressHotkey()
+  await flush()
+  // Second tap enters quick mode while tap 1 is still awaiting cold worker startup.
+  h.pressHotkey()
+  await flush()
+  assert.equal(w1.sent.some(([c, p]) => c === 'overlay:frame' && p.quick === true), true)
+
+  h.winSpaceCalls.length = 0
+  resolveFirstLease()
+  await flush()
+  assert.deepEqual(h.winSpaceCalls, [['capture', false, undefined]])
+})
+
