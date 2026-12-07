@@ -26,14 +26,15 @@
 
 | 平台 | 下载入口 | 第一次翻译 |
 | --- | --- | --- |
-| Windows 10/11 · x64 | [Windows 安装程序（.exe），v1.4.13](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.13/LavaTranslate-Setup-1.4.13.exe) | 按 **Win + 空格**，拖动框选即可识别文字。双击托盘图标可配置翻译服务。 |
+| Windows 10/11 · x64 | [Windows 安装程序（.exe），v1.4.14](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.14/LavaTranslate-Setup-1.4.14.exe) | 按 **Win + 空格**，拖动框选即可识别文字。双击托盘图标可配置翻译服务。 |
 | 安卓 10 及以上 · arm64 | [安卓安装包（APK），v1.4.7](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.7/LavaTranslate-Android-1.4.7.apk) | 打开应用，填写 API Key。安卓 11 及以上可在「无障碍」中启用 LavaTranslate，再点应用图标 →「翻译」。安卓 10 使用「截屏授权」。 |
-| macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v1.4.13](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.13/LavaTranslate-Mac-1.4.13-arm64.dmg) | 从菜单栏图标打开「设置」，配置翻译服务。按 **Option + 空格**，按提示授予录屏权限后即可框选。 |
+| macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v1.4.14](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.14/LavaTranslate-Mac-1.4.14-arm64.dmg) | 从菜单栏图标打开「设置」，配置翻译服务。按 **Option + 空格**，按提示授予录屏权限后即可框选。 |
 
 Windows 安装程序尚未签名。如果 SmartScreen 显示「未知发布者」，确认文件来自上方发布链接后，可点「更多信息 → 仍要运行」。
 
 ### 近期版本改动
 
+- **Windows 和 Mac 1.4.14** 修复 macOS 新安装/更新后双击快捷键触发录屏授权弹窗被全屏透明悬浮窗挡住导致卡死的问题（未授权双击延后权限请求、弹窗前同步收起并拦截重开、对话翻译改为 `'floating'` 层级并支持失焦自动收起），同步加固 Windows 多屏保存截图防遮挡、保存框内释放空格拦截与冷启动双击空格租期清理。[版本说明](docs/releases/v1.4.14.md)
 - **Windows 和 Mac 1.4.13** 优化双击快捷键打开的快速输入翻译框：移除全屏暗色遮罩与副屏占位、通过延后展示消除双击闪烁、按当前鼠标光标与工作区自动定位防出屏、改为纯不透明实色底并支持流畅拖动。[版本说明](docs/releases/v1.4.13.md)
 - **Windows 和 Mac 1.4.12** 大幅降低后台常驻内存与显存（闲置自动卸载 OCR 会话、移除整屏像素常驻、隐藏遮罩后台节流），修复工具条与选区流光空转重绘，提速流式增量排版与高刷框选帧率，并新增跨语种块级译文缓存与模型能力持久化缓存。[版本说明](docs/releases/v1.4.12.md)
 - **Windows 和 Mac 1.4.11** 修复 Windows 后台常驻一段时间后截屏 UI 不显示或层级被压住的问题：显示后主动重建顶置层级，增加全透明恢复兜底，并在渲染/GPU 异常与系统休眠恢复后自动重建遮罩及重装快捷键钩子。[版本说明](docs/releases/v1.4.11.md)

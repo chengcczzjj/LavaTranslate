@@ -55,7 +55,18 @@ import { secretLocked } from './secrets'
 import { errorText, t, uiLang } from './i18n'
 import { langBase, providerName, UI_LANGS } from '../shared/i18n'
 import { ensureTopmost, focusWindowAt, hwndOf, isTopmost, keyDown, promoteOverlay, VK_SPACE } from './winapi'
-import { configureMacOverlay, ensureKeyMonitoring, ensureScreenCapture, isMac, macSpaceDown, macSettingsStatus, openMacSettings } from './macos'
+import {
+  configureMacOverlay,
+  ensureKeyMonitoring,
+  ensureScreenCapture,
+  hasScreenCapturePermission,
+  isMac,
+  isPermissionDialogOpen,
+  macSpaceDown,
+  macSettingsStatus,
+  onBeforePermissionDialog,
+  openMacSettings
+} from './macos'
 import { acceleratorLabel } from '../shared/hotkeys'
 import { PIN_COMPACT_SIZE, PIN_MARGIN } from '../shared/pin'
 import { macUpdateText } from '../shared/mac-update'
@@ -415,6 +426,27 @@ function createOverlay(display: Display): Overlay {
       hideOverlays()
     }
   })
+  if (isMac) {
+    let blurTimer: NodeJS.Timeout | null = null
+    const clearBlurTimer = () => {
+      if (!blurTimer) return
+      clearTimeout(blurTimer)
+      blurTimer = null
+    }
+    win.on('focus', clearBlurTimer)
+    win.on('blur', () => {
+      clearBlurTimer()
+      if (!overlayActive || quickDisplayId !== display.id) return
+      blurTimer = setTimeout(() => {
+        blurTimer = null
+        if (overlayActive && quickDisplayId === display.id && isOverlayHealthy(overlay) && win.isVisible() && !win.isFocused()) {
+          void hideOverlays(true)
+        }
+      }, 60)
+      blurTimer.unref?.()
+    })
+    win.on('closed', clearBlurTimer)
+  }
   win.on('closed', () => {
     clearShowTimer(display.id)
     clearRevealTimer(display.id)
@@ -472,7 +504,18 @@ function relativeWorkArea(display: Display): Rect {
   return { x: wa.x - b.x, y: wa.y - b.y, w: wa.width, h: wa.height }
 }
 
+let saveDialogOpen = false
+const permissionDialogOpen = () => typeof isPermissionDialogOpen === 'function' && isPermissionDialogOpen()
+const modalDialogOpen = () => saveDialogOpen || permissionDialogOpen()
+const screenPermissionGranted = () => (typeof hasScreenCapturePermission === 'function' ? hasScreenCapturePermission() : true)
+onBeforePermissionDialog?.(() => hideOverlays(true))
+
 function onHotkey() {
+  if (modalDialogOpen()) {
+    lastHotkey = 0
+    if (permissionDialogOpen()) void hideOverlays(true)
+    return
+  }
   const now = Date.now()
   const double = now - lastHotkey < DOUBLE_PRESS_MS
   lastHotkey = double ? 0 : now
@@ -502,6 +545,10 @@ function focusOverlayWindow(o: Overlay) {
 
 /** 直接输入一句话翻译（不框选、不显示全屏遮罩） */
 function startQuick() {
+  if (modalDialogOpen()) {
+    if (permissionDialogOpen()) void hideOverlays(true)
+    return
+  }
   captureRevealAt = 0
   if (process.platform === 'win32') void winSpace.setCaptureSpace(false)
   if (passthrough?.timer) clearTimeout(passthrough.timer)
@@ -538,6 +585,7 @@ function startQuick() {
       resetOtherOverlays(target.displayId)
       target.win.webContents.setBackgroundThrottling?.(false)
       target.win.setIgnoreMouseEvents?.(false)
+      target.win.setAlwaysOnTop(true, 'floating')
       target.win.webContents.send('overlay:quick', { show: true, cursor, workArea })
       if (deferred) showOverlayWindow(target)
       else focusOverlayWindow(target)
@@ -548,13 +596,17 @@ function startQuick() {
 }
 
 async function openQuick() {
+  if (modalDialogOpen()) {
+    if (permissionDialogOpen()) void hideOverlays(true)
+    return
+  }
   tHotkey = Date.now()
   captureRevealAt = 0
   clearAllShowTimers()
   refocus = false
   const generation = ++captureGeneration
   if (hiding) await hiding
-  if (generation !== captureGeneration) return
+  if (generation !== captureGeneration || modalDialogOpen()) return
   overlayActive = true
   framesShown = false
   syncOverlays()
@@ -571,7 +623,7 @@ async function openQuick() {
   target.win.webContents.setBackgroundThrottling?.(false)
   if (!target.loaded) {
     await target.ready
-    if (generation !== captureGeneration || !overlayActive || !isOverlayHealthy(target)) return
+    if (generation !== captureGeneration || !overlayActive || modalDialogOpen() || !isOverlayHealthy(target)) return
   }
   resetOtherOverlays(target.displayId)
   captures.clear()
@@ -602,6 +654,10 @@ async function openQuick() {
 }
 
 async function startCapture(fromHotkey = false) {
+  if (modalDialogOpen()) {
+    if (permissionDialogOpen()) void hideOverlays(true)
+    return
+  }
   tHotkey = Date.now()
   refocus = false
   if (overlayActive) {
@@ -612,15 +668,27 @@ async function startCapture(fromHotkey = false) {
   captureRevealAt = fromHotkey ? tHotkey + CAPTURE_REVEAL_DELAY_MS : 0
   clearAllShowTimers()
   if (hiding) await hiding
-  if (generation !== captureGeneration) return
+  if (generation !== captureGeneration || modalDialogOpen()) return
   overlayActive = true
   quickDisplayId = null
   // The native worker owns this short lease, even if capture blocks the main loop.
   if (process.platform === 'win32' && !AUTOTEST) {
     await winSpace.setCaptureSpace(true, 3000)
-    if (generation !== captureGeneration || !overlayActive) return
+    if (generation !== captureGeneration || !overlayActive) {
+      if (!overlayActive || quickDisplayId !== null) void winSpace.setCaptureSpace(false)
+      return
+    }
   }
   try {
+    // macOS 尚未授予录屏权限时，先等过双击窗口再弹窗：连按两次进入快速输入翻译不需要录屏权限，
+    // 否则第一下弹出的授权框会和第二下的悬浮窗撞在一起。
+    if (fromHotkey && isMac && !screenPermissionGranted()) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, DOUBLE_PRESS_MS + 20)
+        timer.unref?.()
+      })
+      if (generation !== captureGeneration || !overlayActive || modalDialogOpen()) return
+    }
     const allowed = await ensureScreenCapture()
     if (generation !== captureGeneration || !overlayActive) return
     if (!allowed) {
@@ -703,7 +771,7 @@ function presentCaptures(caps: DisplayCapture[], refresh = false) {
 
 function revealOverlay(o: Overlay, fallback = false) {
   clearRevealTimer(o.displayId)
-  if (!overlayActive || passthrough || !isOverlayHealthy(o)) return
+  if (!overlayActive || passthrough || modalDialogOpen() || !isOverlayHealthy(o)) return
   if (quickDisplayId !== null && o.displayId !== quickDisplayId) return
   o.win.setOpacity(1)
   if (process.platform === 'win32') {
@@ -724,7 +792,7 @@ function revealOverlay(o: Overlay, fallback = false) {
 
 function showOverlayWindow(o: Overlay, notifySpace = true) {
   clearShowTimer(o.displayId)
-  if (!overlayActive || passthrough || !isOverlayHealthy(o)) return
+  if (!overlayActive || passthrough || modalDialogOpen() || !isOverlayHealthy(o)) return
   if (quickDisplayId !== null && o.displayId !== quickDisplayId) return
   const display = screen.getAllDisplays().find((d) => d.id === o.displayId)
   if (display) {
@@ -734,7 +802,8 @@ function showOverlayWindow(o: Overlay, notifySpace = true) {
   if (typeof o.win.isMinimized === 'function' && o.win.isMinimized()) o.win.restore()
   o.win.setOpacity(0)
   o.win.setIgnoreMouseEvents(false)
-  o.win.setAlwaysOnTop(true, 'screen-saver')
+  // 快速输入无需压过系统权限框、菜单栏或模态弹窗，保持 floating 层级（与钉图一致）。
+  o.win.setAlwaysOnTop(true, quickDisplayId !== null ? 'floating' : 'screen-saver')
   const cursor = screen.getCursorScreenPoint()
   const cursorDisplay = screen.getDisplayNearestPoint(cursor).id
   const activeDisplay = quickDisplayId !== null
@@ -766,7 +835,7 @@ function showOverlayWindow(o: Overlay, notifySpace = true) {
 ipcMain.on('overlay:frame-ready', (e) => {
   const o = overlayOf(e.sender)
   if (process.env.LENS_SHOWTEST && o) console.log('[show] frame-ready display', o.displayId, Date.now() - tHotkey, 'ms')
-  if (!o || !overlayActive || passthrough || !isOverlayHealthy(o)) return
+  if (!o || !overlayActive || passthrough || modalDialogOpen() || !isOverlayHealthy(o)) return
   if (quickDisplayId !== null && o.displayId !== quickDisplayId) return
   if (AUTOTEST) return o.win.webContents.send('overlay:shown')
   const wait = quickDisplayId === null ? captureRevealAt - Date.now() : 0
@@ -821,7 +890,14 @@ function hideOverlays(immediate = false) {
   for (const timer of revealTimers.values()) clearTimeout(timer)
   revealTimers.clear()
   if (process.platform === 'win32') void winSpace.setCaptureSpace(false)
-  if (!overlayActive) return hiding ?? Promise.resolve()
+  if (!overlayActive) {
+    if (immediate) {
+      for (const o of overlays.values()) {
+        if (isOverlayHealthy(o) && o.win.isVisible()) o.win.hide()
+      }
+    }
+    return hiding ?? Promise.resolve()
+  }
   overlayActive = false
   framesShown = false
   editingOverlays.clear()
@@ -839,7 +915,7 @@ async function doHide(immediate: boolean) {
   translations.clear()
   const all = [...overlays.values()].filter((o) => isOverlayHealthy(o))
   const visible = all.filter((o) => o.win.isVisible())
-  await Promise.all(visible.map((o) => (immediate ? Promise.resolve() : fadeOut(o.win, 140))))
+  if (!immediate && visible.length) await Promise.all(visible.map((o) => fadeOut(o.win, 140)))
   for (const o of all) {
     if (!isOverlayHealthy(o)) continue
     if (o.win.isVisible()) o.win.hide()
@@ -872,7 +948,7 @@ const overlayHeartbeats = new Map<number, number>()
 
 ipcMain.on('overlay:space-editing', (e, editing: boolean) => {
   if (process.platform !== 'win32' || !overlayActive || !framesShown || !overlayOf(e.sender)) return
-  if (quickDisplayId !== null) return void winSpace.setCaptureSpace(false)
+  if (quickDisplayId !== null || modalDialogOpen()) return void winSpace.setCaptureSpace(false)
   if (editing) editingOverlays.add(e.sender.id)
   else editingOverlays.delete(e.sender.id)
   const now = Date.now()
@@ -888,7 +964,7 @@ ipcMain.on('overlay:space-editing', (e, editing: boolean) => {
 })
 
 function requestScrollAtCursor() {
-  if (!overlayActive || !framesShown || passthrough || quickDisplayId !== null || editingOverlays.size) return
+  if (!overlayActive || !framesShown || passthrough || modalDialogOpen() || quickDisplayId !== null || editingOverlays.size) return
   if (showTimers.size) {
     captureRevealAt = 0
     for (const id of [...showTimers.keys()]) {
@@ -1195,9 +1271,12 @@ ipcMain.handle('image:save', async (e, rect: Rect) => {
   const o = overlayOf(e.sender)
   if (!o) return false
   const img = await o.win.webContents.capturePage(roundRect(rect))
-  o.win.setAlwaysOnTop(false)
+  if (process.platform === 'win32') void winSpace.setCaptureSpace(false)
+  const lowered = [...overlays.values()].filter((item) => isOverlayHealthy(item) && (item === o || item.win.isVisible()))
+  for (const item of lowered) item.win.setAlwaysOnTop(false)
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
   let res: Electron.SaveDialogReturnValue
+  saveDialogOpen = true
   try {
     res = await dialog.showSaveDialog(o.win, {
       title: t('save.title'),
@@ -1205,8 +1284,15 @@ ipcMain.handle('image:save', async (e, rect: Rect) => {
       filters: [{ name: t('save.png'), extensions: ['png'] }]
     })
   } finally {
+    saveDialogOpen = false
+    const level = quickDisplayId !== null ? 'floating' : 'screen-saver'
+    for (const item of lowered) {
+      if (item === o || !isOverlayHealthy(item)) continue
+      item.win.setAlwaysOnTop(true, level)
+      if (process.platform === 'win32' && overlayActive && item.win.isVisible()) promoteOverlay(hwndOf(item.win.getNativeWindowHandle()), false)
+    }
     if (isOverlayHealthy(o)) {
-      o.win.setAlwaysOnTop(true, 'screen-saver')
+      o.win.setAlwaysOnTop(true, level)
       if (process.platform === 'win32' && overlayActive && o.win.isVisible()) promoteOverlay(hwndOf(o.win.getNativeWindowHandle()), true)
     }
   }
