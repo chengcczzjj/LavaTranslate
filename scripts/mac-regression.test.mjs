@@ -158,6 +158,7 @@ function captureHarness(permission, capture) {
     },
     '../shared/types': {}, './capture': { captureAll: capture }, './credentials': {}, '../core/detect': {}, '../core/lang': {},
     '../shared/pin': loadTs('src/shared/pin.ts'),
+    '../shared/quick': loadTs('src/shared/quick.ts'),
     '../core/platform': { setPlatform: noop }, './ocr': { PaddleOcr: class {} }, './ocr-language': {}, './pricing': {}, './updater': {},
     './settings': { settings: { get: () => ({ hotkey: 'Command+Shift+2' }) } },
     './offline-survey': { submitOfflineVote: noop }, '../shared/mac-update': { macUpdateText: noop },
@@ -250,7 +251,7 @@ test('normalized Windows and Mac package rules exclude development data and old 
     const matchers = getMainFileMatchers(root, output, (s) => s, config[platform], { info }, output, false)
     const filters = matchers.map((m) => m.createFilter())
     const includes = (path) => filters.some((filter) => filter(resolve(root, path), { isDirectory: () => false }))
-    for (const path of ['package.json', 'out/main/index.js', 'out/preload/index.js', 'out/renderer/overlay.html', 'out/renderer/assets/desktop.js']) {
+    for (const path of ['package.json', 'out/main/index.js', 'out/preload/index.js', 'out/renderer/overlay.html', 'out/renderer/quick.html', 'out/renderer/assets/desktop.js']) {
       assert.equal(includes(path), true, `${platform}: missing ${path}`)
     }
     for (const path of ['.scratch/debug.log', '.scratch/settings.json', 'android/keystore.properties', 'dist/old-installer.exe', 'src/main/index.ts', 'scripts/check-layout.mjs', 'out/mobile/overlay.html']) {
@@ -475,9 +476,15 @@ function macOverlayHarness({ granted = false } = {}) {
       this.focused = false
       this.opacity = 1
       this.destroyed = false
+      this.sent = []
+      this.aotLevels = []
+      this.loadedFile = ''
       this.webContents = {
         id: this.id,
-        send: (channel, payload) => { if (channel === 'overlay:frame') frames.push(payload) },
+        send: (channel, payload) => {
+          this.sent.push([channel, payload])
+          if (channel === 'overlay:frame') frames.push(payload)
+        },
         on: noop,
         focus: () => { this.focused = true },
         isCrashed: () => false,
@@ -487,10 +494,14 @@ function macOverlayHarness({ granted = false } = {}) {
       }
       windows.push(this)
     }
-    setAlwaysOnTop(flag, level) { aotLevels.push([flag, level]) }
+    setAlwaysOnTop(flag, level) {
+      this.aotLevels.push([flag, level])
+      aotLevels.push([flag, level])
+    }
     setVisibleOnAllWorkspaces() {}
     setMenu() {}
     setBounds(b) { this.bounds = b }
+    setPosition(x, y) { this.bounds = { ...this.bounds, x, y } }
     getBounds() { return this.bounds }
     setOpacity(v) { this.opacity = v }
     getOpacity() { return this.opacity }
@@ -505,8 +516,8 @@ function macOverlayHarness({ granted = false } = {}) {
     restore() {}
     isDestroyed() { return this.destroyed }
     destroy() { this.destroyed = true; this.visible = false; this.emit('closed') }
-    loadFile() {}
-    loadURL() {}
+    loadFile(file) { this.loadedFile = file }
+    loadURL(url) { this.loadedFile = url }
   }
 
   let onHotkey = null
@@ -561,7 +572,7 @@ function macOverlayHarness({ granted = false } = {}) {
     './ocr': { PaddleOcr: class {} },
     './ocr-language': { matchesTargetLanguage: async () => false },
     './pricing': { refreshPrices: noop, sortByPrice: () => [] },
-    './updater': { check: noop, initUpdater: noop, installNow: noop, setAutoUpdate: noop, updateState: () => ({ state: 'idle', version: '1.4.13' }) },
+    './updater': { check: noop, initUpdater: noop, installNow: noop, setAutoUpdate: noop, updateState: () => ({ state: 'idle', version: '1.4.14' }) },
     './settings': { settings: { load: () => baseSettings, get: () => baseSettings, update: () => baseSettings, public: () => baseSettings, onChange: noop } },
     './offline-survey': { submitOfflineVote: noop },
     './secrets': { secretLocked: () => false },
@@ -582,13 +593,14 @@ function macOverlayHarness({ granted = false } = {}) {
     },
     '../shared/hotkeys': { acceleratorLabel: (v) => v },
     '../shared/pin': loadTs('src/shared/pin.ts'),
+    '../shared/quick': loadTs('src/shared/quick.ts'),
     '../shared/mac-update': { macUpdateText: () => '' },
     './win-space': { WinSpaceHotkey: class { configure() {} async setMode() { return true } async setCaptureSpace() { return true } stop() {} } },
     '../core/translator': { OpenAIEngine: class {}, TranslateError: Error },
     './chatgpt': { cancelSignIn: noop, listPlanModels: noop, refresh: noop, SignInExpired: Error, signIn: noop },
     './devtest': { fakeModelServer: noop, FixtureEngine: class {}, MockEngine: class {}, runAutotest: noop, runEngineTest: noop, runI18nShots: noop, runPassTest: noop, runReview: noop, runSignInTest: noop },
     './diagnostics': { logError: noop }
-  }, { setTimeout, clearTimeout })
+  }, { setTimeout, clearTimeout, setInterval, clearInterval })
 
   return {
     mod,
@@ -604,25 +616,31 @@ function macOverlayHarness({ granted = false } = {}) {
   }
 }
 
-test('double-pressing hotkey on ungranted Mac opens floating quick overlay without prompting for screen permission', async () => {
+test('double-pressing hotkey on ungranted Mac opens dedicated compact floating quick window without prompting for screen permission', async () => {
   const h = macOverlayHarness({ granted: false })
   await h.mod.startup
-  const win = h.windows[0]
-  h.aotLevels.length = 0
+  const overlayWin = h.windows[0]
 
   h.pressHotkey()
   await sleep(30)
   h.pressHotkey()
   await flush()
 
-  assert.equal(h.frames.length, 1)
-  assert.equal(h.frames[0].quick, true)
-  assert.equal(h.frames[0].width, 0)
-  assert.equal(h.frames[0].height, 0)
+  assert.equal(h.frames.length, 0, 'full-screen capture overlay must not receive frames')
+  assert.equal(overlayWin.isVisible(), false, 'full-screen capture overlay stays hidden')
+  assert.equal(h.windows.length, 2, 'creates a separate compact quick window')
+  const quickWin = h.windows[1]
+  assert.match(quickWin.loadedFile, /quick\.html$/)
+  assert.equal(quickWin.bounds.width, 560 + 24 * 2)
+  assert.equal(quickWin.bounds.height, 140 + 16 + 28)
+  assert.equal(quickWin.sent.some(([c]) => c === 'quick:show'), true)
 
-  h.ipc.emit('overlay:frame-ready', { sender: win.webContents })
-  assert.equal(win.isVisible(), true)
-  assert.deepEqual(plain(h.aotLevels), [[true, 'floating']])
+  h.ipc.emit('quick:ready', { sender: quickWin.webContents })
+  assert.equal(quickWin.isVisible(), true)
+  assert.equal(quickWin.isFocused(), true)
+  assert.equal(overlayWin.isVisible(), false)
+  assert.deepEqual(plain(quickWin.aotLevels.at(-1)), [true, 'floating'])
+  assert.equal(quickWin.aotLevels.some(([, level]) => level === 'screen-saver'), false)
 
   await sleep(460)
   assert.equal(h.getScreenRequests(), 0)
@@ -641,79 +659,80 @@ test('single-pressing hotkey on ungranted Mac defers screen permission prompt pa
   assert.equal(h.getScreenRequests(), 1)
 })
 
-test('Mac quick overlay auto-hides after blur debounce unless focus returns first', async () => {
+test('Mac compact quick window stays floating on blur, re-focuses on repeat double-press, and closes cleanly on quick:close', async () => {
   const h = macOverlayHarness({ granted: false })
   await h.mod.startup
-  const win = h.windows[0]
 
   h.pressHotkey()
   h.pressHotkey()
   await flush()
-  h.ipc.emit('overlay:frame-ready', { sender: win.webContents })
-  h.ipc.emit('overlay:visible', { sender: win.webContents })
-  assert.equal(win.isVisible(), true)
+  const quickWin = h.windows[1]
+  h.ipc.emit('quick:ready', { sender: quickWin.webContents })
+  assert.equal(quickWin.isVisible(), true)
 
-  // Brief blur followed by focus keeps the dialog open.
-  win.focused = false
-  win.emit('blur')
-  await sleep(20)
-  win.focused = true
-  win.emit('focus')
-  await sleep(80)
-  assert.equal(win.isVisible(), true)
-
-  // Sustained focus loss hides the quick overlay.
-  win.focused = false
-  win.emit('blur')
+  // Clicking outside onto another app keeps the compact floating window visible.
+  quickWin.focused = false
+  quickWin.emit('blur')
   await sleep(90)
-  assert.equal(win.isVisible(), false)
+  assert.equal(quickWin.isVisible(), true)
+
+  // Double-pressing again re-focuses the existing window without resetting the draft.
+  quickWin.sent.length = 0
+  h.pressHotkey()
+  h.pressHotkey()
+  await flush()
+  assert.equal(h.windows.length, 2)
+  assert.equal(quickWin.isFocused(), true)
+  assert.deepEqual(plain(quickWin.sent), [['quick:focus', null]])
+
+  // Explicit close (Esc / × / copy-and-close) hides and resets it.
+  quickWin.sent.length = 0
+  h.ipc.emit('quick:close', { sender: quickWin.webContents })
+  assert.equal(quickWin.isVisible(), false)
+  assert.deepEqual(plain(quickWin.sent), [['quick:reset', null]])
 })
 
-test('Mac permission dialog hook hides overlays synchronously and blocks reopening while modal is open', async () => {
-  const h = macOverlayHarness({ granted: false })
+test('Mac permission dialog hook hides capture overlays synchronously and blocks reopening overlays or quick window while modal is open', async () => {
+  const h = macOverlayHarness({ granted: true })
   await h.mod.startup
-  const win = h.windows[0]
+  const overlayWin = h.windows[0]
 
-  h.pressHotkey()
-  h.pressHotkey()
+  h.ipc.emit('capture:start')
   await flush()
-  h.ipc.emit('overlay:frame-ready', { sender: win.webContents })
-  h.ipc.emit('overlay:visible', { sender: win.webContents })
-  assert.equal(win.isVisible(), true)
-  assert.equal(win.getOpacity(), 1)
+  await flush()
+  h.ipc.emit('overlay:frame-ready', { sender: overlayWin.webContents })
+  h.ipc.emit('overlay:visible', { sender: overlayWin.webContents })
+  assert.equal(overlayWin.isVisible(), true)
+  assert.equal(overlayWin.getOpacity(), 1)
 
-  // Calling the before-dialog hook must hide synchronously before any await yields.
+  // Calling the before-dialog hook must hide the full-screen overlay synchronously before any await yields.
   const hidePromise = h.beforeDialog()
-  assert.equal(win.isVisible(), false)
+  assert.equal(overlayWin.isVisible(), false)
   await hidePromise
 
   h.setDialogOpen(true)
   h.frames.length = 0
+  const reqBefore = h.getScreenRequests()
   h.pressHotkey()
   h.pressHotkey()
   h.ipc.emit('capture:start')
   await flush()
   assert.equal(h.frames.length, 0)
-  assert.equal(h.getScreenRequests(), 0)
-  assert.equal(win.isVisible(), false)
+  assert.equal(h.getScreenRequests(), reqBefore)
+  assert.equal(overlayWin.isVisible(), false)
+  assert.equal(h.windows.length, 1, 'must not spawn quick window while permission dialog is open')
 
-  // Even a late frame-ready / visible event while modal is open cannot show or reveal the window.
-  win.setOpacity(0)
-  h.ipc.emit('overlay:frame-ready', { sender: win.webContents })
-  h.ipc.emit('overlay:visible', { sender: win.webContents })
-  assert.equal(win.isVisible(), false)
-  assert.equal(win.getOpacity(), 0)
-
-  // Also guard an already-active overlay session when a modal opens before frame-ready arrives.
+  // Also guard an already-active capture overlay session when a modal opens before frame-ready arrives.
   h.setDialogOpen(false)
-  h.pressHotkey()
-  h.pressHotkey()
+  h.ipc.emit('capture:start')
+  await flush()
   await flush()
   assert.equal(h.frames.length, 1)
+  overlayWin.setOpacity(0)
   h.setDialogOpen(true)
-  h.ipc.emit('overlay:frame-ready', { sender: win.webContents })
-  h.ipc.emit('overlay:visible', { sender: win.webContents })
-  assert.equal(win.isVisible(), false)
-  assert.equal(win.getOpacity(), 0)
+  h.ipc.emit('overlay:frame-ready', { sender: overlayWin.webContents })
+  h.ipc.emit('overlay:visible', { sender: overlayWin.webContents })
+  assert.equal(overlayWin.isVisible(), false)
+  assert.equal(overlayWin.getOpacity(), 0)
 })
 

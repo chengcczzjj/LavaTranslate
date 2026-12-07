@@ -1,0 +1,42 @@
+html,
+body,
+#root {
+  background: transparent;
+}
+
+.quick-root {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+  overflow: visible;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.quick-root .reply {
+  background: #14141d;
+  backdrop-filter: none;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.5),
+    0 2px 8px rgba(0, 0, 0, 0.34),
+    0 0 0 1px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.quick-root .rp-langs {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--quick-menu-max, 412px);
+  background: #171721;
+  backdrop-filter: none;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.52),
+    0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
+.quick-root .rp-langs-grid {
+  min-height: 0;
+  max-height: calc(var(--quick-menu-max, 412px) - 82px);
+}

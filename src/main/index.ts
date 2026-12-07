@@ -34,6 +34,9 @@ import {
   type OpenAISource,
   type PinPayload,
   type ProviderId,
+  type QuickBoxMsg,
+  type QuickLayoutMsg,
+  type QuickShowMsg,
   type Rect,
   type Settings,
   type SettingsPatch,
@@ -69,6 +72,7 @@ import {
 } from './macos'
 import { acceleratorLabel } from '../shared/hotkeys'
 import { PIN_COMPACT_SIZE, PIN_MARGIN } from '../shared/pin'
+import { clampQuickDrag, initialQuickOrigin, QUICK_DEFAULT_H, resolveQuickWindow, type QuickOrigin } from '../shared/quick'
 import { macUpdateText } from '../shared/mac-update'
 import { WinSpaceHotkey } from './win-space'
 import {
@@ -167,7 +171,7 @@ function scheduleSaveModelCaps() {
 }
 
 // ------------------------------------------------------------------ 页面加载
-function loadPage(win: BrowserWindow, page: 'overlay' | 'settings' | 'pin') {
+function loadPage(win: BrowserWindow, page: 'overlay' | 'quick' | 'settings' | 'pin') {
   win.webContents.on('did-fail-load', (_event, code, description) => logError(`${page} load`, `${code}: ${description}`))
   win.webContents.on('preload-error', (_event, _path, error) => logError(`${page} preload`, error))
   win.webContents.on('render-process-gone', (_event, details) => {
@@ -176,11 +180,13 @@ function loadPage(win: BrowserWindow, page: 'overlay' | 'settings' | 'pin') {
       void hideOverlays(true)
       recreateOverlayFor(win)
     }
+    if (page === 'quick') destroyQuickWindow(win)
     if (page === 'settings') void registerHotkey(settings.get().hotkey)
   })
   win.on('unresponsive', () => {
     logError(`${page} unresponsive`, 'window became unresponsive')
     if (page === 'overlay') void hideOverlays(true)
+    if (page === 'quick') hideQuickWindow()
     if (page === 'settings') void registerHotkey(settings.get().hotkey)
   })
   if (isMac) {
@@ -426,27 +432,6 @@ function createOverlay(display: Display): Overlay {
       hideOverlays()
     }
   })
-  if (isMac) {
-    let blurTimer: NodeJS.Timeout | null = null
-    const clearBlurTimer = () => {
-      if (!blurTimer) return
-      clearTimeout(blurTimer)
-      blurTimer = null
-    }
-    win.on('focus', clearBlurTimer)
-    win.on('blur', () => {
-      clearBlurTimer()
-      if (!overlayActive || quickDisplayId !== display.id) return
-      blurTimer = setTimeout(() => {
-        blurTimer = null
-        if (overlayActive && quickDisplayId === display.id && isOverlayHealthy(overlay) && win.isVisible() && !win.isFocused()) {
-          void hideOverlays(true)
-        }
-      }, 60)
-      blurTimer.unref?.()
-    })
-    win.on('closed', clearBlurTimer)
-  }
   win.on('closed', () => {
     clearShowTimer(display.id)
     clearRevealTimer(display.id)
@@ -472,6 +457,7 @@ function syncOverlays() {
       if (process.platform === 'win32') o.win.setBounds(d.bounds)
     }
   }
+  reclampQuickWindow()
 }
 
 function overlayOf(wc: WebContents): Overlay | undefined {
@@ -493,8 +479,6 @@ const DOUBLE_PRESS_MS = 400
 const CAPTURE_REVEAL_DELAY_MS = 260
 let lastHotkey = 0
 let captureRevealAt = 0
-/** 输入翻译模式只显示鼠标所在的那一块屏，不铺全屏遮罩也不占副屏 */
-let quickDisplayId: number | null = null
 let framesShown = false
 let hiding: Promise<void> | null = null
 
@@ -503,6 +487,324 @@ function relativeWorkArea(display: Display): Rect {
   const wa = display.workArea ?? b
   return { x: wa.x - b.x, y: wa.y - b.y, w: wa.width, h: wa.height }
 }
+
+function displayWorkArea(display: Display): Rect {
+  const wa = display.workArea ?? display.bounds
+  return { x: wa.x, y: wa.y, w: wa.width, h: wa.height }
+}
+
+interface QuickWinState {
+  win: BrowserWindow
+  loaded: boolean
+  ready: Promise<void>
+  markReady: () => void
+  open: boolean
+  origin: QuickOrigin
+  workArea: Rect
+  cardH: number
+  menuOpen: boolean
+  menuH: number
+  card: { x: number; y: number; width: number; height: number }
+  bounds: { x: number; y: number; width: number; height: number }
+  box: QuickBoxMsg
+}
+
+let quickState: QuickWinState | null = null
+let quickGeneration = 0
+let quickSessionId = 0
+let quickRevealTimer: NodeJS.Timeout | null = null
+let quickDragTimer: NodeJS.Timeout | null = null
+
+function clearQuickRevealTimer() {
+  if (!quickRevealTimer) return
+  clearTimeout(quickRevealTimer)
+  quickRevealTimer = null
+}
+
+function stopQuickDrag() {
+  if (!quickDragTimer) return
+  clearInterval(quickDragTimer)
+  quickDragTimer = null
+}
+
+function isQuickHealthy(state: QuickWinState | null): state is QuickWinState {
+  if (!state) return false
+  const w = state.win
+  if (typeof w.isDestroyed === 'function' && w.isDestroyed()) return false
+  const wc = w.webContents
+  if (typeof wc.isDestroyed === 'function' && wc.isDestroyed()) return false
+  if (typeof wc.isCrashed === 'function' && wc.isCrashed()) return false
+  return true
+}
+
+function sameQuickBox(a: QuickBoxMsg, b: QuickBoxMsg) {
+  return a.cardLeft === b.cardLeft &&
+    a.cardTop === b.cardTop &&
+    a.cardWidth === b.cardWidth &&
+    a.menuUp === b.menuUp &&
+    a.menuMaxH === b.menuMaxH
+}
+
+function setQuickBounds(state: QuickWinState, b: { x: number; y: number; width: number; height: number }, force = false) {
+  const prev = state.bounds
+  const changed = force || prev.x !== b.x || prev.y !== b.y || prev.width !== b.width || prev.height !== b.height
+  state.bounds = b
+  if (!changed) return
+  state.win.setBounds(b)
+  if (process.platform === 'win32') state.win.setBounds(b)
+}
+
+function applyQuickBounds(state: QuickWinState, sendBox = true, force = false) {
+  if (!isQuickHealthy(state)) return
+  const layout = resolveQuickWindow(state.origin, state.cardH, state.workArea, state.menuOpen, state.menuH)
+  const nextBox: QuickBoxMsg = {
+    cardLeft: layout.cardLeft,
+    cardTop: layout.cardTop,
+    cardWidth: layout.cardWidth,
+    menuUp: layout.menuUp,
+    menuMaxH: layout.menuMaxH
+  }
+  state.card = layout.card
+  setQuickBounds(state, layout.bounds, force)
+  if (sendBox && !sameQuickBox(state.box, nextBox)) {
+    state.box = nextBox
+    state.win.webContents.send('quick:box', nextBox)
+  } else {
+    state.box = nextBox
+  }
+}
+
+function reclampQuickWindow() {
+  if (!quickState?.open || !isQuickHealthy(quickState)) return
+  const center = {
+    x: Math.round(quickState.card.x + quickState.card.width / 2),
+    y: Math.round(quickState.card.y + quickState.card.height / 2)
+  }
+  const displays = screen.getAllDisplays()
+  const match = screen.getDisplayNearestPoint?.(center) ?? displays[0]
+  if (!match) return
+  quickState.workArea = displayWorkArea(match)
+  applyQuickBounds(quickState, true, true)
+}
+
+function destroyQuickWindow(target?: BrowserWindow) {
+  if (!quickState) return
+  if (target && quickState.win !== target) return
+  const state = quickState
+  quickState = null
+  quickGeneration++
+  clearQuickRevealTimer()
+  stopQuickDrag()
+  const wcId = state.win.webContents?.id
+  if (wcId !== undefined) {
+    replies.get(wcId)?.abort()
+    replies.delete(wcId)
+  }
+  if (typeof state.win.isDestroyed !== 'function' || !state.win.isDestroyed()) {
+    state.win.destroy?.()
+  }
+}
+
+function hideQuickWindow() {
+  quickGeneration++
+  clearQuickRevealTimer()
+  stopQuickDrag()
+  if (!quickState) return
+  const state = quickState
+  const win = state.win
+  state.open = false
+  state.menuOpen = false
+  state.menuH = 0
+  if (!isQuickHealthy(state)) {
+    destroyQuickWindow(win)
+    return
+  }
+  const wcId = win.webContents?.id
+  if (wcId !== undefined) {
+    replies.get(wcId)?.abort()
+    replies.delete(wcId)
+  }
+  if (win.isVisible()) win.hide()
+  win.webContents.send('quick:reset')
+  if (!AUTOTEST) win.webContents.setBackgroundThrottling?.(true)
+}
+
+function ensureQuickWindow(initial: ReturnType<typeof resolveQuickWindow>, origin: QuickOrigin, workArea: Rect): QuickWinState {
+  const existing = quickState
+  if (existing) {
+    const existingWin = existing.win
+    if (isQuickHealthy(existing)) return existing
+    destroyQuickWindow(existingWin)
+  }
+  const { x, y, width, height } = initial.bounds
+  const win = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    show: false,
+    frame: false,
+    ...(isMac ? { type: 'panel' as const } : {}),
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    icon: appIcon,
+    alwaysOnTop: true,
+    hasShadow: false,
+    enableLargerThanScreen: true,
+    roundedCorners: false,
+    thickFrame: false,
+    webPreferences: { preload, sandbox: false, backgroundThrottling: false, spellcheck: false, offscreen: AUTOTEST }
+  })
+  const state: QuickWinState = {
+    win,
+    loaded: typeof win.webContents.once !== 'function',
+    ready: Promise.resolve(),
+    markReady: () => {},
+    open: false,
+    origin,
+    workArea,
+    cardH: QUICK_DEFAULT_H,
+    menuOpen: false,
+    menuH: 0,
+    card: initial.card,
+    bounds: initial.bounds,
+    box: {
+      cardLeft: initial.cardLeft,
+      cardTop: initial.cardTop,
+      cardWidth: initial.cardWidth,
+      menuUp: initial.menuUp,
+      menuMaxH: initial.menuMaxH
+    }
+  }
+  if (!state.loaded) {
+    state.ready = new Promise<void>((resolve) => {
+      let finishTimer: NodeJS.Timeout | null = null
+      let hardTimer: NodeJS.Timeout | null = null
+      const done = () => {
+        if (finishTimer) clearTimeout(finishTimer)
+        if (hardTimer) clearTimeout(hardTimer)
+        finishTimer = null
+        hardTimer = null
+        if (state.loaded) return
+        state.loaded = true
+        if (!state.open && !AUTOTEST && (typeof win.isDestroyed !== 'function' || !win.isDestroyed())) {
+          win.webContents.setBackgroundThrottling?.(true)
+        }
+        resolve()
+      }
+      state.markReady = done
+      win.webContents.once('did-finish-load', () => {
+        if (state.loaded || finishTimer) return
+        finishTimer = setTimeout(done, 80)
+        finishTimer.unref?.()
+      })
+      win.webContents.once('did-fail-load', done)
+      win.webContents.once('render-process-gone', done)
+      win.once?.('closed', done)
+      hardTimer = setTimeout(done, 2500)
+      hardTimer.unref?.()
+    })
+  }
+  win.setAlwaysOnTop(true, 'floating')
+  configureMacOverlay(win)
+  win.setMenu(null)
+  win.on('close', (e) => {
+    if (!quitting) {
+      e.preventDefault()
+      hideQuickWindow()
+    }
+  })
+  win.on('closed', () => {
+    if (quickState?.win === win) {
+      quickState = null
+      clearQuickRevealTimer()
+      stopQuickDrag()
+    }
+  })
+  loadPage(win, 'quick')
+  quickState = state
+  return state
+}
+
+function showQuickWindow(state: QuickWinState, refocusInput = false) {
+  clearQuickRevealTimer()
+  if (quickState !== state || !state.open || modalDialogOpen() || !isQuickHealthy(state)) return
+  if (typeof state.win.isMinimized === 'function' && state.win.isMinimized()) state.win.restore()
+  state.win.setAlwaysOnTop(true, 'floating')
+  state.win.setOpacity?.(1)
+  if (!state.win.isVisible()) state.win.show()
+  if (process.platform === 'win32') promoteOverlay(hwndOf(state.win.getNativeWindowHandle()), true)
+  state.win.focus()
+  state.win.webContents.focus()
+  if (refocusInput) state.win.webContents.send('quick:focus')
+}
+
+ipcMain.on('quick:loaded', (e) => {
+  if (quickState && quickState.win.webContents === e.sender) quickState.markReady()
+})
+
+ipcMain.on('quick:ready', (e) => {
+  if (!quickState || quickState.win.webContents !== e.sender) return
+  if (AUTOTEST) return
+  showQuickWindow(quickState)
+})
+
+ipcMain.on('quick:layout', (e, msg: QuickLayoutMsg) => {
+  if (!quickState || quickState.win.webContents !== e.sender || !quickState.open) return
+  if (Number.isFinite(msg.height) && msg.height > 0) quickState.cardH = msg.height
+  quickState.menuOpen = Boolean(msg.menuOpen)
+  quickState.menuH = quickState.menuOpen && Number.isFinite(msg.menuHeight) && msg.menuHeight > 0 ? msg.menuHeight : 0
+  applyQuickBounds(quickState, true)
+})
+
+ipcMain.on('quick:drag', (e, on: boolean) => {
+  stopQuickDrag()
+  if (!quickState || quickState.win.webContents !== e.sender || !quickState.open || !isQuickHealthy(quickState)) return
+  const state = quickState
+  if (!on) {
+    applyQuickBounds(state, true)
+    return
+  }
+  const start = screen.getCursorScreenPoint()
+  const startCardX = state.card.x
+  const startCardY = state.card.y
+  const cardW = state.card.width
+  const cardH = state.card.height
+  const padX = state.box.cardLeft
+  const padTop = state.box.cardTop
+  let lastX = start.x
+  let lastY = start.y
+  quickDragTimer = setInterval(() => {
+    if (quickState !== state || !state.open || !isQuickHealthy(state)) return stopQuickDrag()
+    const p = screen.getCursorScreenPoint()
+    if (p.x === lastX && p.y === lastY) return
+    lastX = p.x
+    lastY = p.y
+    const targetDisplay = screen.getDisplayNearestPoint(p)
+    const wa = displayWorkArea(targetDisplay)
+    const clamped = clampQuickDrag(startCardX + p.x - start.x, startCardY + p.y - start.y, cardW, cardH, wa)
+    if (clamped.anchor !== 'top') return
+    const nextX = clamped.x - padX
+    const nextY = clamped.top - padTop
+    state.origin = clamped
+    state.workArea = wa
+    state.card = { x: clamped.x, y: clamped.top, width: cardW, height: cardH }
+    state.bounds = { ...state.bounds, x: nextX, y: nextY }
+    if (typeof state.win.setPosition === 'function') state.win.setPosition(nextX, nextY)
+    else state.win.setBounds(state.bounds)
+  }, 16)
+  quickDragTimer.unref?.()
+})
+
+ipcMain.on('quick:close', (e) => {
+  if (quickState && quickState.win.webContents === e.sender) hideQuickWindow()
+})
 
 let saveDialogOpen = false
 const permissionDialogOpen = () => typeof isPermissionDialogOpen === 'function' && isPermissionDialogOpen()
@@ -523,74 +825,20 @@ function onHotkey() {
   else void startCapture(true)
 }
 
-function resetOtherOverlays(keepDisplayId: number) {
-  for (const o of overlays.values()) {
-    if (o.displayId === keepDisplayId || !isOverlayHealthy(o)) continue
-    clearShowTimer(o.displayId)
-    clearRevealTimer(o.displayId)
-    if (o.win.isVisible()) o.win.hide()
-    o.win.setIgnoreMouseEvents?.(false)
-    o.win.webContents.send('overlay:reset')
-    if (!AUTOTEST) o.win.webContents.setBackgroundThrottling?.(true)
-  }
-}
-
-function focusOverlayWindow(o: Overlay) {
-  if (!o.win.isVisible()) return
-  if (!revealTimers.has(o.displayId)) o.win.setOpacity?.(1)
-  if (process.platform === 'win32') promoteOverlay(hwndOf(o.win.getNativeWindowHandle()), true)
-  o.win.focus()
-  o.win.webContents.focus()
-}
-
-/** 直接输入一句话翻译（不框选、不显示全屏遮罩） */
+/** 直接输入一句话翻译：打开独立紧凑悬浮窗，彻底脱离全屏截屏遮罩，窗口外画面变化与鼠标操作完全穿透。 */
 function startQuick() {
   if (modalDialogOpen()) {
     if (permissionDialogOpen()) void hideOverlays(true)
     return
   }
-  captureRevealAt = 0
-  if (process.platform === 'win32') void winSpace.setCaptureSpace(false)
-  if (passthrough?.timer) clearTimeout(passthrough.timer)
-  if (passthrough) releasePassKey(passthrough)
-  passthrough = null
-  for (const ctl of translations.values()) ctl.abort()
-  translations.clear()
+  // 立即取消并同步隐藏所有全屏截屏遮罩，确保不会残留在屏幕上或占用 Windows 空格钩子。
+  void hideOverlays(true)
   const cur = settings.get()
   ;(engine ?? buildEngine(cur))?.warm?.()
   void ensureFreshToken(cur.provider)
-  if (overlayActive && framesShown) {
-    const cursorPt = screen.getCursorScreenPoint()
-    const cursorDisplay = screen.getDisplayNearestPoint(cursorPt)
-    if (quickDisplayId === cursorDisplay.id) {
-      const current = overlays.get(cursorDisplay.id)
-      if (current && isOverlayHealthy(current)) {
-        if (showTimers.has(current.displayId)) showOverlayWindow(current)
-        else focusOverlayWindow(current)
-        return
-      }
-    }
-    const here = captures.has(cursorDisplay.id) ? cursorDisplay.id : [...captures.keys()][0]
-    const target = here !== undefined ? overlays.get(here) : undefined
-    if (target && isOverlayHealthy(target)) {
-      const deferred = showTimers.has(target.displayId)
-      const targetDisplay = screen.getAllDisplays().find((d) => d.id === target.displayId)
-      const cursor = targetDisplay && targetDisplay.id === cursorDisplay.id
-        ? { x: cursorPt.x - targetDisplay.bounds.x, y: cursorPt.y - targetDisplay.bounds.y }
-        : null
-      const workArea = targetDisplay ? relativeWorkArea(targetDisplay) : undefined
-      quickDisplayId = target.displayId
-      captures.clear()
-      ocrCache.clear()
-      resetOtherOverlays(target.displayId)
-      target.win.webContents.setBackgroundThrottling?.(false)
-      target.win.setIgnoreMouseEvents?.(false)
-      target.win.setAlwaysOnTop(true, 'floating')
-      target.win.webContents.send('overlay:quick', { show: true, cursor, workArea })
-      if (deferred) showOverlayWindow(target)
-      else focusOverlayWindow(target)
-      return
-    }
+  if (quickState?.open && isQuickHealthy(quickState)) {
+    if (quickState.win.isVisible()) showQuickWindow(quickState, true)
+    return
   }
   void openQuick()
 }
@@ -600,57 +848,49 @@ async function openQuick() {
     if (permissionDialogOpen()) void hideOverlays(true)
     return
   }
-  tHotkey = Date.now()
-  captureRevealAt = 0
-  clearAllShowTimers()
-  refocus = false
-  const generation = ++captureGeneration
-  if (hiding) await hiding
-  if (generation !== captureGeneration || modalDialogOpen()) return
-  overlayActive = true
-  framesShown = false
-  syncOverlays()
+  const generation = ++quickGeneration
+  clearQuickRevealTimer()
+  stopQuickDrag()
   const displays = screen.getAllDisplays()
   const cursor = screen.getCursorScreenPoint()
   const cursorDisplay = screen.getDisplayNearestPoint(cursor)
   const display = displays.find((d) => d.id === cursorDisplay.id) ?? displays[0]
-  const target = display ? overlays.get(display.id) : undefined
-  if (!display || !target || !isOverlayHealthy(target)) {
-    overlayActive = false
-    quickDisplayId = null
-    return
+  if (!display) return
+  const workArea = displayWorkArea(display)
+  const origin = initialQuickOrigin(cursor, workArea)
+  const layout = resolveQuickWindow(origin, QUICK_DEFAULT_H, workArea, false, 0)
+  const state = ensureQuickWindow(layout, origin, workArea)
+  state.open = true
+  state.origin = origin
+  state.workArea = workArea
+  state.cardH = QUICK_DEFAULT_H
+  state.menuOpen = false
+  state.menuH = 0
+  state.card = layout.card
+  state.box = {
+    cardLeft: layout.cardLeft,
+    cardTop: layout.cardTop,
+    cardWidth: layout.cardWidth,
+    menuUp: layout.menuUp,
+    menuMaxH: layout.menuMaxH
   }
-  target.win.webContents.setBackgroundThrottling?.(false)
-  if (!target.loaded) {
-    await target.ready
-    if (generation !== captureGeneration || !overlayActive || modalDialogOpen() || !isOverlayHealthy(target)) return
+  state.win.webContents.setBackgroundThrottling?.(false)
+  state.win.setOpacity?.(0)
+  if (!state.loaded) {
+    await state.ready
+    if (generation !== quickGeneration || quickState !== state || !state.open || modalDialogOpen() || !isQuickHealthy(state)) return
   }
-  resetOtherOverlays(target.displayId)
-  captures.clear()
-  ocrCache.clear()
-  quickDisplayId = target.displayId
-  const s = settings.get()
-  const b = display.bounds
-  const frame: CaptureFrame = {
-    displayId: display.id,
-    width: 0,
-    height: 0,
-    scale: display.scaleFactor || 1,
-    pixels: new Uint8Array(0),
-    cursor: display.id === cursorDisplay.id ? { x: cursor.x - b.x, y: cursor.y - b.y } : null,
-    workArea: relativeWorkArea(display),
-    windows: [],
-    targetLang: s.targetLang,
-    autoTranslate: s.autoTranslate,
-    displayMode: s.displayMode,
-    hotkey: s.hotkey,
-    replyAssist: s.replyAssist,
-    replyTone: s.replyTone,
-    quick: true,
-    refresh: false
+  setQuickBounds(state, layout.bounds, true)
+  const cur = settings.get()
+  const msg: QuickShowMsg = {
+    sessionId: ++quickSessionId,
+    tone: cur.replyTone,
+    ...state.box
   }
-  target.win.webContents.send('overlay:frame', frame)
-  framesShown = true
+  state.win.webContents.send('quick:show', msg)
+  if (AUTOTEST) return
+  quickRevealTimer = setTimeout(() => showQuickWindow(state), 260)
+  quickRevealTimer.unref?.()
 }
 
 async function startCapture(fromHotkey = false) {
@@ -670,12 +910,11 @@ async function startCapture(fromHotkey = false) {
   if (hiding) await hiding
   if (generation !== captureGeneration || modalDialogOpen()) return
   overlayActive = true
-  quickDisplayId = null
   // The native worker owns this short lease, even if capture blocks the main loop.
   if (process.platform === 'win32' && !AUTOTEST) {
     await winSpace.setCaptureSpace(true, 3000)
     if (generation !== captureGeneration || !overlayActive) {
-      if (!overlayActive || quickDisplayId !== null) void winSpace.setCaptureSpace(false)
+      if (!overlayActive) void winSpace.setCaptureSpace(false)
       return
     }
   }
@@ -694,7 +933,6 @@ async function startCapture(fromHotkey = false) {
     if (!allowed) {
       void winSpace.setCaptureSpace(false)
       overlayActive = false
-      quickDisplayId = null
       captureRevealAt = 0
       return
     }
@@ -723,7 +961,6 @@ async function startCapture(fromHotkey = false) {
     // 出错一定要复位，否则之后每次按快捷键都只会在"关闭"分支里空转
     void winSpace.setCaptureSpace(false)
     overlayActive = false
-    quickDisplayId = null
     captureRevealAt = 0
     logError('capture', e)
     notify(t('notify.captureFailed'), e instanceof Error ? e.message : String(e))
@@ -733,7 +970,6 @@ async function startCapture(fromHotkey = false) {
 function presentCaptures(caps: DisplayCapture[], refresh = false) {
   const s = settings.get()
   overlayActive = true
-  quickDisplayId = null
   if (refresh) captureRevealAt = 0
   clearAllShowTimers()
   ;(engine ?? buildEngine(s))?.warm?.()
@@ -772,7 +1008,6 @@ function presentCaptures(caps: DisplayCapture[], refresh = false) {
 function revealOverlay(o: Overlay, fallback = false) {
   clearRevealTimer(o.displayId)
   if (!overlayActive || passthrough || modalDialogOpen() || !isOverlayHealthy(o)) return
-  if (quickDisplayId !== null && o.displayId !== quickDisplayId) return
   o.win.setOpacity(1)
   if (process.platform === 'win32') {
     const hwnd = hwndOf(o.win.getNativeWindowHandle())
@@ -793,7 +1028,6 @@ function revealOverlay(o: Overlay, fallback = false) {
 function showOverlayWindow(o: Overlay, notifySpace = true) {
   clearShowTimer(o.displayId)
   if (!overlayActive || passthrough || modalDialogOpen() || !isOverlayHealthy(o)) return
-  if (quickDisplayId !== null && o.displayId !== quickDisplayId) return
   const display = screen.getAllDisplays().find((d) => d.id === o.displayId)
   if (display) {
     o.win.setBounds(display.bounds)
@@ -802,13 +1036,10 @@ function showOverlayWindow(o: Overlay, notifySpace = true) {
   if (typeof o.win.isMinimized === 'function' && o.win.isMinimized()) o.win.restore()
   o.win.setOpacity(0)
   o.win.setIgnoreMouseEvents(false)
-  // 快速输入无需压过系统权限框、菜单栏或模态弹窗，保持 floating 层级（与钉图一致）。
-  o.win.setAlwaysOnTop(true, quickDisplayId !== null ? 'floating' : 'screen-saver')
+  o.win.setAlwaysOnTop(true, 'screen-saver')
   const cursor = screen.getCursorScreenPoint()
   const cursorDisplay = screen.getDisplayNearestPoint(cursor).id
-  const activeDisplay = quickDisplayId !== null
-    ? quickDisplayId === o.displayId
-    : (captures.has(cursorDisplay) ? cursorDisplay : captures.keys().next().value) === o.displayId
+  const activeDisplay = (captures.has(cursorDisplay) ? cursorDisplay : captures.keys().next().value) === o.displayId
   if (activeDisplay) {
     o.win.show()
     if (process.platform === 'win32') promoteOverlay(hwndOf(o.win.getNativeWindowHandle()), true)
@@ -826,7 +1057,7 @@ function showOverlayWindow(o: Overlay, notifySpace = true) {
   timer.unref?.()
   revealTimers.set(o.displayId, timer)
   // The first plain Space can go down before the overlay takes keyboard focus.
-  const spaceHeld = notifySpace && quickDisplayId === null && activeDisplay && process.platform === 'win32' && plainSpaceHeld()
+  const spaceHeld = notifySpace && activeDisplay && process.platform === 'win32' && plainSpaceHeld()
   o.win.webContents.send('overlay:shown')
   if (spaceHeld) requestScrollAtCursor()
 }
@@ -836,9 +1067,8 @@ ipcMain.on('overlay:frame-ready', (e) => {
   const o = overlayOf(e.sender)
   if (process.env.LENS_SHOWTEST && o) console.log('[show] frame-ready display', o.displayId, Date.now() - tHotkey, 'ms')
   if (!o || !overlayActive || passthrough || modalDialogOpen() || !isOverlayHealthy(o)) return
-  if (quickDisplayId !== null && o.displayId !== quickDisplayId) return
   if (AUTOTEST) return o.win.webContents.send('overlay:shown')
-  const wait = quickDisplayId === null ? captureRevealAt - Date.now() : 0
+  const wait = captureRevealAt - Date.now()
   if (wait > 0) {
     clearShowTimer(o.displayId)
     const generation = captureGeneration
@@ -885,7 +1115,6 @@ function fadeOut(win: BrowserWindow, ms: number) {
 function hideOverlays(immediate = false) {
   captureGeneration++
   captureRevealAt = 0
-  quickDisplayId = null
   clearAllShowTimers()
   for (const timer of revealTimers.values()) clearTimeout(timer)
   revealTimers.clear()
@@ -948,7 +1177,7 @@ const overlayHeartbeats = new Map<number, number>()
 
 ipcMain.on('overlay:space-editing', (e, editing: boolean) => {
   if (process.platform !== 'win32' || !overlayActive || !framesShown || !overlayOf(e.sender)) return
-  if (quickDisplayId !== null || modalDialogOpen()) return void winSpace.setCaptureSpace(false)
+  if (modalDialogOpen()) return void winSpace.setCaptureSpace(false)
   if (editing) editingOverlays.add(e.sender.id)
   else editingOverlays.delete(e.sender.id)
   const now = Date.now()
@@ -964,7 +1193,7 @@ ipcMain.on('overlay:space-editing', (e, editing: boolean) => {
 })
 
 function requestScrollAtCursor() {
-  if (!overlayActive || !framesShown || passthrough || modalDialogOpen() || quickDisplayId !== null || editingOverlays.size) return
+  if (!overlayActive || !framesShown || passthrough || modalDialogOpen() || editingOverlays.size) return
   if (showTimers.size) {
     captureRevealAt = 0
     for (const id of [...showTimers.keys()]) {
@@ -980,7 +1209,7 @@ function requestScrollAtCursor() {
 
 ipcMain.on('overlay:passthrough', async (e, rect: Rect) => {
   const owner = overlayOf(e.sender)
-  if (!owner || !overlayActive || !framesShown || passthrough || hiding || quickDisplayId !== null) return
+  if (!owner || !overlayActive || !framesShown || passthrough || hiding) return
   if (isMac && overlayActive && macSpaceDown() === null) {
     // 系统权限提示不能被 screen-saver 级别的截图窗口遮挡。
     await hideOverlays(true)
@@ -1285,14 +1514,13 @@ ipcMain.handle('image:save', async (e, rect: Rect) => {
     })
   } finally {
     saveDialogOpen = false
-    const level = quickDisplayId !== null ? 'floating' : 'screen-saver'
     for (const item of lowered) {
       if (item === o || !isOverlayHealthy(item)) continue
-      item.win.setAlwaysOnTop(true, level)
+      item.win.setAlwaysOnTop(true, 'screen-saver')
       if (process.platform === 'win32' && overlayActive && item.win.isVisible()) promoteOverlay(hwndOf(item.win.getNativeWindowHandle()), false)
     }
     if (isOverlayHealthy(o)) {
-      o.win.setAlwaysOnTop(true, level)
+      o.win.setAlwaysOnTop(true, 'screen-saver')
       if (process.platform === 'win32' && overlayActive && o.win.isVisible()) promoteOverlay(hwndOf(o.win.getNativeWindowHandle()), true)
     }
   }
@@ -1939,6 +2167,9 @@ export const startup = app.whenReady().then(async () => {
     if (next.autoTranslate !== prev.autoTranslate) {
       for (const o of overlays.values()) if (!o.win.isDestroyed()) o.win.webContents.send('settings:changed', settings.public())
     }
+    if (next.replyTone !== prev.replyTone && isQuickHealthy(quickState)) {
+      quickState.win.webContents.send('settings:changed', settings.public())
+    }
   })
 
   if (process.env.LENS_SHOWTEST) {
@@ -2085,7 +2316,7 @@ export const startup = app.whenReady().then(async () => {
           settings.update(p)
         },
         quick: () => startQuick(),
-        overlayWin: () => overlays.get(display.id)!.win,
+        overlayWin: () => (quickState?.open && isQuickHealthy(quickState) ? quickState.win : overlays.get(display.id)!.win),
         inject: async (cap, refresh) => {
           syncOverlays()
           presentCaptures([cap], refresh)
@@ -2120,6 +2351,8 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   quitting = true
+  clearQuickRevealTimer()
+  stopQuickDrag()
   flushModelCaps()
   engine?.dispose()
   globalShortcut.unregisterAll()
