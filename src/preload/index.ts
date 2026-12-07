@@ -4,17 +4,20 @@ import type {
   EngineStatus,
   ModelInfo,
   OpenAISource,
-  QuickOpenMsg,
-  ReplyEvent,
-  ReplyStartMsg,
-  UpdateState,
   PinPayload,
   ProviderId,
+  QuickBoxMsg,
+  QuickLayoutMsg,
+  QuickOpenMsg,
+  QuickShowMsg,
   Rect,
+  ReplyEvent,
+  ReplyStartMsg,
   Settings,
   SettingsPatch,
   TranslateEvent,
-  TranslateRequestMsg
+  TranslateRequestMsg,
+  UpdateState
 } from '../shared/types'
 
 function on<T>(channel: string, cb: (data: T) => void) {
@@ -46,6 +49,17 @@ const api = {
   /** 按住空格：遮罩暂时透明、鼠标穿透，松开后重新截图（只在空格按着时生效） */
   passthrough: (rect: Rect) => ipcRenderer.send('overlay:passthrough', rect),
   close: () => ipcRenderer.send('overlay:close'),
+
+  // 独立快速输入悬浮窗（不铺全屏，窗口外画面变化与鼠标操作完全直达原软件）
+  onQuickShow: (cb: (msg: QuickShowMsg) => void) => on('quick:show', cb),
+  onQuickBox: (cb: (box: QuickBoxMsg) => void) => on('quick:box', cb),
+  onQuickFocus: (cb: () => void) => on('quick:focus', cb),
+  onQuickReset: (cb: () => void) => on('quick:reset', cb),
+  quickLoaded: () => ipcRenderer.send('quick:loaded'),
+  quickReady: () => ipcRenderer.send('quick:ready'),
+  quickLayout: (msg: QuickLayoutMsg) => ipcRenderer.send('quick:layout', msg),
+  quickDrag: (on: boolean) => ipcRenderer.send('quick:drag', on),
+  quickClose: () => ipcRenderer.send('quick:close'),
 
   // 翻译
   translate: (msg: TranslateRequestMsg) => ipcRenderer.send('translate:start', msg),

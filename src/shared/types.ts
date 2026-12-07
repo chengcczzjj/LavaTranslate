@@ -222,6 +222,28 @@ export interface QuickOpenMsg {
   workArea?: Rect
 }
 
+/** 独立快速输入悬浮窗内部卡片布局：主进程 → quick 窗口 */
+export interface QuickBoxMsg {
+  cardLeft: number
+  cardTop: number
+  cardWidth: number
+  menuUp: boolean
+  menuMaxH: number
+}
+
+/** 打开/重置独立快速输入悬浮窗：主进程 → quick 窗口 */
+export interface QuickShowMsg extends QuickBoxMsg {
+  sessionId: number
+  tone: Settings['replyTone']
+}
+
+/** 独立快速输入悬浮窗尺寸上报：quick 窗口 → 主进程 */
+export interface QuickLayoutMsg {
+  height: number
+  menuOpen: boolean
+  menuHeight: number
+}
+
 export interface PinPayload {
   /** 选区在屏幕上的位置（DIP） */
   screenRect: Rect

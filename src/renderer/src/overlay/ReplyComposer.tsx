@@ -35,6 +35,7 @@ export interface ReplyProps {
   /** 当前正在拖动 */
   dragging?: boolean
   onDragStart?: (e: React.MouseEvent<HTMLDivElement>) => void
+  onMenuChange?: (open: boolean) => void
   onTone: (t: Tone) => void
   /** 收起回复框 */
   onCollapse: () => void
@@ -339,6 +340,10 @@ export const ReplyComposer = forwardRef<HTMLDivElement, ReplyProps>(function Rep
     if (text.trim()) translate(text, to, t)
     input.current?.focus()
   }
+
+  useEffect(() => {
+    live.current.p.onMenuChange?.(menu)
+  }, [menu])
 
   useEffect(() => {
     if (!menu) return

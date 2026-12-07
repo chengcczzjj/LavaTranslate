@@ -163,6 +163,7 @@ function overlayHarness(opts = {}) {
     setAlwaysOnTop(flag, level) { events.push(['aot', this.id, flag, level, this.visible]) }
     setMenu() {}
     setBounds(b) { this.bounds = b; events.push(['bounds', this.id]) }
+    setPosition(x, y) { this.bounds = { ...this.bounds, x, y }; events.push(['pos', this.id, x, y]) }
     getBounds() { return this.bounds }
     setOpacity(v) { this.opacity = v; events.push(['opacity', this.id, v]) }
     getOpacity() { return this.opacity }
@@ -177,8 +178,8 @@ function overlayHarness(opts = {}) {
     restore() { this.minimized = false; events.push(['restore', this.id]) }
     isDestroyed() { return this.destroyed }
     destroy() { this.destroyed = true; this.visible = false; events.push(['destroy', this.id]); this.emit('closed') }
-    loadFile() {}
-    loadURL() {}
+    loadFile(file) { this.loadedFile = file }
+    loadURL(url) { this.loadedFile = url }
     getNativeWindowHandle() { const b = Buffer.alloc(8); b.writeUInt32LE(this.id, 0); return b }
   }
   const winSpaceCalls = []
@@ -240,6 +241,7 @@ function overlayHarness(opts = {}) {
     './macos': { configureMacOverlay: noop, ensureKeyMonitoring: async () => true, ensureScreenCapture: async () => true, isMac: false, macSpaceDown: () => null, macSettingsStatus: () => null, openMacSettings: noop },
     '../shared/hotkeys': { acceleratorLabel: (v) => v },
     '../shared/pin': loadTs('src/shared/pin.ts'),
+    '../shared/quick': loadTs('src/shared/quick.ts'),
     '../shared/mac-update': { macUpdateText: () => '' },
     './win-space': { WinSpaceHotkey: FakeWinSpace },
     '../core/translator': { OpenAIEngine: class {}, TranslateError: Error },
@@ -389,32 +391,44 @@ test('double-tap quick translation skips flash during deferred reveal, opens onl
   h1.ipc.emit('overlay:ready', { sender: a1.webContents })
   h1.ipc.emit('overlay:ready', { sender: a2.webContents })
 
-  // 1. Second tap arrives while captureAll() is still running: cancel capture, send empty quick frame only to cursor display.
+  // 1. Second tap arrives while captureAll() is still running: cancel capture, keep all full-screen overlays hidden, open compact quick window.
   h1.pressHotkey()
   await flush()
   h1.pressHotkey()
-  await flush()
   await flush()
 
-  const quickFrames = a1.sent.filter(([c]) => c === 'overlay:frame').map(([, f]) => f)
-  assert.equal(quickFrames.length, 1)
-  assert.equal(quickFrames[0].quick, true)
-  assert.equal(quickFrames[0].width, 0)
-  assert.equal(quickFrames[0].height, 0)
-  assert.equal(quickFrames[0].pixels.byteLength, 0)
-  assert.deepEqual(plain(quickFrames[0].cursor), { x: 100, y: 100 })
-  assert.deepEqual(plain(quickFrames[0].workArea), expectedWorkArea)
+  assert.equal(h1.createdWindows.length, 3, 'creates dedicated compact quick window alongside 2 hidden capture overlays')
+  const q1 = h1.createdWindows[2]
+  assert.match(q1.loadedFile, /quick\.html$/)
+  assert.equal(a1.sent.some(([c]) => c === 'overlay:frame'), false)
   assert.equal(a2.sent.some(([c]) => c === 'overlay:frame'), false)
+  assert.equal(a1.visible, false)
+  assert.equal(a2.visible, false)
+  assert.equal(q1.bounds.width, 560 + 24 * 2)
+  assert.equal(q1.bounds.height, 140 + 16 + 28)
   assert.deepEqual(h1.winSpaceCalls.filter((c) => c[0] === 'capture').at(-1), ['capture', false, undefined])
 
-  // Secondary display frame-ready is ignored; cursor display is shown and focused immediately as active.
-  h1.ipc.emit('overlay:frame-ready', { sender: a2.webContents })
+  h1.ipc.emit('quick:loaded', { sender: q1.webContents })
+  await flush()
+  const showMsg = q1.sent.find(([c]) => c === 'quick:show')?.[1]
+  assert.ok(showMsg, 'sends quick:show once quick window finishes loading')
+  assert.equal(showMsg.cardWidth, 560)
+  assert.equal(showMsg.cardLeft, 24)
+  assert.equal(showMsg.cardTop, 16)
+  assert.equal(showMsg.menuUp, false)
+
+  // Expanding language dropdown grows the compact window just enough to fit the dropdown without taking over the screen.
+  h1.ipc.emit('quick:layout', { sender: q1.webContents }, { height: 150, menuOpen: true, menuHeight: 360 })
+  assert.equal(q1.bounds.height, 150 + 16 + 28 + (42 + 360 - 150))
+  h1.ipc.emit('quick:layout', { sender: q1.webContents }, { height: 150, menuOpen: false, menuHeight: 0 })
+  assert.equal(q1.bounds.height, 150 + 16 + 28)
+
+  h1.ipc.emit('quick:ready', { sender: q1.webContents })
+  assert.equal(q1.visible, true)
+  assert.equal(q1.focused, true)
+  assert.equal(q1.opacity, 1)
+  assert.equal(a1.visible, false)
   assert.equal(a2.visible, false)
-  h1.ipc.emit('overlay:frame-ready', { sender: a1.webContents })
-  assert.equal(a1.visible, true)
-  assert.equal(a1.focused, true)
-  h1.ipc.emit('overlay:visible', { sender: a1.webContents })
-  assert.equal(a1.opacity, 1)
 
   // Stale in-flight captureAll() result must be ignored after entering quick mode.
   resolveCapture([
@@ -423,7 +437,7 @@ test('double-tap quick translation skips flash during deferred reveal, opens onl
   ])
   await flush()
   await flush()
-  assert.equal(a1.sent.filter(([c]) => c === 'overlay:frame').length, 1)
+  assert.equal(a1.sent.some(([c]) => c === 'overlay:frame'), false)
   assert.equal(a2.sent.some(([c]) => c === 'overlay:frame'), false)
 
   // 2. Second tap arrives after frame-ready but within the deferred reveal window: capture overlays never flash visible.
@@ -445,24 +459,25 @@ test('double-tap quick translation skips flash during deferred reveal, opens onl
   b2.sent.length = 0
   h2.pressHotkey()
   await flush()
-  assert.equal(b1.visible, true, 'second hotkey press shows quick box immediately without waiting out delay')
-  assert.equal(b1.focused, true)
-  assert.equal(b2.visible, false, 'secondary display is never shown on fast double-tap')
-  assert.deepEqual(plain(b1.sent), [
-    ['overlay:quick', { show: true, cursor: { x: 100, y: 100 }, workArea: expectedWorkArea }],
-    ['overlay:shown', null]
-  ])
-  assert.deepEqual(b2.sent, [['overlay:reset', undefined]])
-  h2.ipc.emit('overlay:visible', { sender: b1.webContents })
-  assert.equal(b1.opacity, 1)
-
-  // Wait past deferred reveal window to verify secondary display timer was cancelled.
-  await new Promise((r) => setTimeout(r, 290))
-  assert.equal(b2.visible, false)
-  h2.ipc.emit('overlay:close')
+  const q2 = h2.createdWindows[2]
+  h2.ipc.emit('quick:loaded', { sender: q2.webContents })
   await flush()
+  h2.ipc.emit('quick:ready', { sender: q2.webContents })
+  assert.equal(q2.visible, true, 'compact quick window is shown')
+  assert.equal(q2.focused, true)
+  assert.equal(b1.visible, false, 'primary full-screen capture overlay never flashes visible')
+  assert.equal(b2.visible, false, 'secondary display is never shown on fast double-tap')
+  assert.deepEqual(b1.sent, [['overlay:reset', undefined]])
+  assert.deepEqual(b2.sent, [['overlay:reset', undefined]])
 
-  // 3. Slow double-tap after deferred reveal already showed both monitors (still < 400ms): hide & reset secondary, switch primary to quick mode.
+  // Wait past deferred reveal window to verify both capture timers were cancelled.
+  await new Promise((r) => setTimeout(r, 290))
+  assert.equal(b1.visible, false)
+  assert.equal(b2.visible, false)
+  h2.ipc.emit('quick:close', { sender: q2.webContents })
+  assert.equal(q2.visible, false)
+
+  // 3. Slow double-tap after deferred reveal already showed both monitors (still < 400ms): synchronously hide both capture overlays and open compact quick window.
   const h3 = overlayHarness()
   await h3.mod.startup
   const [c1, c2] = h3.createdWindows
@@ -484,10 +499,16 @@ test('double-tap quick translation skips flash during deferred reveal, opens onl
   c2.sent.length = 0
   h3.pressHotkey()
   await flush()
-  assert.equal(c1.visible, true)
-  assert.equal(c2.visible, false)
-  assert.deepEqual(plain(c1.sent), [['overlay:quick', { show: true, cursor: { x: 100, y: 100 }, workArea: expectedWorkArea }]])
+  assert.equal(c1.visible, false, 'primary full-screen capture overlay is hidden immediately')
+  assert.equal(c2.visible, false, 'secondary full-screen capture overlay is hidden immediately')
+  assert.deepEqual(c1.sent, [['overlay:reset', undefined]])
   assert.deepEqual(c2.sent, [['overlay:reset', undefined]])
+  const q3 = h3.createdWindows[2]
+  h3.ipc.emit('quick:loaded', { sender: q3.webContents })
+  await flush()
+  h3.ipc.emit('quick:ready', { sender: q3.webContents })
+  assert.equal(q3.visible, true)
+  assert.ok(q3.bounds.width < 1920 && q3.bounds.height < 1080)
   assert.deepEqual(h3.winSpaceCalls.filter((c) => c[0] === 'capture').at(-1), ['capture', false, undefined])
 })
 
@@ -615,11 +636,52 @@ test('Windows double-tap releases capture-space lease if tap 1 finishes a slow s
   // Second tap enters quick mode while tap 1 is still awaiting cold worker startup.
   h.pressHotkey()
   await flush()
-  assert.equal(w1.sent.some(([c, p]) => c === 'overlay:frame' && p.quick === true), true)
+  assert.equal(h.createdWindows.length, 3)
+  assert.match(h.createdWindows[2].loadedFile, /quick\.html$/)
+  assert.equal(w1.visible, false)
 
   h.winSpaceCalls.length = 0
   resolveFirstLease()
   await flush()
   assert.deepEqual(h.winSpaceCalls, [['capture', false, undefined]])
 })
+
+test('shared quick geometry sizes compact floating window to card and expands upward or downward for language menu without moving card', () => {
+  const q = loadTs('src/shared/quick.ts')
+  const area = { x: 0, y: 25, w: 1440, h: 875 }
+
+  // Near top cursor: card below cursor, dropdown opens downward.
+  const topOrigin = q.initialQuickOrigin({ x: 500, y: 120 }, area)
+  const closed = q.resolveQuickWindow(topOrigin, 150, area, false, 0)
+  assert.equal(closed.menuUp, false)
+  assert.equal(closed.bounds.width, 560 + q.QUICK_PAD_X * 2)
+  assert.equal(closed.bounds.height, 150 + q.QUICK_PAD_TOP + q.QUICK_PAD_BOTTOM)
+  assert.equal(closed.bounds.x + closed.cardLeft, closed.card.x)
+  assert.equal(closed.bounds.y + closed.cardTop, closed.card.y)
+
+  const openDown = q.resolveQuickWindow(topOrigin, 150, area, true, 360)
+  assert.equal(openDown.menuUp, false)
+  assert.equal(openDown.bounds.y, closed.bounds.y)
+  assert.equal(openDown.cardTop, closed.cardTop)
+  assert.equal(openDown.bounds.y + openDown.cardTop, closed.card.y)
+  assert.equal(openDown.bounds.height, 150 + q.QUICK_PAD_TOP + q.QUICK_PAD_BOTTOM + (q.QUICK_HEAD_H + 360 - 150))
+
+  // Near bottom cursor: flips above cursor, dropdown opens upward while keeping card screen Y pinned.
+  const bottomOrigin = q.initialQuickOrigin({ x: 500, y: 880 }, area)
+  const closedBot = q.resolveQuickWindow(bottomOrigin, 160, area, false, 0)
+  assert.equal(closedBot.menuUp, true)
+  const openUp = q.resolveQuickWindow(bottomOrigin, 160, area, true, 340)
+  assert.equal(openUp.menuUp, true)
+  assert.equal(openUp.bounds.y, closedBot.bounds.y - 340)
+  assert.equal(openUp.cardTop, closedBot.cardTop + 340)
+  assert.equal(openUp.bounds.y + openUp.cardTop, closedBot.card.y)
+
+  // Short display clamps menuMaxH so dropdown stays inside workArea.
+  const tiny = { x: 0, y: 0, w: 600, h: 360 }
+  const tinyLayout = q.resolveQuickWindow({ anchor: 'top', x: 12, top: 12 }, 120, tiny, true, 412)
+  assert.equal(tinyLayout.menuUp, false)
+  assert.ok(tinyLayout.menuMaxH <= 360 - 24 - q.QUICK_HEAD_H)
+  assert.ok(tinyLayout.bounds.height < 360 + q.QUICK_PAD_TOP + q.QUICK_PAD_BOTTOM)
+})
+
 
