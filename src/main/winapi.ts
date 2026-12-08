@@ -12,6 +12,8 @@ interface User32 {
   SetWindowPos: (hwnd: number, after: number, x: number, y: number, w: number, h: number, flags: number) => number
   ShowWindow: (hwnd: number, cmd: number) => number
   IsIconic: (hwnd: number) => number
+  IsWindow: (hwnd: number) => number
+  IsWindowVisible: (hwnd: number) => number
   GetWindowLongW: (hwnd: number, index: number) => number
   WindowFromPoint: (point: bigint) => number
   GetAncestor: (hwnd: number, flags: number) => number
@@ -24,6 +26,8 @@ const SWP_NOSIZE = 0x0001
 const SWP_NOMOVE = 0x0002
 const SWP_NOACTIVATE = 0x0010
 const SWP_SHOWWINDOW = 0x0040
+const SWP_HIDEWINDOW = 0x0080
+const SW_HIDE = 0
 const SW_RESTORE = 9
 const GWL_EXSTYLE = -20
 const WS_EX_TOPMOST = 0x00000008
@@ -46,6 +50,8 @@ function win32(): User32 | null {
       SetWindowPos: u.func('int __stdcall SetWindowPos(intptr_t hWnd, intptr_t hWndInsertAfter, int x, int y, int cx, int cy, uint32_t uFlags)'),
       ShowWindow: u.func('int __stdcall ShowWindow(intptr_t hWnd, int nCmdShow)'),
       IsIconic: u.func('int __stdcall IsIconic(intptr_t hWnd)'),
+      IsWindow: u.func('int __stdcall IsWindow(intptr_t hWnd)'),
+      IsWindowVisible: u.func('int __stdcall IsWindowVisible(intptr_t hWnd)'),
       GetWindowLongW: u.func('int32_t __stdcall GetWindowLongW(intptr_t hWnd, int nIndex)'),
       WindowFromPoint: u.func('intptr_t __stdcall WindowFromPoint(int64_t point)'),
       GetAncestor: u.func('intptr_t __stdcall GetAncestor(intptr_t hWnd, uint32_t flags)'),
@@ -77,6 +83,18 @@ export function isTopmost(hwnd: number): boolean {
   return !!u && !!hwnd && (u.GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) !== 0
 }
 
+/** 系统层是否仍将窗口标记为可见（WS_VISIBLE） */
+export function isWindowVisible(hwnd: number): boolean {
+  const u = win32()
+  return !!u && !!hwnd && u.IsWindowVisible(hwnd) !== 0
+}
+
+/** 当前前台窗口句柄；无法读取或无前台窗口时返回 0 */
+export function foregroundWindow(): number {
+  const u = win32()
+  return u ? Number(u.GetForegroundWindow()) : 0
+}
+
 /**
  * 把窗口放到顶置栈最上方。reset=true 时先退回 NOTOPMOST 再置回 TOPMOST，
  * 绕开 Windows 全屏/Win+D/Win11 置顶降级后单次 HWND_TOPMOST 不生效的问题。
@@ -87,6 +105,21 @@ export function ensureTopmost(hwnd: number, reset = false) {
   const flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW
   if (reset || !isTopmost(hwnd)) u.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
   u.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+}
+
+/**
+ * 兜底隐藏 Win32 窗口：撤掉 HWND_TOPMOST（绝不带 SWP_SHOWWINDOW），
+ * 若系统层仍判定可见则强制 SW_HIDE，避免残留全透明顶置窗口拦截鼠标点击。
+ */
+export function hideWindowNative(hwnd: number) {
+  const u = win32()
+  if (!u || !hwnd) return
+  if (isTopmost(hwnd)) {
+    u.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW)
+  }
+  if (u.IsWindowVisible(hwnd) !== 0) {
+    u.ShowWindow(hwnd, SW_HIDE)
+  }
 }
 
 /**
@@ -102,6 +135,19 @@ export function promoteOverlay(hwnd: number, activate: boolean) {
     forceForeground(hwnd, true)
     ensureTopmost(hwnd, false)
   }
+}
+
+/**
+ * 遮罩关闭时把前台焦点交还给遮罩打开前的外部窗口；
+ * 若用户已切到其他外部应用，或原窗口已销毁/隐藏/最小化，则不抢焦点。
+ */
+export function restoreForeground(target: number, overlayHandles: number[]) {
+  const u = win32()
+  if (!u || !target || overlayHandles.includes(target)) return
+  if (!u.IsWindow(target) || !u.IsWindowVisible(target) || u.IsIconic(target)) return
+  const fg = Number(u.GetForegroundWindow())
+  if (fg && !overlayHandles.includes(fg)) return
+  forceForeground(target, false)
 }
 
 /** Once the overlays are click-through, activate the app beneath the pointer
