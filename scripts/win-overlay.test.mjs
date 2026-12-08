@@ -38,10 +38,13 @@ test('promoteOverlay restores minimized windows, cycles topmost, and still re-as
   let iconic = 1
   let exStyle = 0x00000008 // WS_EX_TOPMOST already set (Win11 demoted state)
   let attachAllowed = 1
+  let fgHwnd = 999
+  let visibleHwnds = new Set([500, 999])
+  let validHwnds = new Set([500, 999])
   const native = {
     GetAsyncKeyState: () => 0,
-    GetForegroundWindow: () => 999,
-    GetWindowThreadProcessId: () => 222,
+    GetForegroundWindow: () => fgHwnd,
+    GetWindowThreadProcessId: (hwnd) => (hwnd === 500 || hwnd === 501 ? 111 : 222),
     AttachThreadInput: (from, to, attach) => { log.push(['attach', from, to, attach]); return attachAllowed },
     SetForegroundWindow: (hwnd) => { log.push(['fg', hwnd]); return attachAllowed },
     BringWindowToTop: (hwnd) => { log.push(['bringTop', hwnd]); return 1 },
@@ -49,10 +52,19 @@ test('promoteOverlay restores minimized windows, cycles topmost, and still re-as
       log.push(['swp', hwnd, after, flags])
       if (after === -2) exStyle &= ~0x00000008
       if (after === -1) exStyle |= 0x00000008
+      if (flags & 0x0080) visibleHwnds.delete(hwnd)
+      if (flags & 0x0040) visibleHwnds.add(hwnd)
       return 1
     },
-    ShowWindow: (hwnd, cmd) => { log.push(['showWindow', hwnd, cmd]); iconic = 0; return 1 },
+    ShowWindow: (hwnd, cmd) => {
+      log.push(['showWindow', hwnd, cmd])
+      if (cmd === 9) iconic = 0
+      if (cmd === 0) visibleHwnds.delete(hwnd)
+      return 1
+    },
     IsIconic: () => iconic,
+    IsWindow: (hwnd) => (validHwnds.has(hwnd) ? 1 : 0),
+    IsWindowVisible: (hwnd) => (visibleHwnds.has(hwnd) ? 1 : 0),
     GetWindowLongW: () => exStyle,
     WindowFromPoint: () => 777,
     GetAncestor: () => 777,
@@ -101,6 +113,48 @@ test('promoteOverlay restores minimized windows, cycles topmost, and still re-as
   winapi.focusWindowAt(10, 20, [500])
   assert.equal(log.some((c) => c[0] === 'bringTop'), false)
   assert.ok(log.some((c) => c[0] === 'fg' && c[1] === 777))
+
+  // hideWindowNative strips WS_EX_TOPMOST with SWP_HIDEWINDOW (never SWP_SHOWWINDOW) and falls back to SW_HIDE if still visible.
+  log.length = 0
+  exStyle = 0x00000008
+  visibleHwnds.add(500)
+  winapi.hideWindowNative(500)
+  assert.deepEqual(log, [['swp', 500, -2, 0x0093]])
+  assert.equal(winapi.isWindowVisible(500), false)
+
+  log.length = 0
+  exStyle = 0
+  visibleHwnds.add(501)
+  winapi.hideWindowNative(501)
+  assert.deepEqual(log, [['showWindow', 501, 0]])
+  assert.equal(winapi.isWindowVisible(501), false)
+
+  // Already hidden and non-topmost: no-op.
+  log.length = 0
+  winapi.hideWindowNative(501)
+  assert.deepEqual(log, [])
+
+  // restoreForeground returns focus only when foreground is currently an overlay (or 0) and target is live/visible/non-iconic.
+  log.length = 0
+  fgHwnd = 500
+  winapi.restoreForeground(999, [500, 501])
+  assert.deepEqual(log, [['fg', 999]])
+
+  // User already switched to another external app (888): do not steal focus back to 999.
+  log.length = 0
+  fgHwnd = 888
+  winapi.restoreForeground(999, [500, 501])
+  assert.deepEqual(log, [])
+
+  // Minimized or hidden target is skipped.
+  log.length = 0
+  fgHwnd = 500
+  iconic = 1
+  winapi.restoreForeground(999, [500, 501])
+  iconic = 0
+  visibleHwnds.delete(999)
+  winapi.restoreForeground(999, [500, 501])
+  assert.deepEqual(log, [])
 })
 
 function overlayHarness(opts = {}) {
@@ -145,6 +199,8 @@ function overlayHarness(opts = {}) {
       this.crashed = false
       this.minimized = false
       this.focused = false
+      this.ignoreMouse = false
+      this.alwaysOnTop = Boolean(opts.alwaysOnTop)
       this.sent = []
       const wc = Object.assign(new EventEmitter(), {
         id: this.id,
@@ -160,24 +216,24 @@ function overlayHarness(opts = {}) {
       this.webContents = wc
       createdWindows.push(this)
     }
-    setAlwaysOnTop(flag, level) { events.push(['aot', this.id, flag, level, this.visible]) }
+    setAlwaysOnTop(flag, level) { this.alwaysOnTop = flag; events.push(['aot', this.id, flag, level, this.visible]) }
     setMenu() {}
     setBounds(b) { this.bounds = b; events.push(['bounds', this.id]) }
     setPosition(x, y) { this.bounds = { ...this.bounds, x, y }; events.push(['pos', this.id, x, y]) }
     getBounds() { return this.bounds }
     setOpacity(v) { this.opacity = v; events.push(['opacity', this.id, v]) }
     getOpacity() { return this.opacity }
-    setIgnoreMouseEvents(v) { events.push(['ignoreMouse', this.id, v]) }
+    setIgnoreMouseEvents(v) { this.ignoreMouse = v; events.push(['ignoreMouse', this.id, v]) }
     show() { this.visible = true; events.push(['show', this.id]) }
     showInactive() { this.visible = true; events.push(['showInactive', this.id]) }
-    hide() { this.visible = false; events.push(['hide', this.id]) }
+    hide() { this.visible = false; this.focused = false; events.push(['hide', this.id]) }
     focus() { this.focused = true; events.push(['focus', this.id]) }
     isVisible() { return this.visible }
     isFocused() { return this.focused }
     isMinimized() { return this.minimized }
     restore() { this.minimized = false; events.push(['restore', this.id]) }
     isDestroyed() { return this.destroyed }
-    destroy() { this.destroyed = true; this.visible = false; events.push(['destroy', this.id]); this.emit('closed') }
+    destroy() { this.destroyed = true; this.visible = false; this.focused = false; events.push(['destroy', this.id]); this.emit('closed') }
     loadFile(file) { this.loadedFile = file }
     loadURL(url) { this.loadedFile = url }
     getNativeWindowHandle() { const b = Buffer.alloc(8); b.writeUInt32LE(this.id, 0); return b }
@@ -196,6 +252,9 @@ function overlayHarness(opts = {}) {
     stop() { winSpaceCalls.push(['stop']) }
   }
   const winapiCalls = []
+  const nativeVisible = new Set()
+  let currentFg = opts.initialForeground ?? 999
+  let ocrCalls = 0
   const defaultCaptureAll = async () => displays.map((display) => ({
     display, width: 1920, height: 1080, scale: 1, rgba: Buffer.alloc(4), windows: []
   }))
@@ -215,12 +274,12 @@ function overlayHarness(opts = {}) {
       clipboard: {}, ClipboardItem: class {}, dialog: { showSaveDialog: opts.showSaveDialog ?? (async () => ({ canceled: true })) }, shell: {}
     },
     '../shared/types': { LANGUAGES: [{ code: 'zh-Hans', name: '简体中文', native: '简体中文' }], providerInfo: () => ({ id: 'gemini', api: 'chat' }) },
-    './capture': { captureAll, cropRgba: noop, rgbaToBgra: noop },
+    './capture': { captureAll, cropRgba: () => Buffer.alloc(4), rgbaToBgra: noop },
     './credentials': { chatgptSession: () => null, findOpenAISources: () => [], resolveProvider: () => null },
     '../core/detect': { detectProvider: noop },
     '../core/lang': { langFor: noop },
     '../core/platform': { setPlatform: noop },
-    './ocr': { PaddleOcr: class {} },
+    './ocr': { PaddleOcr: class { async recognize() { ocrCalls++; return [] } } },
     './ocr-language': { matchesTargetLanguage: async () => false },
     './pricing': { refreshPrices: noop, sortByPrice: () => [] },
     './updater': { check: noop, initUpdater: noop, installNow: noop, setAutoUpdate: noop, updateState: () => ({ state: 'idle', version: '1.4.11' }) },
@@ -231,11 +290,23 @@ function overlayHarness(opts = {}) {
     '../shared/i18n': { langBase: (s) => s, providerName: (s) => s, UI_LANGS: [] },
     './winapi': {
       focusWindowAt: noop,
+      foregroundWindow: () => currentFg,
       hwndOf: (b) => b.readUInt32LE(0),
       keyDown: () => false,
       VK_SPACE: 0x20,
       isTopmost: () => true,
-      promoteOverlay: (hwnd, active) => { winapiCalls.push(['promote', hwnd, active]); events.push(['promote', hwnd, active]) },
+      isWindowVisible: (hwnd) => nativeVisible.has(hwnd),
+      hideWindowNative: (hwnd) => { nativeVisible.delete(hwnd); winapiCalls.push(['hideNative', hwnd]); events.push(['hideNative', hwnd]) },
+      promoteOverlay: (hwnd, active) => {
+        if (active) currentFg = hwnd
+        winapiCalls.push(['promote', hwnd, active])
+        events.push(['promote', hwnd, active])
+      },
+      restoreForeground: (target, handles) => {
+        winapiCalls.push(['restoreFg', target, [...handles]])
+        events.push(['restoreFg', target])
+        if (!currentFg || handles.includes(currentFg)) currentFg = target
+      },
       ensureTopmost: (hwnd, reset) => { winapiCalls.push(['ensureTopmost', hwnd, reset]); events.push(['ensureTopmost', hwnd, reset]) }
     },
     './macos': { configureMacOverlay: noop, ensureKeyMonitoring: async () => true, ensureScreenCapture: async () => true, isMac: false, macSpaceDown: () => null, macSettingsStatus: () => null, openMacSettings: noop },
@@ -249,7 +320,14 @@ function overlayHarness(opts = {}) {
     './devtest': { fakeModelServer: noop, FixtureEngine: class {}, MockEngine: class {}, runAutotest: noop, runEngineTest: noop, runI18nShots: noop, runPassTest: noop, runReview: noop, runSignInTest: noop },
     './diagnostics': { logError: (kind, detail) => { errors.push([kind, detail]); return null } }
   })
-  return { mod, ipc, handlers, app, powerMonitor, createdWindows, events, errors, winapiCalls, winSpaceCalls, pressHotkey: () => onHotkeyPress(false) }
+  return {
+    mod, ipc, handlers, app, powerMonitor, createdWindows, events, errors, winapiCalls, winSpaceCalls,
+    nativeVisible,
+    setForeground: (hwnd) => { currentFg = hwnd },
+    getForeground: () => currentFg,
+    getOcrCalls: () => ocrCalls,
+    pressHotkey: () => onHotkeyPress(false)
+  }
 }
 
 test('Windows overlays promote after show/showInactive, self-heal after renderer/GPU crash, fall back from opacity=0, and refresh on resume', async () => {
@@ -682,6 +760,160 @@ test('shared quick geometry sizes compact floating window to card and expands up
   assert.equal(tinyLayout.menuUp, false)
   assert.ok(tinyLayout.menuMaxH <= 360 - 24 - q.QUICK_HEAD_H)
   assert.ok(tinyLayout.bounds.height < 360 + q.QUICK_PAD_TOP + q.QUICK_PAD_BOTTOM)
+})
+
+test('Windows multi-monitor Esc/overlay:close synchronously hides all overlays, hides inactive display first, restores foreground, and keeps hidden overlays click-through', async () => {
+  const h = overlayHarness({ initialForeground: 777 })
+  await h.mod.startup
+  const [w1, w2] = h.createdWindows
+  assert.equal(w1.ignoreMouse, true, 'pre-warmed hidden overlay starts click-through')
+  assert.equal(w2.ignoreMouse, true, 'pre-warmed secondary overlay starts click-through')
+  assert.equal(w1.alwaysOnTop, false, 'pre-warmed hidden overlay starts non-topmost')
+  assert.equal(w2.alwaysOnTop, false, 'pre-warmed secondary overlay starts non-topmost')
+
+  h.ipc.emit('overlay:ready', { sender: w1.webContents })
+  h.ipc.emit('overlay:ready', { sender: w2.webContents })
+
+  h.ipc.emit('capture:start')
+  await flush()
+  await flush()
+  h.ipc.emit('overlay:frame-ready', { sender: w1.webContents })
+  h.ipc.emit('overlay:frame-ready', { sender: w2.webContents })
+  h.ipc.emit('overlay:visible', { sender: w1.webContents })
+  h.ipc.emit('overlay:visible', { sender: w2.webContents })
+  assert.equal(w1.visible, true)
+  assert.equal(w2.visible, true)
+  assert.equal(w1.focused, true)
+  assert.equal(w2.focused, false)
+  assert.equal(w1.ignoreMouse, false)
+  assert.equal(w2.ignoreMouse, false)
+  assert.equal(h.getForeground(), w1.id)
+
+  // Clear log before Esc (overlay:close)
+  h.events.length = 0
+  h.winapiCalls.length = 0
+  w1.sent.length = 0
+  w2.sent.length = 0
+
+  h.ipc.emit('overlay:close')
+  // Must hide synchronously with zero fade-out blocking window.
+  assert.equal(w1.visible, false, 'primary overlay hidden synchronously on Esc')
+  assert.equal(w2.visible, false, 'secondary overlay hidden synchronously on Esc')
+  assert.equal(w1.ignoreMouse, true, 'primary overlay remains click-through while hidden')
+  assert.equal(w2.ignoreMouse, true, 'secondary overlay remains click-through while hidden')
+  assert.equal(w1.alwaysOnTop, false, 'primary overlay demoted from topmost on close')
+  assert.equal(w2.alwaysOnTop, false, 'secondary overlay demoted from topmost on close')
+  assert.equal(w1.opacity, 0)
+  assert.equal(w2.opacity, 0)
+  assert.equal(h.getForeground(), 777, 'previous external foreground window is restored')
+  assert.deepEqual(w1.sent, [['overlay:reset', undefined]])
+  assert.deepEqual(w2.sent, [['overlay:reset', undefined]])
+
+  const hideSecondary = h.events.findIndex((e) => e[0] === 'hide' && e[1] === w2.id)
+  const restoreFg = h.events.findIndex((e) => e[0] === 'restoreFg' && e[1] === 777)
+  const hidePrimary = h.events.findIndex((e) => e[0] === 'hide' && e[1] === w1.id)
+  assert.ok(hideSecondary >= 0 && restoreFg > hideSecondary && hidePrimary > restoreFg,
+    'inactive display hides first, foreground restores before active overlay hides')
+
+  // Next open re-enables mouse input BEFORE setting opacity=0.
+  h.events.length = 0
+  h.ipc.emit('capture:start')
+  await flush()
+  await flush()
+  h.ipc.emit('overlay:frame-ready', { sender: w1.webContents })
+  const unignoreIdx = h.events.findIndex((e) => e[0] === 'ignoreMouse' && e[1] === w1.id && e[2] === false)
+  const opacityZeroIdx = h.events.findIndex((e) => e[0] === 'opacity' && e[1] === w1.id && e[2] === 0)
+  assert.ok(unignoreIdx >= 0 && opacityZeroIdx > unignoreIdx, 'setIgnoreMouseEvents(false) runs before setOpacity(0)')
+  h.ipc.emit('overlay:close')
+})
+
+test('stale IPC cannot resurrect hidden overlays or start OCR, and stray native-visible overlays are swept on close', async () => {
+  let resolveCapture
+  const h = overlayHarness({ captureAll: () => new Promise((r) => { resolveCapture = r }) })
+  await h.mod.startup
+  const [w1, w2] = h.createdWindows
+  h.ipc.emit('overlay:ready', { sender: w1.webContents })
+  h.ipc.emit('overlay:ready', { sender: w2.webContents })
+
+  // Start a capture that has not yet delivered frames (overlayActive=true, framesShown=false).
+  h.ipc.emit('capture:start')
+  await flush()
+  h.winapiCalls.length = 0
+  h.ipc.emit('overlay:frame-ready', { sender: w1.webContents })
+  h.ipc.emit('overlay:visible', { sender: w1.webContents })
+  h.ipc.emit('overlay:focus', { sender: w1.webContents })
+  assert.equal(w1.visible, false, 'stale frame-ready before presentCaptures must not show overlay')
+  assert.equal(h.winapiCalls.some(([k]) => k === 'promote' || k === 'ensureTopmost'), false, 'must not call SWP_SHOWWINDOW helpers on hidden overlay')
+
+  h.ipc.emit('overlay:close')
+  resolveCapture([])
+  await flush()
+
+  // Stale overlay:focus and translate:start after close are ignored.
+  h.winapiCalls.length = 0
+  h.ipc.emit('overlay:focus', { sender: w1.webContents })
+  h.ipc.emit('translate:start', { sender: w1.webContents }, { requestId: 1, displayId: 1, rect: { x: 0, y: 0, w: 50, h: 50 }, targetLang: 'zh-Hans', reuseOcr: false })
+  await flush()
+  assert.equal(h.winapiCalls.some(([k]) => k === 'promote'), false)
+  assert.equal(h.getOcrCalls(), 0)
+
+  // Stray Win32-visible window (even while Electron isVisible() is false and overlayActive is false) is cleaned up on overlay:close.
+  h.nativeVisible.add(w2.id)
+  h.winapiCalls.length = 0
+  h.ipc.emit('overlay:close')
+  assert.equal(h.nativeVisible.has(w2.id), false)
+  assert.ok(h.winapiCalls.some(([k, id]) => k === 'hideNative' && id === w2.id))
+})
+
+test('quick window cannot pop above active screenshot capture, non-hotkey capture hides quick window, and save dialog skips restore after close', async () => {
+  let resolveDialog
+  const h = overlayHarness({ showSaveDialog: () => new Promise((r) => { resolveDialog = r }) })
+  await h.mod.startup
+  const [w1, w2] = h.createdWindows
+  h.ipc.emit('overlay:ready', { sender: w1.webContents })
+  h.ipc.emit('overlay:ready', { sender: w2.webContents })
+
+  // Open quick window via double-tap, keep it loading until after capture starts.
+  h.pressHotkey()
+  h.pressHotkey()
+  await flush()
+  const q = h.createdWindows[2]
+  h.ipc.emit('quick:loaded', { sender: q.webContents })
+  await flush()
+
+  // Late quick:ready while hotkey-started capture is active must not show quick window on top.
+  h.pressHotkey()
+  await flush()
+  await flush()
+  h.ipc.emit('quick:ready', { sender: q.webContents })
+  assert.equal(q.visible, false, 'late quick:ready must not show quick window over active capture')
+  h.ipc.emit('overlay:close')
+
+  // Non-hotkey capture hides an already visible quick window cleanly.
+  h.ipc.emit('quick:ready', { sender: q.webContents })
+  assert.equal(q.visible, true)
+  h.ipc.emit('capture:start')
+  await flush()
+  await flush()
+  assert.equal(q.visible, false, 'non-hotkey capture hides open quick window')
+  assert.equal(q.ignoreMouse, true)
+
+  // If overlay closes while Save dialog is open (e.g. lock-screen/suspend), resolving Save dialog must not re-promote overlays.
+  h.ipc.emit('overlay:frame-ready', { sender: w1.webContents })
+  h.ipc.emit('overlay:frame-ready', { sender: w2.webContents })
+  const saving = h.handlers.get('image:save')({ sender: w1.webContents }, { x: 10, y: 10, w: 100, h: 100 })
+  await flush()
+  h.powerMonitor.emit('lock-screen')
+  await flush()
+  assert.equal(w1.visible, false)
+  assert.equal(w2.visible, false)
+
+  h.events.length = 0
+  h.winapiCalls.length = 0
+  resolveDialog({ canceled: true })
+  assert.equal(await saving, false)
+  assert.equal(h.events.some(([k, , flag]) => k === 'aot' && flag === true), false)
+  assert.equal(h.winapiCalls.some(([k]) => k === 'promote'), false)
 })
 
 

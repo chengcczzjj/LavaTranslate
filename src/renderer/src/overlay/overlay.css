@@ -21,6 +21,12 @@
   height: 100%;
 }
 
+.overlay.stage-hidden {
+  background: transparent;
+  pointer-events: none;
+  visibility: hidden;
+}
+
 .overlay.passing {
   background: transparent;
 }

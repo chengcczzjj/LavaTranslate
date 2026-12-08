@@ -247,10 +247,15 @@ export function Overlay() {
   }, [flushBlocks])
 
   useEffect(() => {
+    let frameReadyTimer = 0
     let revealTimer = 0
     let raf1 = 0
     let raf2 = 0
     const cancelReveal = () => {
+      if (frameReadyTimer) {
+        clearTimeout(frameReadyTimer)
+        frameReadyTimer = 0
+      }
       if (revealTimer) {
         clearTimeout(revealTimer)
         revealTimer = 0
@@ -263,6 +268,13 @@ export function Overlay() {
         cancelAnimationFrame(raf2)
         raf2 = 0
       }
+    }
+    const scheduleFrameReady = () => {
+      if (frameReadyTimer) clearTimeout(frameReadyTimer)
+      frameReadyTimer = window.setTimeout(() => {
+        frameReadyTimer = 0
+        window.lens.frameReady()
+      }, 0)
     }
     const syncViewport = () => {
       setVw(window.innerWidth)
@@ -315,7 +327,7 @@ export function Overlay() {
         setRpH(0)
         setStage('quick')
         setQuickHere(true)
-        setTimeout(() => window.lens.frameReady(), 0)
+        scheduleFrameReady()
         return
       }
       if (keep) {
@@ -325,7 +337,7 @@ export function Overlay() {
           setStage('selected')
           resume.current = keep
         }
-        setTimeout(() => window.lens.frameReady(), 0)
+        scheduleFrameReady()
         return
       }
       setStage('idle')
@@ -336,7 +348,7 @@ export function Overlay() {
       }
       // 隐藏窗口里 rAF 不会触发：画布已同步写入，直接通知主进程即可；
       // 真正显示前主进程会把窗口透明度设为 0，等可见后的首帧再显示
-      setTimeout(() => window.lens.frameReady(), 0)
+      scheduleFrameReady()
     })
     const offShown = window.lens.onShown(() => {
       cancelReveal()
@@ -935,8 +947,14 @@ export function Overlay() {
   // ------------------------------------------------------------ 键盘
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      if (stage === 'hidden') return
       const el = e.target as HTMLElement
+      if (e.key === 'Escape') {
+        if (el instanceof HTMLInputElement && el.type !== 'checkbox') return
+        e.preventDefault()
+        window.lens.close()
+        return
+      }
+      if (stage === 'hidden') return
       if (el instanceof HTMLInputElement && (el.type !== 'checkbox' || e.key === ' ' || e.key === 'Tab')) return
       // Option+C 在 Mac 上会产生 ç；组合键按物理字母键识别。
       const k = isMac && e.altKey && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase()
@@ -946,7 +964,6 @@ export function Overlay() {
         const ta = el as HTMLTextAreaElement
         if (ta.selectionStart !== ta.selectionEnd) return
       }
-      if (e.key === 'Escape') return window.lens.close()
       if (stage !== 'selected') return
       if (k === 'r' && !e.ctrlKey && !e.altKey && !e.metaKey && !inReply) {
         e.preventDefault()
