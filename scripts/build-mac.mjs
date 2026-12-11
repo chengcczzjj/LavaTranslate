@@ -21,6 +21,10 @@ for (const name of ['det.onnx', 'rec.onnx', 'rec_dict.txt']) {
     process.exit(1)
   }
 }
+if (!existsSync(join(root, 'resources/llama/llama-server'))) {
+  console.error('缺少内置推理引擎 resources/llama/llama-server；请先运行 npm run models。')
+  process.exit(1)
+}
 const ort = join(root, 'node_modules/onnxruntime-node/bin')
 if (!existsSync(ort) || !readdirSync(ort).some((n) => existsSync(join(ort, n, 'darwin', arch, 'onnxruntime_binding.node')))) {
   console.error('未找到 macOS arm64 OCR 库。请在 Mac 项目目录重新运行 npm ci，不要复制 Windows 的 node_modules。')

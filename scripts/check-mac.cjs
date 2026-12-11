@@ -68,6 +68,11 @@ app.whenReady().then(async () => {
     assert.ok(box.x + box.w <= width && box.y + box.h <= height)
   }
   console.log('[mac] real OCR OK', JSON.stringify({ provider: ocr.provider, width, height, initMs, samples, lines }))
+  const { spawnSync } = require('node:child_process')
+  const llamaBin = join(root, 'resources/llama/llama-server')
+  const llamaRes = spawnSync(llamaBin, ['--version'], { cwd: join(root, 'resources/llama'), encoding: 'utf8', timeout: 15_000 })
+  assert.equal(llamaRes.status, 0, `llama-server --version failed: ${llamaRes.stderr || llamaRes.error}`)
+  console.log('[mac] bundled llama-server OK:', (llamaRes.stdout || llamaRes.stderr).trim().split('\n')[0])
   app.exit(0)
 }).catch((error) => {
   console.error('[mac] native check failed', error)

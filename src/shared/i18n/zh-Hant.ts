@@ -383,7 +383,30 @@ const zhHant: Messages = {
   'pin.top': '永遠在最上層',
   'pin.close': '關閉（Esc / 右鍵）',
   'pin.collapseHint': '按兩下縮小為方塊 · 右鍵關閉',
-  'pin.expandHint': '按兩下恢復原尺寸 · 右鍵關閉'
+  'pin.expandHint': '按兩下恢復原尺寸 · 右鍵關閉',
+
+  'local.title': '開啟本機翻譯',
+  'local.tag': '混元 Hy-MT3 · 離線',
+  'local.where': '本機離線',
+  'local.descNew': '無需連網與 API Key，使用騰訊混元 Hy-MT3-1.8B 在本機翻譯。首次開啟需下載約 1.26 GB 模型。',
+  'local.descReady': '模型已就緒（{size}），打開開關即可在本機離線翻譯',
+  'local.descActiveLoaded': '混元 Hy-MT3-1.8B 執行中 · 閒置 5 分鐘自動釋放顯示記憶體',
+  'local.descActiveIdle': '已啟用混元 Hy-MT3-1.8B · 目前待命（0 MB 額外顯示記憶體佔用）',
+  'local.downloading': '正在下載模型 {p}% · {done} / {total}{speed}',
+  'local.verifying': '正在驗證模型完整性（SHA-256）…',
+  'local.needDownload': '尚未下載本機離線模型（約 1.26 GB）',
+  'local.statusDownloading': '正在下載本機模型（{p}%）…',
+  'local.noEngine': '未偵測到內建本機推論引擎，請重新安裝軟體',
+  'local.unload': '釋放顯示記憶體',
+  'local.delete': '刪除模型',
+  'local.import': '匯入已有模型',
+  'local.importTitle': '選擇本機 GGUF 模型檔案',
+  'local.importInvalid': '所選檔案不是有效的 GGUF 模型檔案',
+  'local.retry': '重新下載',
+  'local.tipTitle': '本機離線翻譯 · 資源與佔用說明',
+  'local.tipEngine': '推論引擎：已隨軟體內建（約 12 MB），無需額外安裝環境',
+  'local.tipDisk': '額外下載：首次開啟需下載 1.26 GB 模型權重，支援斷點續傳，可隨時一鍵刪除',
+  'local.tipMem': '執行佔用：翻譯時約佔 1.4–1.6 GB 顯示記憶體（無獨顯自動改用內顯/CPU 記憶體）；閒置 5 分鐘自動釋放回 0 MB'
 }
 
 export default zhHant

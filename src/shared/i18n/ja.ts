@@ -383,7 +383,30 @@ const ja: Messages = {
   'pin.top': '常に最前面に表示',
   'pin.close': '閉じる（Esc / 右クリック）',
   'pin.collapseHint': 'ダブルクリックで縮小 · 右クリックで閉じる',
-  'pin.expandHint': 'ダブルクリックで元のサイズに戻す · 右クリックで閉じる'
+  'pin.expandHint': 'ダブルクリックで元のサイズに戻す · 右クリックで閉じる',
+
+  'local.title': 'ローカル翻訳を有効化',
+  'local.tag': 'Hy-MT3 · オフライン',
+  'local.where': 'ローカルオフライン',
+  'local.descNew': '通信・API キー不要で Tencent Hunyuan Hy-MT3-1.8B を端末上で実行します。初回のみ約 1.26 GB のモデル取得が必要です。',
+  'local.descReady': 'モデル準備完了（{size}）· スイッチをオンにするとオフラインで翻訳します',
+  'local.descActiveLoaded': 'Hy-MT3-1.8B 実行中 · 5 分間未使用で VRAM を自動解放',
+  'local.descActiveIdle': 'Hy-MT3-1.8B 有効 · 待機中（追加メモリ 0 MB）',
+  'local.downloading': 'モデルをダウンロード中 {p}% · {done} / {total}{speed}',
+  'local.verifying': 'モデルの整合性（SHA-256）を確認中…',
+  'local.needDownload': 'ローカルモデルが未ダウンロードです（約 1.26 GB）',
+  'local.statusDownloading': 'ローカルモデルをダウンロード中（{p}%）…',
+  'local.noEngine': '内蔵推論エンジンが見つかりません。アプリを再インストールしてください。',
+  'local.unload': 'メモリ解放',
+  'local.delete': 'モデル削除',
+  'local.import': '既存モデルを読み込む',
+  'local.importTitle': 'ローカル GGUF モデルファイルを選択',
+  'local.importInvalid': '有効な GGUF モデルファイルではありません。',
+  'local.retry': '再試行',
+  'local.tipTitle': 'ローカルオフライン翻訳 · リソース使用量',
+  'local.tipEngine': '推論エンジン：アプリに内蔵済み（約 12 MB）、追加環境構築は不要',
+  'local.tipDisk': '追加ダウンロード：初回のみ 1.26 GB（レジューム対応・いつでも削除可能）',
+  'local.tipMem': 'メモリ使用量：翻訳中は約 1.4〜1.6 GB の VRAM/RAM を使用し、5 分間アイドルで 0 MB に自動解放'
 }
 
 export default ja

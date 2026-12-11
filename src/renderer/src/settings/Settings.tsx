@@ -32,6 +32,7 @@ import {
   providerForUrl,
   providerInfo,
   type EngineStatus,
+  type LocalModelState,
   type ModelInfo,
   type OpenAISource,
   type ProviderId,
@@ -44,7 +45,6 @@ import { acceleratorLabel } from '@shared/hotkeys'
 import { macUpdateText } from '@shared/mac-update'
 import { useI18n, type I18n } from '../lib/i18n'
 import { isMac, shortcutLabel } from '../lib/desktop'
-import { OfflineSurvey } from './OfflineSurvey'
 
 type Page = 'home' | 'translate' | 'engine' | 'general' | 'about'
 
@@ -62,6 +62,7 @@ export function Settings() {
   const [s, setS] = useState<S | null>(null)
   const [page, setPage] = useState<Page>('home')
   const [status, setStatus] = useState<EngineStatus | null>(null)
+  const [local, setLocal] = useState<LocalModelState | null>(null)
   const [ocr, setOcr] = useState('')
   const [version, setVersion] = useState('')
   const [upd, setUpd] = useState<UpdateState | null>(null)
@@ -82,6 +83,11 @@ export function Settings() {
     void window.lens.appInfo().then((i) => setVersion(i.version))
     void window.lens.updateState().then(setUpd)
     const offUpd = window.lens.onUpdate(setUpd)
+    void window.lens.localState?.().then(setLocal)
+    const offLocal = window.lens.onLocalState?.((st) => {
+      setLocal(st)
+      refreshStatus()
+    })
     refreshStatus()
     const off = window.lens.onSettings((n) => {
       setS(n)
@@ -92,6 +98,7 @@ export function Settings() {
     return () => {
       off()
       offUpd()
+      offLocal?.()
       window.removeEventListener('focus', refreshStatus)
     }
   }, [refreshStatus, loadSettings])
@@ -158,9 +165,9 @@ export function Settings() {
               exit={{ opacity: 0, y: -6, transition: { duration: 0.12 } }}
               transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
             >
-              {page === 'home' && <Home s={s} status={status} ocr={ocr} go={setPage} />}
+              {page === 'home' && <Home s={s} status={status} local={local} ocr={ocr} go={setPage} update={update} refresh={refreshStatus} />}
               {page === 'translate' && <TranslatePage s={s} update={update} />}
-              {page === 'engine' && <ServicePage s={s} update={update} status={status} refresh={refreshStatus} />}
+              {page === 'engine' && <ServicePage s={s} local={local} update={update} status={status} refresh={refreshStatus} />}
               {page === 'general' && <GeneralPage s={s} update={update} />}
               {page === 'about' && <About s={s} update={update} version={version} ocr={ocr} />}
             </motion.div>
@@ -190,11 +197,28 @@ const SHORTCUTS: [string | MsgKey, MsgKey][] = [
   ['sc.exit', 'sc.exitDo']
 ]
 
-function Home({ s, status, ocr, go }: { s: S; status: EngineStatus | null; ocr: string; go: (p: Page) => void }) {
+function Home({
+  s,
+  status,
+  local,
+  ocr,
+  go,
+  update,
+  refresh
+}: {
+  s: S
+  status: EngineStatus | null
+  local: LocalModelState | null
+  ocr: string
+  go: (p: Page) => void
+  update: Upd
+  refresh: () => void
+}) {
   const i = useI18n()
   const { t } = i
   const info = providerInfo(s.provider)
   const model = s.providers[s.provider]?.model
+  const localBusy = local?.phase === 'downloading' || local?.phase === 'verifying'
   return (
     <>
       <section className="hero">
@@ -217,17 +241,23 @@ function Home({ s, status, ocr, go }: { s: S; status: EngineStatus | null; ocr: 
 
       <div className="tiles">
         <button className="tile" onClick={() => go('engine')}>
-          <span className="tile-icon brand" style={{ background: info.color }}>
-            {info.id === 'custom' ? <SlidersHorizontal size={17} /> : info.id === 'chatgpt' ? <Sparkles size={17} /> : i.provider(info.id).slice(0, 1)}
-          </span>
-          <span className="tile-title">{info.id === 'chatgpt' ? t('home.plan') : i.provider(info.id)}</span>
+          {s.localTranslate ? (
+            <span className="tile-icon ok">
+              <Cpu size={17} />
+            </span>
+          ) : (
+            <span className="tile-icon brand" style={{ background: info.color }}>
+              {info.id === 'custom' ? <SlidersHorizontal size={17} /> : info.id === 'chatgpt' ? <Sparkles size={17} /> : i.provider(info.id).slice(0, 1)}
+            </span>
+          )}
+          <span className="tile-title">{s.localTranslate ? t('local.where') : info.id === 'chatgpt' ? t('home.plan') : i.provider(info.id)}</span>
           <span className="tile-sub">{status?.ok ? t('home.ready') : (status?.detail ?? t('home.checking'))}</span>
         </button>
         <button className="tile" onClick={() => go('engine')}>
           <span className="tile-icon violet">
             <Sparkles size={18} />
           </span>
-          <span className="tile-title">{model || t('home.noModel')}</span>
+          <span className="tile-title">{s.localTranslate ? 'Hy-MT3-1.8B' : (model || t('home.noModel'))}</span>
           <span className="tile-sub">{t('home.model')}</span>
         </button>
         <button className="tile" onClick={() => go('translate')}>
@@ -246,7 +276,7 @@ function Home({ s, status, ocr, go }: { s: S; status: EngineStatus | null; ocr: 
         </div>
       </div>
 
-      {status && !status.ok && !status.locked && (
+      {status && !status.ok && !status.locked && !localBusy && (
         <motion.div className="callout" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>
           <div>
             <b>{t('home.oneMore')}</b>
@@ -258,7 +288,7 @@ function Home({ s, status, ocr, go }: { s: S; status: EngineStatus | null; ocr: 
         </motion.div>
       )}
 
-      <OfflineSurvey dismissed={s.offlineSurveyDismissed} />
+      <LocalTranslateCard s={s} local={local} update={update} refresh={refresh} home />
       <h3 className="h3">{t('home.keys')}</h3>
       <div className="shortcuts">
         {SHORTCUTS.map(([k, d]) => (
@@ -409,7 +439,19 @@ function Select({ value, options, onChange }: { value: string; options: { value:
 // ------------------------------------------------------------------ 翻译服务
 type Upd = (p: SettingsPatch) => Promise<void> | void
 
-function ServicePage({ s, update, status, refresh }: { s: S; update: Upd; status: EngineStatus | null; refresh: () => void }) {
+function ServicePage({
+  s,
+  local,
+  update,
+  status,
+  refresh
+}: {
+  s: S
+  local: LocalModelState | null
+  update: Upd
+  status: EngineStatus | null
+  refresh: () => void
+}) {
   const { t } = useI18n()
   const [test, setTest] = useState<{ state: 'idle' | 'run' | 'ok' | 'fail'; msg?: string }>({ state: 'idle' })
 
@@ -439,6 +481,7 @@ function ServicePage({ s, update, status, refresh }: { s: S; update: Upd; status
         ) : null}
       </AnimatePresence>
 
+      <LocalTranslateCard s={s} local={local} update={update} refresh={refresh} />
       <ChatGPTCard s={s} update={update} />
       <KeyCard s={s} update={update} />
       <SavedServices s={s} update={update} />
@@ -448,13 +491,252 @@ function ServicePage({ s, update, status, refresh }: { s: S; update: Upd; status
   )
 }
 
+function fmtBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB'
+  const gb = bytes / 1024 ** 3
+  if (gb >= 1) return `${gb.toFixed(2)} GB`
+  const mb = bytes / 1024 ** 2
+  if (mb >= 1) return `${mb >= 100 ? Math.round(mb) : mb.toFixed(1)} MB`
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
+/** 本地离线翻译开关卡片（内置 llama.cpp + 腾讯混元 Hy-MT3-1.8B 按需下载/卸载） */
+function LocalTranslateCard({
+  s,
+  local,
+  update,
+  refresh,
+  home
+}: {
+  s: S
+  local: LocalModelState | null
+  update: Upd
+  refresh: () => void
+  home?: boolean
+}) {
+  const { t } = useI18n()
+  const [hoverTip, setHoverTip] = useState(false)
+  const [pinTip, setPinTip] = useState(false)
+  const [actionErr, setActionErr] = useState('')
+  const tipRef = useRef<HTMLSpanElement>(null)
+  const hideTimer = useRef<number | null>(null)
+  const tipOpen = hoverTip || pinTip
+
+  useEffect(() => {
+    if (!pinTip) return
+    const away = (e: MouseEvent) => {
+      if (tipRef.current && !tipRef.current.contains(e.target as Node)) setPinTip(false)
+    }
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPinTip(false)
+    }
+    window.addEventListener('mousedown', away)
+    window.addEventListener('keydown', esc)
+    return () => {
+      window.removeEventListener('mousedown', away)
+      window.removeEventListener('keydown', esc)
+    }
+  }, [pinTip])
+
+  useEffect(() => {
+    return () => {
+      if (hideTimer.current !== null) window.clearTimeout(hideTimer.current)
+    }
+  }, [])
+
+  const openHover = () => {
+    if (hideTimer.current !== null) {
+      window.clearTimeout(hideTimer.current)
+      hideTimer.current = null
+    }
+    setHoverTip(true)
+  }
+  const closeHover = () => {
+    if (hideTimer.current !== null) window.clearTimeout(hideTimer.current)
+    hideTimer.current = window.setTimeout(() => setHoverTip(false), 90)
+  }
+
+  const phase = local?.phase ?? 'idle'
+  const busy = phase === 'downloading' || phase === 'verifying'
+  const ready = Boolean(local?.ready)
+  const engineMissing = local !== null && !local.engineReady
+  const active = Boolean(s.localTranslate && ready && !engineMissing)
+  const totalBytes = local?.totalBytes ?? 1348432160
+
+  const startDownload = async () => {
+    setActionErr('')
+    const r = await window.lens.localDownload(true)
+    if (!r.ok && r.message && r.message !== 'ABORTED') setActionErr(r.message)
+    refresh()
+  }
+
+  const onToggle = async (next: boolean) => {
+    setActionErr('')
+    if (!next) {
+      await update({ localTranslate: false })
+      refresh()
+      return
+    }
+    if (engineMissing) {
+      setActionErr(t('local.noEngine'))
+      return
+    }
+    if (ready) {
+      await update({ localTranslate: true })
+      refresh()
+      return
+    }
+    await startDownload()
+  }
+
+  const onImport = async () => {
+    setActionErr('')
+    const r = await window.lens.localImport()
+    if (!r.ok && !r.canceled && r.message) setActionErr(r.message)
+    refresh()
+  }
+
+  const onUnload = async () => {
+    setActionErr('')
+    await window.lens.localUnload()
+    refresh()
+  }
+
+  const onDelete = async () => {
+    setActionErr('')
+    await window.lens.localDelete()
+    refresh()
+  }
+
+  const desc = engineMissing
+    ? t('local.noEngine')
+    : phase === 'downloading'
+      ? t('local.downloading', {
+          p: local?.percent ?? 0,
+          done: fmtBytes(local?.downloadedBytes ?? 0),
+          total: fmtBytes(totalBytes),
+          speed: local && local.speedBytesPerSec > 0 ? ` · ${fmtBytes(local.speedBytesPerSec)}/s` : ''
+        })
+      : phase === 'verifying'
+        ? t('local.verifying')
+        : ready
+          ? s.localTranslate
+            ? local?.loaded
+              ? t('local.descActiveLoaded')
+              : t('local.descActiveIdle')
+            : t('local.descReady', { size: fmtBytes(totalBytes) })
+          : t('local.descNew')
+
+  const errMsg = actionErr || (phase === 'error' ? local?.error : '')
+
+  return (
+    <div className={`local-card${home ? ' home-local' : ''}${active ? ' on' : ''}`}>
+      <span className="prov-mark lg local-mark">
+        <Cpu size={17} />
+      </span>
+      <div className="card-text">
+        <div className="card-title">
+          <span>{t('local.title')}</span>
+          <span className="tag free">{t('local.tag')}</span>
+          {active && <span className="tag rec">{t('common.current')}</span>}
+          <span className="local-tip-wrap" ref={tipRef} onMouseEnter={openHover} onMouseLeave={closeHover}>
+            <button
+              type="button"
+              className={`local-tip-btn${tipOpen ? ' open' : ''}`}
+              aria-label={t('local.tipTitle')}
+              aria-expanded={tipOpen}
+              onFocus={openHover}
+              onBlur={closeHover}
+              onClick={() => setPinTip((v) => !v)}
+            >
+              <Info size={14} />
+            </button>
+            <AnimatePresence>
+              {tipOpen && (
+                <motion.div
+                  className="local-tip-pop"
+                  role="tooltip"
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -3, transition: { duration: 0.1 } }}
+                  transition={{ duration: 0.16 }}
+                >
+                  <b className="local-tip-title">{t('local.tipTitle')}</b>
+                  <ul className="local-tip-list">
+                    <li>{t('local.tipEngine')}</li>
+                    <li>{t('local.tipDisk')}</li>
+                    <li>{t('local.tipMem')}</li>
+                  </ul>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </span>
+        </div>
+        <div className="card-desc">{desc}</div>
+        <AnimatePresence>
+          {busy && (
+            <motion.div className="update-bar" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+              <motion.div
+                className="update-fill"
+                animate={{ width: `${phase === 'verifying' ? 100 : Math.max(2, local?.percent ?? 0)}%` }}
+                transition={{ type: 'spring', stiffness: 120, damping: 24 }}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+        {errMsg && (
+          <div className="note err" role="alert">
+            {errMsg}
+          </div>
+        )}
+        {!busy && !engineMissing && (
+          <div className="local-actions">
+            {!ready ? (
+              <>
+                {phase === 'error' && (
+                  <button type="button" className="link" onClick={() => void startDownload()}>
+                    {t('local.retry')}
+                  </button>
+                )}
+                <button type="button" className="link" onClick={() => void onImport()}>
+                  {t('local.import')}
+                </button>
+              </>
+            ) : (
+              <>
+                {local?.loaded && (
+                  <button type="button" className="link" onClick={() => void onUnload()}>
+                    {t('local.unload')}
+                  </button>
+                )}
+                <button type="button" className="link danger" onClick={() => void onDelete()}>
+                  {t('local.delete')}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="card-ctl">
+        {busy ? (
+          <button type="button" className="btn" disabled={phase === 'verifying'} onClick={() => window.lens.localCancel()}>
+            <Loader2 size={15} className="spin" /> {t('common.cancel')}
+          </button>
+        ) : (
+          <Toggle on={active} onChange={(v) => void onToggle(v)} />
+        )}
+      </div>
+    </div>
+  )
+}
+
 /** 用 ChatGPT 账号登录（Plus / Pro 会员额度） */
 function ChatGPTCard({ s, update }: { s: S; update: Upd }) {
   const { t } = useI18n()
   const conf = s.providers.chatgpt
   const expired = !!conf?.key && !!conf.expired
   const signedIn = !!conf?.key && !expired
-  const current = s.provider === 'chatgpt'
+  const current = !s.localTranslate && s.provider === 'chatgpt'
   const who = conf?.label || t('chatgpt.account')
   const [state, setState] = useState<{ busy: boolean; msg?: string }>({ busy: false })
 
@@ -488,7 +770,7 @@ function ChatGPTCard({ s, update }: { s: S; update: Upd }) {
       {signedIn ? (
         <div className="row-gap">
           {!current && (
-            <button className="btn" onClick={() => void update({ provider: 'chatgpt' })}>
+            <button className="btn" onClick={() => void update({ localTranslate: false, provider: 'chatgpt' })}>
               {t('chatgpt.use')}
             </button>
           )}
@@ -552,7 +834,7 @@ function KeyCard({ s, update }: { s: S; update: Upd }) {
 
   const save = async (id: ProviderId, by?: MsgKey) => {
     const baseUrl = id === 'custom' ? base.trim() : ''
-    try { await update({ provider: id, providers: { [id]: { key: key.trim(), baseUrl } } }) }
+    try { await update({ localTranslate: false, provider: id, providers: { [id]: { key: key.trim(), baseUrl } } }) }
     catch (error) {
       if (!isMac) throw error
       setResult({ kind: 'err', text: i.lang.startsWith('zh') ? '未能保存 Key，请检查本机存储空间与配置目录的写入权限。' : 'Could not save the key. Check disk space and access to the app’s settings folder.' })
@@ -726,12 +1008,16 @@ function KeyCard({ s, update }: { s: S; update: Upd }) {
 function SavedServices({ s, update }: { s: S; update: Upd }) {
   const i = useI18n()
   const saved = PROVIDERS.filter((p) => s.providers[p.id]?.key)
-  if (saved.length < 2) return null
+  if (saved.length < 2 && !(s.localTranslate && saved.length >= 1)) return null
   return (
     <div className="saved">
       <span className="saved-label">{i.t('saved.label')}</span>
       {saved.map((p) => (
-        <button key={p.id} className={`saved-chip${p.id === s.provider ? ' on' : ''}`} onClick={() => void update({ provider: p.id })}>
+        <button
+          key={p.id}
+          className={`saved-chip${!s.localTranslate && p.id === s.provider ? ' on' : ''}`}
+          onClick={() => void update({ localTranslate: false, provider: p.id })}
+        >
           <span className="prov-mark sm" style={{ background: p.color }}>
             {p.id === 'custom' ? <SlidersHorizontal size={11} /> : i.provider(p.id).slice(0, 1)}
           </span>
@@ -1002,7 +1288,6 @@ function GeneralPage({ s, update }: { s: S; update: Upd }) {
   return (
     <>
       <h2>{t('gen.title')}</h2>
-      <OfflineSurvey dismissed={s.offlineSurveyDismissed} />
       <Card title={t('gen.hotkey')} desc={t('gen.hotkeyDesc', { key: acceleratorLabel(s.hotkey, isMac ? 'darwin' : 'win32', lang) })} icon={<Keyboard size={18} />}>
         <HotkeyInput value={s.hotkey} />
       </Card>

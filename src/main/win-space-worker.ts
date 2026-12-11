@@ -57,6 +57,8 @@ const callback = koffi.register((code: number, message: number, data: unknown) =
   if (!mode && !capture) return next(null, code, message, data)
   const up = message === 0x0101 || message === 0x0105
   if (up && consumed === 'shortcut' && (key === 0x5b || key === 0x5c) && !down(key === 0x5b ? 0x5c : 0x5b) && capture) holdForScroll(capture)
+  // 按住空格同时按翻页键 / 方向键时，Windows 硬件重复会被后按的键接管而不再发 0x20，据此续期避免翻页中途误释放
+  if (!up && consumed === 'scroll' && key >= 0x21 && key <= 0x28) lastSpace = Date.now()
   if (key === 0x20) {
     // Held keys repeat; a long gap means a missed release, not an endless hold.
     if (consumed && !up && Date.now() - lastSpace > 1200) release()

@@ -101,3 +101,260 @@ test('LiveCache preserves multi-scope LRU entries across target switches, guards
   assert.deepEqual(partial.lang, { code: 'en', name: '英语', chat: true })
   assert.deepEqual(partial.rest.map((l) => l.id), [12, 13])
 })
+
+import { createHash } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { build as esbuild } from 'esbuild'
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const localBundle = await esbuild({
+  absWorkingDir: repoRoot,
+  stdin: {
+    contents: `
+      export { setPlatform } from './src/core/platform.ts'
+      export { LocalHyMtEngine, cleanHyMtOutput, extractTaggedSegments, groupOcrLines, shouldKeepText } from './src/core/local-hymt.ts'
+      export { LocalModelManager, isValidGgufFile } from './src/main/local-model.ts'
+    `,
+    resolveDir: repoRoot,
+    loader: 'ts'
+  },
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  external: ['koffi', 'eld/*', 'opencc-js'],
+  write: false
+})
+const {
+  setPlatform,
+  LocalHyMtEngine,
+  cleanHyMtOutput,
+  extractTaggedSegments,
+  groupOcrLines,
+  shouldKeepText,
+  LocalModelManager,
+  isValidGgufFile
+} = await import(`data:text/javascript;base64,${Buffer.from(localBundle.outputFiles[0].text).toString('base64')}`)
+
+test('LocalHyMtEngine groups paragraph OCR lines, streams tagged batches, falls back per-block on untagged output, and runs 2-pass reply with back-translation', async () => {
+  assert.equal(shouldKeepText('2026-12-11 10:30'), true)
+  assert.equal(shouldKeepText('https://example.com/docs'), true)
+  assert.equal(shouldKeepText('Translate now'), false)
+  assert.equal(cleanHyMtOutput('<think>draft</think>译文：“你好，世界”', 'Hello, world'), '你好，世界')
+
+  const lines = [
+    { id: 1, text: 'First line of paragraph', score: 0.99, box: { x: 20, y: 10, w: 220, h: 20 } },
+    { id: 2, text: 'continues seamlessly here.', score: 0.98, box: { x: 20, y: 34, w: 210, h: 20 } },
+    { id: 3, text: '12:45', score: 0.99, box: { x: 20, y: 80, w: 50, h: 18 } },
+    { id: 4, text: 'Separate button', score: 0.97, box: { x: 20, y: 120, w: 120, h: 20 } }
+  ]
+  const grouped = groupOcrLines(lines)
+  assert.equal(grouped.length, 3)
+  assert.deepEqual(grouped[0].lineIds, [1, 2])
+  assert.equal(grouped[0].source, 'First line of paragraph continues seamlessly here.')
+  assert.equal(grouped[1].keep, true)
+  assert.deepEqual(grouped[2].lineIds, [4])
+
+  const partialTags = extractTaggedSegments('⟦1⟧ 第一段译文\n⟦2⟧ 第二段尚未结束', true)
+  assert.equal(partialTags.get(1), '第一段译文')
+  assert.equal(partialTags.has(2), false)
+  const finalTags = extractTaggedSegments('⟦1⟧ 第一段译文\n⟦2⟧ 第二段完整译文', false)
+  assert.equal(finalTags.get(2), '第二段完整译文')
+
+  const calls = []
+  const sseResponse = (chunks) => {
+    const encoder = new TextEncoder()
+    const body = new ReadableStream({
+      start(ctl) {
+        for (const text of chunks) {
+          ctl.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`))
+        }
+        ctl.enqueue(encoder.encode('data: [DONE]\n\n'))
+        ctl.close()
+      }
+    })
+    return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+  }
+
+  let mode = 'tagged'
+  setPlatform({
+    fetch: async (_url, init) => {
+      const payload = JSON.parse(String(init.body))
+      assert.equal(payload.messages.length, 1, 'Hy-MT3 must use single-turn user message without system role')
+      assert.equal(payload.messages[0].role, 'user')
+      const prompt = payload.messages[0].content
+      calls.push(prompt)
+      if (mode === 'tagged') {
+        return sseResponse(['⟦1⟧ 第一段完整中文', '\n⟦2⟧ 独立按钮'])
+      }
+      if (mode === 'untagged') {
+        if (prompt.includes('⟦1⟧')) return sseResponse(['没有标签的合并输出'])
+        return sseResponse([prompt.includes('Separate button') ? '兜底按钮译文' : '兜底段落译文'])
+      }
+      // reply mode: forward EN + back-translate ZH
+      if (prompt.includes('English')) return sseResponse(['Sounds good, ', 'see you tomorrow!'])
+      return sseResponse(['听起来不错，明天见！'])
+    }
+  })
+
+  const engine = new LocalHyMtEngine(
+    async () => ({ baseURL: 'http://127.0.0.1:18999', apiKey: 'test-token' }),
+    { detectLang: () => ({ code: 'en', name: '英语' }) }
+  )
+
+  const events1 = []
+  await engine.translate(
+    { lines, target: { code: 'zh-Hans', name: '简体中文', native: '简体中文' }, styleHint: '' },
+    (e) => events1.push(e),
+    new AbortController().signal
+  )
+  const blocks1 = events1.filter((e) => e.type === 'block').map((e) => e.block)
+  assert.equal(blocks1.length, 3)
+  assert.equal(blocks1.find((b) => b.keep)?.translation, '12:45')
+  const tr1 = blocks1.filter((b) => !b.keep)
+  assert.equal(tr1.length, 2)
+  assert.equal(tr1[0].translation, '第一段完整中文')
+  assert.equal(tr1[1].translation, '独立按钮')
+
+  // Untagged batch output triggers per-block fallback so no OCR block is ever dropped
+  mode = 'untagged'
+  const events2 = []
+  await engine.translate(
+    { lines, target: { code: 'zh-Hans', name: '简体中文', native: '简体中文' }, styleHint: '' },
+    (e) => events2.push(e),
+    new AbortController().signal
+  )
+  const tr2 = events2.filter((e) => e.type === 'block' && !e.block.keep).map((e) => e.block)
+  assert.equal(tr2.length, 2)
+  assert.equal(tr2[0].translation, '兜底段落译文')
+  assert.equal(tr2[1].translation, '兜底按钮译文')
+
+  // 2-pass reply streams forward translation + '\n⟲\n' + back-translation
+  mode = 'reply'
+  let replyOut = ''
+  await engine.reply(
+    {
+      text: '好的，明天见！',
+      to: { code: 'en', name: '英语', native: 'English' },
+      from: { code: 'zh-Hans', name: '简体中文', native: '简体中文' },
+      tone: 'casual',
+      context: 'Are we still meeting tomorrow?'
+    },
+    (d) => { replyOut += d },
+    new AbortController().signal
+  )
+  assert.equal(replyOut, 'Sounds good, see you tomorrow!\n⟲\n听起来不错，明天见！')
+})
+
+test('LocalModelManager supports HTTP Range resume + SHA-256 check, GPU-to-CPU (-ngl 0) fallback, and idle auto-unload', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lava-local-test-'))
+  try {
+    const resDir = join(dir, 'resources')
+    const llamaDir = join(resDir, 'llama')
+    const userDir = join(dir, 'user')
+    const binName = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server'
+    writeFileSync(join(dir, 'bad.gguf'), Buffer.from('NOT_GGUF'))
+    assert.equal(isValidGgufFile(join(dir, 'bad.gguf')), false)
+
+    // Create a valid synthetic GGUF v3 payload (>= 1024 bytes with exact expectedBytes override)
+    const ggufPayload = Buffer.alloc(4096, 0x2a)
+    ggufPayload.write('GGUF', 0, 'ascii')
+    ggufPayload.writeUInt32LE(3, 4)
+    const sha = createHash('sha256').update(ggufPayload).digest('hex')
+
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(llamaDir, { recursive: true })
+    mkdirSync(join(userDir, 'models'), { recursive: true })
+    writeFileSync(join(llamaDir, binName), '#!/bin/sh\n')
+
+    // Pre-seed first 1024 bytes in .part to verify Range: bytes=1024- resume
+    const partPath = join(userDir, 'models', 'Hy-MT3-1.8B-Q4_K_M.gguf.part')
+    writeFileSync(partPath, ggufPayload.subarray(0, 1024))
+
+    let sawRangeHeader = ''
+    let healthOk = false
+    const spawnedArgs = []
+
+    const mgr = new LocalModelManager({
+      userDataDir: () => userDir,
+      resourcesDir: () => resDir,
+      customModelPath: () => '',
+      urls: ['https://primary.invalid/model.gguf', 'https://mirror.example/model.gguf'],
+      expectedBytes: ggufPayload.length,
+      expectedSha256: sha,
+      idleUnloadMs: 40,
+      fetchFn: async (url, init) => {
+        const u = String(url)
+        if (u.includes('primary.invalid')) {
+          return new Response('upstream error', { status: 502 })
+        }
+        if (u.includes('mirror.example')) {
+          const headers = new Headers(init?.headers)
+          sawRangeHeader = headers.get('Range') ?? ''
+          assert.equal(sawRangeHeader, 'bytes=1024-')
+          return new Response(ggufPayload.subarray(1024), {
+            status: 206,
+            headers: {
+              'Content-Length': String(ggufPayload.length - 1024),
+              'Content-Range': `bytes 1024-${ggufPayload.length - 1}/${ggufPayload.length}`
+            }
+          })
+        }
+        if (u.endsWith('/health')) {
+          return new Response(JSON.stringify({ status: healthOk ? 'ok' : 'loading' }), { status: healthOk ? 200 : 503 })
+        }
+        throw new Error(`Unexpected URL: ${u}`)
+      },
+      spawnFn: (_cmd, args) => {
+        spawnedArgs.push(args)
+        const child = new EventEmitter()
+        child.pid = 42424
+        child.stderr = new EventEmitter()
+        child.stdout = new EventEmitter()
+        child.killed = false
+        child.kill = () => {
+          child.killed = true
+          setImmediate(() => child.emit('exit', 0, 'SIGTERM'))
+          return true
+        }
+        if (!args.includes('-ngl')) {
+          // Simulate first GPU launch failing (e.g. broken Vulkan driver) -> must auto-fallback to -ngl 0 CPU!
+          setImmediate(() => {
+            child.stderr.emit('data', Buffer.from('ggml_vulkan: device initialization failed'))
+            child.emit('exit', 1, null)
+          })
+        } else {
+          healthOk = true
+        }
+        return child
+      }
+    })
+
+    assert.equal(mgr.state().engineReady, true)
+    assert.equal(mgr.state().ready, false)
+
+    const dl = await mgr.download()
+    assert.equal(dl.ok, true)
+    assert.equal(sawRangeHeader, 'bytes=1024-')
+    assert.equal(mgr.state().ready, true)
+
+    const ep = await mgr.ensureServer(new AbortController().signal)
+    assert.match(ep.baseURL, /^http:\/\/127\.0\.0\.1:\d+$/)
+    assert.equal(spawnedArgs.length, 2, 'must retry with CPU fallback after GPU failure')
+    assert.ok(spawnedArgs[1].includes('-ngl') && spawnedArgs[1].includes('0'))
+    assert.equal(mgr.state().loaded, true)
+
+    // Wait past 40ms idleUnloadMs -> server automatically unloads and frees memory
+    await new Promise((r) => setTimeout(r, 90))
+    assert.equal(mgr.state().loaded, false)
+
+    mgr.deleteModel()
+    assert.equal(mgr.state().ready, false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+

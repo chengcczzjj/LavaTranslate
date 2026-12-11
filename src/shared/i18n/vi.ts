@@ -383,7 +383,30 @@ const vi: Messages = {
   'pin.top': 'Luôn ở trên cùng',
   'pin.close': 'Đóng (Esc / nhấp chuột phải)',
   'pin.collapseHint': 'Nhấp đúp để thu nhỏ · Nhấp chuột phải để đóng',
-  'pin.expandHint': 'Nhấp đúp để khôi phục kích thước · Nhấp chuột phải để đóng'
+  'pin.expandHint': 'Nhấp đúp để khôi phục kích thước · Nhấp chuột phải để đóng',
+
+  'local.title': 'Bật dịch cục bộ',
+  'local.tag': 'Hy-MT3 · Ngoại tuyến',
+  'local.where': 'Cục bộ ngoại tuyến',
+  'local.descNew': 'Dịch trực tiếp trên máy bằng Tencent Hunyuan Hy-MT3-1.8B không cần mạng hay API key. Lần đầu bật cần tải mô hình ~1.26 GB.',
+  'local.descReady': 'Mô hình đã sẵn sàng ({size}). Bật công tắc để dịch ngoại tuyến trên thiết bị này.',
+  'local.descActiveLoaded': 'Hy-MT3-1.8B đang chạy · Tự động giải phóng VRAM sau 5 phút nghỉ',
+  'local.descActiveIdle': 'Đã bật Hy-MT3-1.8B · Đang chờ (0 MB VRAM/RAM phụ thêm)',
+  'local.downloading': 'Đang tải mô hình {p}% · {done} / {total}{speed}',
+  'local.verifying': 'Đang kiểm tra tính toàn vẹn mô hình (SHA-256)…',
+  'local.needDownload': 'Chưa tải mô hình ngoại tuyến cục bộ (~1.26 GB)',
+  'local.statusDownloading': 'Đang tải mô hình cục bộ ({p}%)…',
+  'local.noEngine': 'Không tìm thấy bộ suy luận cục bộ tích hợp. Vui lòng cài đặt lại ứng dụng.',
+  'local.unload': 'Giải phóng VRAM',
+  'local.delete': 'Xóa mô hình',
+  'local.import': 'Nhập mô hình có sẵn',
+  'local.importTitle': 'Chọn tệp mô hình GGUF cục bộ',
+  'local.importInvalid': 'Tệp đã chọn không phải là mô hình GGUF hợp lệ.',
+  'local.retry': 'Tải lại',
+  'local.tipTitle': 'Dịch cục bộ · Tài nguyên & Dung lượng',
+  'local.tipEngine': 'Bộ suy luận: Đã tích hợp sẵn (~12 MB), không cần cài thêm driver hay môi trường.',
+  'local.tipDisk': 'Tải thêm: Tải một lần tệp mô hình 1.26 GB, hỗ trợ tải tiếp khi đứt mạng, có thể xóa bất cứ lúc nào.',
+  'local.tipMem': 'Bộ nhớ: Chiếm ~1.4–1.6 GB VRAM/RAM khi đang dịch và tự giải phóng về 0 MB sau 5 phút không dùng.'
 }
 
 export default vi

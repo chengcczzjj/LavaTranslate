@@ -383,7 +383,30 @@ const de: Messages = {
   'pin.top': 'Immer im Vordergrund',
   'pin.close': 'Schließen (Esc / Rechtsklick)',
   'pin.collapseHint': 'Doppelklick zum Verkleinern · Rechtsklick zum Schließen',
-  'pin.expandHint': 'Doppelklick für ursprüngliche Größe · Rechtsklick zum Schließen'
+  'pin.expandHint': 'Doppelklick für ursprüngliche Größe · Rechtsklick zum Schließen',
+
+  'local.title': 'Lokale Übersetzung aktivieren',
+  'local.tag': 'Hy-MT3 · Offline',
+  'local.where': 'Lokal offline',
+  'local.descNew': 'Auf dem Gerät mit Tencent Hunyuan Hy-MT3-1.8B ohne Internet oder API-Key übersetzen. Einmaliger Download von ca. 1.26 GB.',
+  'local.descReady': 'Modell bereit ({size}). Schalter aktivieren, um offline zu übersetzen.',
+  'local.descActiveLoaded': 'Hy-MT3-1.8B geladen · Gibt VRAM nach 5 Min. Leerlauf frei',
+  'local.descActiveIdle': 'Hy-MT3-1.8B aktiv · Standby (0 MB zusätzlicher Speicher)',
+  'local.downloading': 'Modell wird geladen {p}% · {done} / {total}{speed}',
+  'local.verifying': 'Modellprüfsumme wird geprüft (SHA-256)…',
+  'local.needDownload': 'Lokales Modell noch nicht heruntergeladen (~1.26 GB)',
+  'local.statusDownloading': 'Lokales Modell wird geladen ({p}%)…',
+  'local.noEngine': 'Integrierte lokale Engine nicht gefunden. Bitte App neu installieren.',
+  'local.unload': 'VRAM freigeben',
+  'local.delete': 'Modell löschen',
+  'local.import': 'Modell importieren',
+  'local.importTitle': 'Lokale GGUF-Modelldatei wählen',
+  'local.importInvalid': 'Die gewählte Datei ist kein gültiges GGUF-Modell.',
+  'local.retry': 'Erneut versuchen',
+  'local.tipTitle': 'Lokale Übersetzung · Ressourcen & Speicher',
+  'local.tipEngine': 'Engine: In der App enthalten (~12 MB), keine Treiberinstallation nötig.',
+  'local.tipDisk': 'Download: Einmalig 1.26 GB mit Fortsetzung; jederzeit löschbar.',
+  'local.tipMem': 'Speicher: ~1.4–1.6 GB VRAM/RAM beim Übersetzen, nach 5 Min. Leerlauf automatisch 0 MB.'
 }
 
 export default de

@@ -129,6 +129,37 @@ export function cropRgba(src: Buffer | Uint8Array, srcW: number, r: Rect): Uint8
   return out
 }
 
+/** 比对两帧同尺寸整屏 RGBA 截图在物理像素区域 r 内是否一致（容忍闪烁光标等零星像素差异） */
+export function sameRegionRgba(
+  a: Uint8Array,
+  b: Uint8Array,
+  width: number,
+  height: number,
+  r: Rect,
+  limit = 40
+): boolean {
+  if (width <= 0 || height <= 0) return false
+  if (a.length !== width * height * 4 || b.length !== a.length) return false
+  const x0 = Math.max(0, Math.min(width - 1, Math.round(r.x)))
+  const y0 = Math.max(0, Math.min(height - 1, Math.round(r.y)))
+  const x1 = Math.max(x0 + 1, Math.min(width, Math.round(r.x + r.w)))
+  const y1 = Math.max(y0 + 1, Math.min(height, Math.round(r.y + r.h)))
+  let diff = 0
+  for (let y = y0; y < y1; y++) {
+    let i = (y * width + x0) * 4
+    const end = (y * width + x1) * 4
+    for (; i < end; i += 4) {
+      if (
+        Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 48 &&
+        ++diff > limit
+      ) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
 /** RGBA → BGRA（Electron nativeImage 需要 BGRA；32 位字交换加速 3~4 倍） */
 export function rgbaToBgra(src: Uint8Array): Buffer {
   const out = Buffer.allocUnsafe(src.length)

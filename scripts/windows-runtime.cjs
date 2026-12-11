@@ -96,7 +96,12 @@ async function afterPack(context) {
   if (!nativeDirs.length) throw new Error('Packaged ONNX Runtime x64 binding is missing; refusing to build the installer.')
   // Node uses an altered DLL search path when loading .node files. The EXE
   // directory alone is insufficient: ORT's dependencies must also sit by its DLL.
-  for (const destination of [context.appOutDir, ...nativeDirs]) {
+  // Bundled llama-server.exe in resources/llama also receives app-local VC++ DLLs.
+  const llamaDir = join(context.appOutDir, 'resources/llama')
+  const destinations = existsSync(join(llamaDir, 'llama-server.exe'))
+    ? [context.appOutDir, llamaDir, ...nativeDirs]
+    : [context.appOutDir, ...nativeDirs]
+  for (const destination of destinations) {
     for (const name of Object.keys(manifest.files)) copyFileSync(join(source, name), join(destination, name))
     verifyRuntime(destination)
   }
