@@ -33,6 +33,10 @@ async function probe(root) {
       console.log(`[package] ${name}: CPU inference OK`)
     } finally { await session.release() }
   }
+  const llamaExe = join(root, 'resources/llama/llama-server.exe')
+  const llamaRes = spawnSync(llamaExe, ['--version'], { cwd: join(root, 'resources/llama'), encoding: 'utf8', timeout: 15_000, windowsHide: true })
+  assert.equal(llamaRes.status, 0, `llama-server.exe --version failed: ${llamaRes.stderr || llamaRes.error}`)
+  console.log(`[package] llama-server.exe OK: ${(llamaRes.stdout || llamaRes.stderr).trim().split('\n')[0]}`)
   console.log('[package] Native modules and app-local VC++ runtime OK')
 }
 

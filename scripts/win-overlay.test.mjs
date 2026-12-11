@@ -182,7 +182,8 @@ function overlayHarness(opts = {}) {
     getAllDisplays: () => displays,
     getPrimaryDisplay: () => displays[0],
     getCursorScreenPoint: () => ({ x: 100, y: 100 }),
-    getDisplayNearestPoint: () => displays[0]
+    getDisplayNearestPoint: () => displays[0],
+    dipToScreenPoint: (pt) => pt
   })
   const events = []
   const errors = []
@@ -240,8 +241,9 @@ function overlayHarness(opts = {}) {
   }
   const winSpaceCalls = []
   let onHotkeyPress = noop
+  let winSpaceInst = null
   class FakeWinSpace {
-    constructor() { this.scrollHeld = false }
+    constructor() { this.scrollHeld = false; winSpaceInst = this }
     async start(onPress, _onScroll, onExpired) { onHotkeyPress = onPress; this.onExpired = onExpired; return true }
     async setMode(mode) { winSpaceCalls.push(['mode', mode]); return true }
     async setCaptureSpace(on, lease) {
@@ -255,10 +257,14 @@ function overlayHarness(opts = {}) {
   const nativeVisible = new Set()
   let currentFg = opts.initialForeground ?? 999
   let ocrCalls = 0
+  const { sameRegionRgba } = loadTs('src/main/capture.ts', {
+    electron: { screen },
+    './capture-geometry': loadTs('src/main/capture-geometry.ts')
+  })
   const defaultCaptureAll = async () => displays.map((display) => ({
     display, width: 1920, height: 1080, scale: 1, rgba: Buffer.alloc(4), windows: []
   }))
-  const captureAll = opts.captureAll ? () => opts.captureAll(displays) : defaultCaptureAll
+  const captureAll = opts.captureAll ? (...args) => opts.captureAll(displays, ...args) : defaultCaptureAll
   const mod = loadTs('src/main/index.ts', {
     electron: {
       app, ipcMain: ipc, powerMonitor, screen,
@@ -274,7 +280,7 @@ function overlayHarness(opts = {}) {
       clipboard: {}, ClipboardItem: class {}, dialog: { showSaveDialog: opts.showSaveDialog ?? (async () => ({ canceled: true })) }, shell: {}
     },
     '../shared/types': { LANGUAGES: [{ code: 'zh-Hans', name: '简体中文', native: '简体中文' }], providerInfo: () => ({ id: 'gemini', api: 'chat' }) },
-    './capture': { captureAll, cropRgba: () => Buffer.alloc(4), rgbaToBgra: noop },
+    './capture': { captureAll, cropRgba: () => Buffer.alloc(4), rgbaToBgra: noop, sameRegionRgba },
     './credentials': { chatgptSession: () => null, findOpenAISources: () => [], resolveProvider: () => null },
     '../core/detect': { detectProvider: noop },
     '../core/lang': { langFor: noop },
@@ -315,6 +321,7 @@ function overlayHarness(opts = {}) {
     '../shared/quick': loadTs('src/shared/quick.ts'),
     '../shared/mac-update': { macUpdateText: () => '' },
     './win-space': { WinSpaceHotkey: FakeWinSpace },
+    './local-model': { LocalModelManager: class { state() { return { engineReady: true, ready: false, loaded: false, totalBytes: 1348432160, downloadedBytes: 0, percent: 0, speedBytesPerSec: 0, phase: 'idle' } } createEngine() { return null } unload() {} dispose() {} } },
     '../core/translator': { OpenAIEngine: class {}, TranslateError: Error },
     './chatgpt': { cancelSignIn: noop, listPlanModels: noop, refresh: noop, SignInExpired: Error, signIn: noop },
     './devtest': { fakeModelServer: noop, FixtureEngine: class {}, MockEngine: class {}, runAutotest: noop, runEngineTest: noop, runI18nShots: noop, runPassTest: noop, runReview: noop, runSignInTest: noop },
@@ -323,6 +330,7 @@ function overlayHarness(opts = {}) {
   return {
     mod, ipc, handlers, app, powerMonitor, createdWindows, events, errors, winapiCalls, winSpaceCalls,
     nativeVisible,
+    setSpaceHeld: (held) => { if (winSpaceInst) winSpaceInst.scrollHeld = held },
     setForeground: (hwnd) => { currentFg = hwnd },
     getForeground: () => currentFg,
     getOcrCalls: () => ocrCalls,
@@ -915,5 +923,72 @@ test('quick window cannot pop above active screenshot capture, non-hotkey captur
   assert.equal(h.events.some(([k, , flag]) => k === 'aot' && flag === true), false)
   assert.equal(h.winapiCalls.some(([k]) => k === 'promote'), false)
 })
+
+test('Space passthrough page-turn truly hides visible overlays before recapture and retries when the first post-release frame has not flipped yet', async () => {
+  const W = 64, H = 64
+  const makeRgba = (fill) => {
+    const buf = Buffer.alloc(W * H * 4)
+    for (let i = 0; i < buf.length; i += 4) {
+      buf[i] = fill; buf[i + 1] = fill; buf[i + 2] = fill; buf[i + 3] = 255
+    }
+    return buf
+  }
+  const page1 = makeRgba(30)
+  const page2 = makeRgba(210)
+  let captureCount = 0
+  let overlaysHiddenAtRecapture = false
+
+  let h
+  h = overlayHarness({
+    captureAll: async (displays) => {
+      captureCount++
+      if (captureCount >= 2) {
+        const [w1, w2] = h.createdWindows
+        overlaysHiddenAtRecapture = !w1.visible && !w2.visible && !h.nativeVisible.has(w1.id)
+      }
+      // 1st capture: initial page1; 2nd capture (+60ms after releasing Space): still page1 (app rendering page turn);
+      // 3rd capture (+180ms settle check): flipped to page2!
+      const rgba = captureCount <= 2 ? Buffer.from(page1) : Buffer.from(page2)
+      return displays.map((display) => ({
+        display, width: W, height: H, scale: 1, rgba, windows: [{ x: 0, y: 0, w: W, h: H }]
+      }))
+    }
+  })
+  await h.mod.startup
+  const [w1, w2] = h.createdWindows
+  h.ipc.emit('overlay:ready', { sender: w1.webContents })
+  h.ipc.emit('overlay:ready', { sender: w2.webContents })
+
+  h.ipc.emit('capture:start')
+  await flush()
+  await flush()
+  h.ipc.emit('overlay:frame-ready', { sender: w1.webContents })
+  h.ipc.emit('overlay:frame-ready', { sender: w2.webContents })
+  h.ipc.emit('overlay:visible', { sender: w1.webContents })
+  h.ipc.emit('overlay:visible', { sender: w2.webContents })
+  h.nativeVisible.add(w1.id)
+  assert.equal(w1.visible, true)
+  assert.equal(captureCount, 1)
+
+  // Hold Space -> enter passthrough on selected crop region, then release Space
+  const crop = { x: 8, y: 8, w: 32, h: 32 }
+  h.setSpaceHeld(true)
+  h.ipc.emit('overlay:passthrough', { sender: w1.webContents }, crop)
+  await flush()
+  assert.ok(w1.sent.some(([c]) => c === 'overlay:passing'))
+
+  w1.sent.length = 0
+  h.setSpaceHeld(false)
+  await new Promise((r) => setTimeout(r, 260))
+  await flush()
+
+  assert.equal(overlaysHiddenAtRecapture, true, 'overlays must be hidden before recapture so stale overlay pixels cannot be recaptured')
+  assert.equal(captureCount, 3, 'must perform settle recapture when +60ms frame still shows page 1')
+  const frames = w1.sent.filter(([c]) => c === 'overlay:frame').map(([, payload]) => payload)
+  assert.equal(frames.length, 1)
+  assert.equal(frames[0].refresh, true)
+  assert.equal(frames[0].pixels[0], 210, 'delivered frame must contain updated page 2 pixels, not stuck page 1 pixels')
+})
+
 
 

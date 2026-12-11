@@ -111,8 +111,6 @@ export function Overlay() {
 
   /** 每来一帧截图加一，并排面板据此重画 */
   const [frameNo, setFrameNo] = useState(0)
-  /** 按住空格操作完回来后，要在新截图上重新翻译的选区 */
-  const resume = useRef<Rect | null>(null)
   const scrollSelection = useRef<Rect | null>(null)
   const [passing, setPassing] = useState(false)
   /** 有选区时按住 Alt：显示原文，翻译暂停 */
@@ -132,8 +130,8 @@ export function Overlay() {
   /** 原文 / 译文每切换一次加一：选区上扫过一道光 */
   const [sweepN, setSweepN] = useState(0)
   /** 帧与指针回调只注册一次，靠它读当前状态 */
-  const live = useRef({ stage, sel, snap, meta, vw, vh, adjusting, qArea })
-  live.current = { stage, sel, snap, meta, vw, vh, adjusting, qArea }
+  const live = useRef({ stage, sel, snap, meta, vw, vh, adjusting, qArea, phase, blocksCount: blocks.length, recognized })
+  live.current = { stage, sel, snap, meta, vw, vh, adjusting, qArea, phase, blocksCount: blocks.length, recognized }
 
   const scale = meta?.scale ?? window.devicePixelRatio
 
@@ -197,9 +195,52 @@ export function Overlay() {
     }
   }, [])
 
+  const beginTranslate = useCallback(
+    (
+      rect: Rect,
+      frameMeta: FrameMeta,
+      defaultTarget: string,
+      opts: { reuseOcr?: boolean; lang?: string; manual?: boolean } = {}
+    ) => {
+      const id = ++reqId.current
+      const s = frameMeta.scale
+      const phys = {
+        x: Math.round(rect.x * s),
+        y: Math.round(rect.y * s),
+        w: Math.round(rect.w * s),
+        h: Math.round(rect.h * s)
+      }
+      selPhys.current = phys
+      // 按着 Alt 时重新开始翻译（换语言、重试）：仍然暂停，丢掉旧请求攒下的结果
+      if (held.current) held.current = []
+      clearPendingBlocks()
+      setPhase('ocr')
+      setBlocks([])
+      if (!opts.reuseOcr) setColors({})
+      setError(null)
+      setRecognized(null)
+      setLang(null)
+      setHoverKey(null)
+      setTipKey(null)
+      if (!opts.reuseOcr) {
+        setLines([])
+      }
+      window.lens.translate({
+        requestId: id,
+        displayId: frameMeta.displayId,
+        rect: phys,
+        targetLang: opts.lang ?? defaultTarget,
+        reuseOcr: !!opts.reuseOcr,
+        manual: opts.manual
+      })
+    },
+    [clearPendingBlocks]
+  )
+
   // ------------------------------------------------------------ 帧
   const reset = useCallback(() => {
     reqId.current++
+    window.lens.cancel()
     drag.current = null
     clearPendingBlocks()
     cancelSelRaf()
@@ -228,7 +269,6 @@ export function Overlay() {
     replyDraft.current = ''
     replyPick.current = null
     replyDismissed.current = false
-    resume.current = null
     scrollSelection.current = null
     setPassing(false)
     held.current = null
@@ -283,11 +323,12 @@ export function Overlay() {
     window.addEventListener('resize', syncViewport)
     const offFrame = window.lens.onFrame((f: CaptureFrame) => {
       cancelReveal()
-      // 按住空格操作完软件回来：这块屏上原来的选区留着；选区里的画面没变，译文也原样保留
+      // 按住空格操作完软件回来：这块屏上原来的选区留着；仅当上一轮已完成且选区里的画面确实没变时，译文才原样保留
       const prev = live.current
       const keep = f.refresh && !f.quick && prev.meta?.width === f.width && prev.meta.height === f.height && prev.meta.scale === f.scale
         ? (prev.stage === 'selected' ? prev.sel : scrollSelection.current) : null
-      const same = prev.stage === 'selected' && !!keep && !!prevSelCrop.current && sameCropRegion(prevSelCrop.current, f.pixels, f.width, f.height)
+      const prevCompleted = prev.phase === 'done' && !prev.adjusting && (prev.blocksCount > 0 || prev.recognized !== null)
+      const same = prev.stage === 'selected' && prevCompleted && !!keep && !!prevSelCrop.current && sameCropRegion(prevSelCrop.current, f.pixels, f.width, f.height)
       prevSelCrop.current = null
       scrollSelection.current = null
       setPassing(false)
@@ -309,8 +350,10 @@ export function Overlay() {
           c.height = 1
         }
       }
+      const nextMeta: FrameMeta = { displayId: f.displayId, width: f.width, height: f.height, scale: f.scale, windows: f.windows }
+      live.current.meta = nextMeta
       setFrameNo((n) => n + 1)
-      setMeta({ displayId: f.displayId, width: f.width, height: f.height, scale: f.scale, windows: f.windows })
+      setMeta(nextMeta)
       setWorkArea(f.workArea ?? null)
       setTarget(f.targetLang)
       setAutoTranslate(f.autoTranslate)
@@ -335,7 +378,7 @@ export function Overlay() {
           replyDraft.current = draft
           setSel(keep)
           setStage('selected')
-          resume.current = keep
+          beginTranslate(keep, nextMeta, f.targetLang)
         }
         scheduleFrameReady()
         return
@@ -445,40 +488,18 @@ export function Overlay() {
       offPassing()
       offReset()
     }
-  }, [reset, endAlt, clearPendingBlocks, cancelSelRaf])
+  }, [reset, endAlt, clearPendingBlocks, cancelSelRaf, beginTranslate])
 
   useEffect(() => window.lens.onSettings((s) => setAutoTranslate(s.autoTranslate)), [])
 
   // ------------------------------------------------------------ 翻译
   const startTranslate = useCallback(
     (rect: Rect, opts: { reuseOcr?: boolean; lang?: string; manual?: boolean } = {}) => {
-      if (!meta) return
-      const id = ++reqId.current
-      const s = meta.scale
-      const phys = {
-        x: Math.round(rect.x * s),
-        y: Math.round(rect.y * s),
-        w: Math.round(rect.w * s),
-        h: Math.round(rect.h * s)
-      }
-      selPhys.current = phys
-      // 按着 Alt 时重新开始翻译（换语言、重试）：仍然暂停，丢掉旧请求攒下的结果
-      if (held.current) held.current = []
-      clearPendingBlocks()
-      setPhase('ocr')
-      setBlocks([])
-      if (!opts.reuseOcr) setColors({})
-      setError(null)
-      setRecognized(null)
-      setLang(null)
-      setHoverKey(null)
-      setTipKey(null)
-      if (!opts.reuseOcr) {
-        setLines([])
-      }
-      window.lens.translate({ requestId: id, displayId: meta.displayId, rect: phys, targetLang: opts.lang ?? target, reuseOcr: !!opts.reuseOcr, manual: opts.manual })
+      const m = live.current.meta ?? meta
+      if (!m) return
+      beginTranslate(rect, m, target, opts)
     },
-    [meta, target, clearPendingBlocks]
+    [meta, target, beginTranslate]
   )
 
   applyRef.current = (event: TranslateEvent) => {
@@ -486,26 +507,27 @@ export function Overlay() {
       case 'ocr': {
         // OCR 一出来就按选区所在的横向条带临时取样颜色，取完即释放，避免常驻整屏像素数组
         const c = canvas.current
-        if (c && meta && event.lines.length > 0) {
+        const m = live.current.meta ?? meta
+        if (c && m && event.lines.length > 0) {
           const o = selPhys.current
           const bandY = Math.max(0, Math.floor(o.y) - 4)
-          const bandBottom = Math.min(meta.height, Math.ceil(o.y + o.h) + 4)
+          const bandBottom = Math.min(m.height, Math.ceil(o.y + o.h) + 4)
           const bandH = bandBottom - bandY
           const ctx = bandH > 0 && o.w > 0 ? c.getContext('2d') : null
           if (ctx) {
-            const raw = ctx.getImageData(0, bandY, meta.width, bandH).data
+            const raw = ctx.getImageData(0, bandY, m.width, bandH).data
             const bandPx = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
             const cs: Record<number, BlockColors> = {}
             for (const l of event.lines) {
               cs[l.id] = sampleColors(
                 bandPx,
-                meta.width,
+                m.width,
                 bandH,
                 { x: l.box.x + o.x, y: l.box.y + o.y - bandY, w: l.box.w, h: l.box.h },
                 l.box.h
               )
             }
-            sampleTextRegions(bandPx, meta.width, bandH, { x: o.x, y: o.y - bandY, w: o.w, h: o.h }, event.lines, cs)
+            sampleTextRegions(bandPx, m.width, bandH, { x: o.x, y: o.y - bandY, w: o.w, h: o.h }, event.lines, cs)
             setColors(cs)
           }
         }
@@ -547,14 +569,6 @@ export function Overlay() {
       else applyRef.current(event)
     })
   }, [])
-
-  // 按住空格回来、选区里的画面变了：在新截图上重新翻译同一块
-  useEffect(() => {
-    const r = resume.current
-    if (!r || !meta) return
-    resume.current = null
-    startTranslate(r)
-  }, [meta, startTranslate])
 
   const covered = useMemo(() => new Set(blocks.flatMap((b) => b.lineIds)), [blocks])
   const pending = useMemo(

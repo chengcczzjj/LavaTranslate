@@ -1,36 +1,87 @@
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { DEFAULT_SETTINGS, type Settings as S } from '../src/shared/types'
+import { DEFAULT_SETTINGS, type LocalModelState, type Settings as S, type SettingsPatch } from '../src/shared/types'
 import { acceleratorLabel } from '../src/shared/hotkeys'
 
 export async function checkSettingsHotkey(platform: 'Win32' | 'MacIntel') {
   Object.defineProperty(navigator, 'platform', { value: platform, configurable: true })
   let saved: S = structuredClone(DEFAULT_SETTINGS)
   saved.hotkey = platform === 'MacIntel' ? 'Alt+Space' : 'Super+Space'
+  let localSt: LocalModelState = {
+    engineReady: true,
+    ready: false,
+    loaded: false,
+    totalBytes: 1348432160,
+    downloadedBytes: 0,
+    percent: 0,
+    speedBytesPerSec: 0,
+    phase: 'idle'
+  }
   const listeners = new Set<(s: S) => void>()
+  const localListeners = new Set<(s: LocalModelState) => void>()
   const off = () => () => {}
   let rejectNext = false
-  let surveyCalls = 0
+  let downloadCalls = 0
+  let deleteCalls = 0
   let updateOpens = 0
+  const emitSettings = () => { for (const cb of listeners) cb(saved) }
+  const emitLocal = () => { for (const cb of localListeners) cb(localSt) }
   Object.assign(window, { lens: {
     uiLang: () => 'zh-Hans', onUiLang: off,
-    getSettings: async () => saved, onSettings: (cb: (s: S) => void) => { listeners.add(cb); return () => listeners.delete(cb) },
+    getSettings: async () => saved,
+    setSettings: async (patch: SettingsPatch) => {
+      saved = {
+        ...saved,
+        ...patch,
+        providers: patch.providers
+          ? Object.fromEntries(Object.entries(saved.providers).map(([k, v]) => [k, { ...v, ...(patch.providers as Record<string, object>)[k] }])) as S['providers']
+          : saved.providers
+      }
+      emitSettings()
+      return saved
+    },
+    onSettings: (cb: (s: S) => void) => { listeners.add(cb); return () => listeners.delete(cb) },
     appInfo: async () => ({ version: 'test' }), updateState: async () => ({ state: 'ready', version: '1.4.8', next: '1.4.9', manualInstall: platform === 'MacIntel' }), onUpdate: off,
     updateInstall: () => { updateOpens++ },
-    engineStatus: async () => ({ ok: true }), ocrInfo: async () => 'CPU',
-    suspendHotkey: async () => {}, onHotkeyRecorded: off,
-    macSettingsStatus: async () => ({}),
-    openOfflineSurvey: async () => {
-      surveyCalls++
-      if (surveyCalls === 1) return { ok: false }
-      saved = { ...saved, offlineSurveyDismissed: true }
-      for (const cb of listeners) cb(saved)
+    engineStatus: async () => ({
+      provider: saved.provider,
+      ok: saved.localTranslate ? localSt.ready : true,
+      local: saved.localTranslate,
+      detail: saved.localTranslate ? '本地离线 · Hy-MT3-1.8B' : 'Ready'
+    }),
+    localState: async () => localSt,
+    onLocalState: (cb: (s: LocalModelState) => void) => { localListeners.add(cb); return () => localListeners.delete(cb) },
+    localDownload: async (autoEnable = true) => {
+      downloadCalls++
+      localSt = { ...localSt, ready: true, downloadedBytes: localSt.totalBytes, percent: 100, phase: 'idle' }
+      emitLocal()
+      if (autoEnable) {
+        saved = { ...saved, localTranslate: true }
+        emitSettings()
+      }
       return { ok: true }
     },
+    localCancel: () => {},
+    localUnload: async () => { localSt = { ...localSt, loaded: false }; emitLocal(); return localSt },
+    localDelete: async () => {
+      deleteCalls++
+      localSt = { ...localSt, ready: false, loaded: false, downloadedBytes: 0, percent: 0, phase: 'idle' }
+      saved = { ...saved, localTranslate: false, localModelPath: '' }
+      emitLocal()
+      emitSettings()
+      return localSt
+    },
+    localImport: async () => ({ ok: false, canceled: true }),
+    openaiSources: async () => [],
+    listModels: async () => ({ ok: true, models: [] }),
+    testEngine: async () => ({ ok: true, message: 'OK' }),
+    ocrInfo: async () => 'CPU',
+    suspendHotkey: async () => {}, onHotkeyRecorded: off,
+    macSettingsStatus: async () => ({}),
     setHotkey: async (hotkey: string) => {
       if (rejectNext) return { ok: false, message: 'hotkey.taken' }
       saved = { ...saved, hotkey }
-      for (const cb of listeners) cb(saved)
+      emitSettings()
       return { ok: true }
     }
   } })
@@ -51,16 +102,33 @@ export async function checkSettingsHotkey(platform: 'Win32' | 'MacIntel') {
     await wait(() => !!host.querySelector('.hero-keys'))
     const label = (acc: string) => acceleratorLabel(acc, platform === 'MacIntel' ? 'darwin' : 'win32', 'zh-Hans')
     assert(keys() === label(saved.hotkey), 'home must show saved default')
-    assert(host.querySelector('.offline-survey')?.textContent?.includes('1.13 GB'), 'survey must explain download size')
-    click('.offline-survey button')
-    await wait(() => !!host.querySelector('.offline-survey-error'))
-    assert(!saved.offlineSurveyDismissed, 'failed submission must remain retryable')
-    click('.offline-survey button')
-    await wait(() => !host.querySelector('.offline-survey'))
-    assert(saved.offlineSurveyDismissed && surveyCalls === 2, 'successful submission persists dismissal')
+    assert(host.querySelectorAll('.nav-item').length === 5, 'sidebar must keep exact 5 tabs without separate local model tab')
+    assert(!host.querySelector('.offline-survey'), 'offline survey must be removed from home')
+    assert(host.querySelector('.local-card')?.textContent?.includes('开启本地翻译'), 'home must render local translation card')
+
+    // Resource & footprint Tips popover
+    click('.local-tip-btn')
+    await wait(() => !!host.querySelector('.local-tip-pop'))
+    const tipText = host.querySelector('.local-tip-pop')?.textContent ?? ''
+    assert(tipText.includes('1.26 GB') && tipText.includes('1.4–1.6 GB') && tipText.includes('0 MB'), 'tips must explain extra download and VRAM/RAM footprint')
+    click('.local-tip-btn')
+
+    // Toggling local translation downloads model and switches Home tiles to local offline mode
+    click('.local-card .toggle')
+    await wait(() => saved.localTranslate && !!host.querySelector('.local-card.on'))
+    assert(downloadCalls === 1, 'toggling on when unready must trigger localDownload')
+    assert(host.querySelector('.tiles')?.textContent?.includes('本地离线') && host.querySelector('.tiles')?.textContent?.includes('Hy-MT3-1.8B'), 'home tiles reflect active local model')
+
+    // ServicePage also exposes the same local translation card & delete action
+    click('[data-page="engine"]')
+    await wait(() => !!host.querySelector('.local-card.on'))
+    click('.local-card .link.danger')
+    await wait(() => !saved.localTranslate && !host.querySelector('.local-card.on'))
+    assert(deleteCalls === 1, 'delete action removes local model and disables local mode')
+
     click('[data-page="general"]')
     await wait(() => !!host.querySelector('.hotkey'))
-    assert(!host.querySelector('.offline-survey'), 'survey stays hidden on the other settings page')
+    assert(!host.querySelector('.offline-survey'), 'offline survey must be absent from general page')
     click('.hotkey')
     await wait(() => !!host.querySelector('.hotkey.rec'))
     await pause()
@@ -89,8 +157,9 @@ export async function checkSettingsHotkey(platform: 'Win32' | 'MacIntel') {
     if (platform === 'MacIntel') assert(host.querySelector('.update-card')?.textContent?.includes('Finder'), 'Mac must explain the installation step')
     click('.update-card.ready button')
     assert(updateOpens === 1, 'update action must reach the main process')
-    return `${platform}: shortcut synchronization, survey retry/dismissal and update install mode`
+    return `${platform}: shortcut synchronization, local translation card/tips, and update install mode`
   } finally { root.unmount(); host.remove() }
 }
 
 Object.assign(window, { checkSettingsHotkey })
+

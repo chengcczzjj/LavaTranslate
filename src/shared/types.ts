@@ -98,6 +98,10 @@ export interface Settings {
   replyAssist: boolean
   replyTone: 'auto' | 'formal' | 'casual'
   launchAtLogin: boolean
+  /** 开启本地离线翻译（桌面端混元 Hy-MT3-1.8B） */
+  localTranslate: boolean
+  /** 用户手动导入的本地 GGUF 模型路径（为空则使用默认下载路径） */
+  localModelPath: string
   /** Offline-pack vote was acknowledged by the server. */
   offlineSurveyDismissed: boolean
   /** Separate random survey ID, unrelated to translation accounts. */
@@ -128,6 +132,8 @@ export const DEFAULT_SETTINGS: Settings = {
   replyAssist: true,
   replyTone: 'auto',
   launchAtLogin: false,
+  localTranslate: false,
+  localModelPath: '',
   offlineSurveyDismissed: false,
   offlineSurveyId: '',
   displayMode: 'overlay',
@@ -187,6 +193,28 @@ export interface EngineStatus {
   ok: boolean
   detail: string
   locked?: boolean
+  local?: boolean
+}
+
+export interface LocalModelState {
+  /** 内置 llama-server 推理引擎是否已就绪 */
+  engineReady: boolean
+  /** 模型权重文件是否已下载或导入就绪 */
+  ready: boolean
+  /** 推理进程当前是否驻留显存 / 内存 */
+  loaded: boolean
+  /** 模型总字节数 */
+  totalBytes: number
+  /** 已下载字节数 */
+  downloadedBytes: number
+  /** 0~100 */
+  percent: number
+  /** 当前下载速率（字节/秒） */
+  speedBytesPerSec: number
+  phase: 'idle' | 'downloading' | 'verifying' | 'error'
+  imported?: boolean
+  fileName?: string
+  error?: string
 }
 
 /** 截图帧：主进程 → 遮罩窗口 */

@@ -164,6 +164,7 @@ function captureHarness(permission, capture) {
     './offline-survey': { submitOfflineVote: noop }, '../shared/mac-update': { macUpdateText: noop },
     './i18n': { t: (key) => key }, '../shared/i18n': {}, '../shared/hotkeys': {}, './win-space': { WinSpaceHotkey: class {} }, './winapi': {}, './secrets': { secretLocked: () => false },
     './macos': { isMac: true, configureMacOverlay: noop, ensureScreenCapture: permission },
+    './local-model': { LocalModelManager: class { getState() { return { engineReady: true, ready: false, loaded: false, totalBytes: 1348432160, downloadedBytes: 0, percent: 0, speedBytesPerSec: 0, phase: 'idle' } } unload() {} dispose() {} } },
     '../core/translator': {}, './chatgpt': {}, './devtest': {}, './diagnostics': { logError: noop }
   })
   return { ipc, frames, cap }
@@ -596,6 +597,7 @@ function macOverlayHarness({ granted = false } = {}) {
     '../shared/quick': loadTs('src/shared/quick.ts'),
     '../shared/mac-update': { macUpdateText: () => '' },
     './win-space': { WinSpaceHotkey: class { configure() {} async setMode() { return true } async setCaptureSpace() { return true } stop() {} } },
+    './local-model': { LocalModelManager: class { state() { return { engineReady: true, ready: false, loaded: false, totalBytes: 1348432160, downloadedBytes: 0, percent: 0, speedBytesPerSec: 0, phase: 'idle' } } createEngine() { return null } unload() {} dispose() {} } },
     '../core/translator': { OpenAIEngine: class {}, TranslateError: Error },
     './chatgpt': { cancelSignIn: noop, listPlanModels: noop, refresh: noop, SignInExpired: Error, signIn: noop },
     './devtest': { fakeModelServer: noop, FixtureEngine: class {}, MockEngine: class {}, runAutotest: noop, runEngineTest: noop, runI18nShots: noop, runPassTest: noop, runReview: noop, runSignInTest: noop },

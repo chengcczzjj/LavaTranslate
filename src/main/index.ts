@@ -27,6 +27,7 @@ import {
   providerInfo,
   type CaptureFrame,
   type EngineStatus,
+  type LocalModelState,
   type OcrLine,
   type ModelInfo,
   type ReplyEvent,
@@ -43,7 +44,7 @@ import {
   type TranslateEvent,
   type TranslateRequestMsg
 } from '../shared/types'
-import { captureAll, cropRgba, rgbaToBgra, type DisplayCapture } from './capture'
+import { captureAll, cropRgba, rgbaToBgra, sameRegionRgba, type DisplayCapture } from './capture'
 import { chatgptSession, findOpenAISources, resolveProvider } from './credentials'
 import { detectProvider } from '../core/detect'
 import { langFor } from '../core/lang'
@@ -96,6 +97,7 @@ import {
   type CachedLangMeta,
   type Engine
 } from '../core/translator'
+import { HY_MT3_TOTAL_BYTES, LocalModelManager } from './local-model'
 import { cancelSignIn, listPlanModels, refresh as refreshChatGPT, SignInExpired, signIn as signInChatGPT } from './chatgpt'
 import { EventEmitter } from 'node:events'
 import { logError } from './diagnostics'
@@ -135,6 +137,34 @@ let settingsWin: BrowserWindow | null = null
 let quitting = false
 const ocr = new PaddleOcr(join(resources, 'models'))
 let engine: Engine | null = null
+const localModel =
+  typeof LocalModelManager === 'function'
+    ? new LocalModelManager({
+        userDataDir: () => app.getPath('userData'),
+        resourcesDir: () => resources,
+        customModelPath: () => settings.get().localModelPath ?? '',
+        fetchFn: ((input: any, init?: any) => net.fetch(input, init)) as typeof fetch,
+        onStateChange: (st) => {
+          if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('local:state', st)
+        },
+        onErrorLog: (ctx, err) => logError(ctx, err)
+      })
+    : null
+
+function currentLocalState(): LocalModelState {
+  return (
+    localModel?.state() ?? {
+      engineReady: false,
+      ready: false,
+      loaded: false,
+      totalBytes: HY_MT3_TOTAL_BYTES ?? 1348432160,
+      downloadedBytes: 0,
+      percent: 0,
+      speedBytesPerSec: 0,
+      phase: 'idle'
+    }
+  )
+}
 
 function modelCapsPath(): string | null {
   return typeof app.getPath === 'function' ? join(app.getPath('userData'), 'model-caps.json') : null
@@ -219,8 +249,14 @@ function buildEngine(s: Settings): Engine | null {
   return engine
 }
 
-/** 按当前服务创建引擎；没填 Key 或没选模型时返回 null */
+/** 按当前服务创建引擎；开启本地翻译时优先走内置推理引擎与混元 Hy-MT3，没就绪或没填 Key 时返回 null */
 function engineFor(s: Settings, id = s.provider): Engine | null {
+  if (s.localTranslate) {
+    if (!localModel) return null
+    const st = localModel.state()
+    if (!st.engineReady || !st.ready) return null
+    return localModel.createEngine()
+  }
   if (typeof resolveProvider !== 'function') return null
   const r = resolveProvider(s, id)
   if (!r || !r.model) return null
@@ -237,8 +273,11 @@ let refreshing: Promise<string | null> | null = null
  * ChatGPT 登录：令牌快过期时先刷新再用；force 表示令牌被拒，不管有效期都刷新一次。
  * 返回 null 表示可以继续，否则是显示给用户的原因
  */
-function ensureFreshToken(id = settings.get().provider, force = false): Promise<string | null> {
-  if (id !== 'chatgpt') return Promise.resolve(null)
+function ensureFreshToken(id?: ProviderId, force = false): Promise<string | null> {
+  const s = settings.get()
+  if (id === undefined && s.localTranslate) return Promise.resolve(null)
+  const target = id ?? s.provider
+  if (target !== 'chatgpt') return Promise.resolve(null)
   refreshing ??= refreshChatGPTToken(force).finally(() => (refreshing = null))
   return refreshing
 }
@@ -271,13 +310,30 @@ async function refreshChatGPTToken(force: boolean): Promise<string | null> {
 
 /** 用 ChatGPT 登录时令牌被拒（401）：强制刷新一次。刷新得了说明登录还在，提示重试；刷新不了就是登录已失效 */
 async function chatgptAuthProblem(err: unknown): Promise<string | null> {
-  if (!(err instanceof TranslateError) || err.code !== 'auth' || settings.get().provider !== 'chatgpt') return null
+  const cur = settings.get()
+  if (cur.localTranslate || !(err instanceof TranslateError) || err.code !== 'auth' || cur.provider !== 'chatgpt') return null
   return (await ensureFreshToken('chatgpt', true)) ?? t('chatgpt.reverified')
 }
 
 function engineStatus(): EngineStatus {
   const s = settings.get()
   const info = providerInfo(s.provider)
+  if (s.localTranslate) {
+    const st = currentLocalState()
+    if (!st.engineReady) {
+      return { provider: info.id, local: true, ok: false, detail: t('local.noEngine') }
+    }
+    if (!st.ready) {
+      const detail =
+        st.phase === 'downloading'
+          ? t('local.statusDownloading', { p: st.percent })
+          : st.phase === 'verifying'
+            ? t('local.verifying')
+            : t('local.needDownload')
+      return { provider: info.id, local: true, ok: false, detail }
+    }
+    return { provider: info.id, local: true, ok: true, detail: `Hy-MT3-1.8B · ${t('local.where')}` }
+  }
   if (secretLocked(s.providers[info.id]?.key ?? '')) {
     return { provider: info.id, ok: false, locked: true, detail: uiLang().startsWith('zh')
       ? '旧版 Key 已加密，请重新填写一次 API Key。'
@@ -891,7 +947,7 @@ function startQuick() {
   void hideOverlays(true)
   const cur = settings.get()
   ;(engine ?? buildEngine(cur))?.warm?.()
-  void ensureFreshToken(cur.provider)
+  void ensureFreshToken()
   if (quickState?.open && isQuickHealthy(quickState)) {
     if (quickState.win.isVisible()) showQuickWindow(quickState, true)
     return
@@ -999,10 +1055,10 @@ async function startCapture(fromHotkey = false) {
     for (const o of overlays.values()) {
       if (isOverlayHealthy(o)) o.win.webContents.setBackgroundThrottling?.(false)
     }
-    // 截图与后续框选期间同步预热 TLS 连接、OAuth 令牌及闲置释放过的 OCR 会话
+    // 截图与后续框选期间同步预热 TLS 连接 / 本地推理服务、OAuth 令牌及闲置释放过的 OCR 会话
     const cur = settings.get()
     ;(engine ?? buildEngine(cur))?.warm?.()
-    void ensureFreshToken(cur.provider)
+    void ensureFreshToken()
     if (!AUTOTEST && !mockEngine && typeof ocr.init === 'function') void ocr.init().catch(() => {})
     const caps = await captureAll()
     if (generation !== captureGeneration || !overlayActive) return
@@ -1313,7 +1369,7 @@ ipcMain.on('overlay:close', () => void hideOverlays(true, true))
 // 只显示选区边框、鼠标穿透。松开空格时，先隐藏边框再重新截图。
 // Windows 上键盘钩子跨焦点监听空格，滚动期间把焦点还给鼠标下方的应用。
 const PASS_KEY = 'Space'
-let passthrough: { timer: NodeJS.Timeout | null; grabbed: boolean } | null = null
+let passthrough: { timer: NodeJS.Timeout | null; grabbed: boolean; displayId: number; rect: Rect } | null = null
 /** 穿透期间用户可能点进了别的软件，回来时要把焦点抢回来 */
 let refocus = false
 
@@ -1367,7 +1423,7 @@ ipcMain.on('overlay:passthrough', async (e, rect: Rect) => {
   // 只认此刻还按着的空格；读不到按键状态（没有 koffi）就不支持
   if (!plainSpaceHeld()) return
   const shown = [...overlays.values()].filter((o) => o.win.isVisible())
-  const p = { timer: null as NodeJS.Timeout | null, grabbed: grabPassKey() }
+  const p = { timer: null as NodeJS.Timeout | null, grabbed: grabPassKey(), displayId: owner.displayId, rect }
   passthrough = p
   for (const o of shown) {
     o.win.webContents.send('overlay:passing', o === owner ? rect : null)
@@ -1405,15 +1461,84 @@ function releasePassKey(p: { grabbed: boolean }) {
   globalShortcut.unregister(PASS_KEY)
 }
 
+function mergeCaptureWindows(fresh: DisplayCapture[], base: DisplayCapture[]): DisplayCapture[] {
+  const byId = new Map(base.map((c) => [c.display.id, c.windows]))
+  return fresh.map((c) => ({ ...c, windows: byId.get(c.display.id) ?? c.windows }))
+}
+
 async function endPassthrough(p: NonNullable<typeof passthrough>) {
-  // Let the desktop compositor remove the outline before sampling the live screen.
-  for (const o of overlays.values()) if (o.win.isVisible()) o.win.setOpacity(0)
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  // 抓屏前彻底隐藏遮罩窗口（而不仅是 WS_EX_TRANSPARENT 下设 opacity=0），确保合成器绝不会把上一次截图残影拍进新帧
+  const prevCap = captures.get(p.displayId)
+  for (const o of overlays.values()) {
+    if (!isOverlayWindowAlive(o)) continue
+    if (o.win.isVisible()) {
+      o.win.setOpacity(0)
+      o.win.hide()
+    }
+    if (process.platform === 'win32' && typeof o.win.getNativeWindowHandle === 'function') {
+      hideWindowNative?.(hwndOf(o.win.getNativeWindowHandle()))
+    }
+  }
+  await new Promise((resolve) => setTimeout(resolve, 60))
   if (passthrough !== p) return
   try {
-    const excluded = process.platform === 'win32' ? [...overlays.values()].map((o) => hwndOf(o.win.getNativeWindowHandle())) : []
-    const caps = await captureAll(new Set(excluded))
+    const excluded = new Set(
+      process.platform === 'win32'
+        ? [...overlays.values()].filter(isOverlayWindowAlive).map((o) => hwndOf(o.win.getNativeWindowHandle()))
+        : []
+    )
+    let caps = await captureAll(excluded)
     if (passthrough !== p) return
+
+    // 轻量翻页/滚轮落稳检测：避免用户刚点「下一页」或滚轮惯性尚未停稳就被 +60ms 的旧画面/半滚画面锁死
+    if (prevCap && typeof sameRegionRgba === 'function' && p.rect.w > 0 && p.rect.h > 0) {
+      const physRect = clampRect(
+        {
+          x: p.rect.x * prevCap.scale,
+          y: p.rect.y * prevCap.scale,
+          w: p.rect.w * prevCap.scale,
+          h: p.rect.h * prevCap.scale
+        },
+        prevCap.width,
+        prevCap.height
+      )
+      const curCap = caps.find((c) => c.display.id === p.displayId)
+      if (
+        curCap &&
+        curCap.width === prevCap.width &&
+        curCap.height === prevCap.height &&
+        prevCap.rgba.length === prevCap.width * prevCap.height * 4
+      ) {
+        if (sameRegionRgba(prevCap.rgba, curCap.rgba, prevCap.width, prevCap.height, physRect)) {
+          // 首帧仍与穿透前完全一致：可能刚点击翻页按钮正在异步渲染，补等一拍确认
+          await new Promise((resolve) => setTimeout(resolve, 120))
+          if (passthrough !== p) return
+          caps = mergeCaptureWindows(await captureAll(excluded, true), caps)
+          if (passthrough !== p) return
+        } else {
+          // 首帧已变化：再补检一次滚轮平滑滚动是否仍在运动，待画面稳定后再上屏翻译
+          await new Promise((resolve) => setTimeout(resolve, 90))
+          if (passthrough !== p) return
+          const settle1 = mergeCaptureWindows(await captureAll(excluded, true), caps)
+          if (passthrough !== p) return
+          const nextCap = settle1.find((c) => c.display.id === p.displayId)
+          if (
+            nextCap &&
+            nextCap.width === curCap.width &&
+            nextCap.height === curCap.height &&
+            !sameRegionRgba(curCap.rgba, nextCap.rgba, curCap.width, curCap.height, physRect)
+          ) {
+            await new Promise((resolve) => setTimeout(resolve, 90))
+            if (passthrough !== p) return
+            caps = mergeCaptureWindows(await captureAll(excluded, true), caps)
+            if (passthrough !== p) return
+          } else {
+            caps = settle1
+          }
+        }
+      }
+    }
+
     passthrough = null
     refocus = true
     presentCaptures(caps, true)
@@ -1485,7 +1610,7 @@ ipcMain.on('translate:start', async (e, msg: TranslateRequestMsg) => {
 
     // 3. 块级译文缓存（滚动续读、微调选区、来回切换语言时 0ms 复用已译段落，仅把新增行发给模型）
     const cache = typeof LiveCache === 'function' && !AUTOTEST && !mockEngine ? (liveCache ??= new LiveCache()) : null
-    cache?.useTarget(`${cur.provider}|${eng.name}|${target.code}|${cur.styleHint}`)
+    cache?.useTarget(`${cur.localTranslate ? 'local' : cur.provider}|${eng.name}|${target.code}|${cur.styleHint}`)
     const bypassRead = !!msg.manual && cur.autoTranslate
     const matched = cache && !bypassRead ? cache.match(lines, msg.requestId) : { blocks: [], rest: lines, lang: undefined }
     if (matched.blocks.length) {
@@ -1503,7 +1628,9 @@ ipcMain.on('translate:start', async (e, msg: TranslateRequestMsg) => {
     }
 
     const targetLines = matched.blocks.length ? matched.rest : lines
-    const { image, factor } = encodeForModel(crop, rect.w, rect.h)
+    const { image, factor } = cur.localTranslate
+      ? { image: { base64: '', mediaType: 'image/png' as const, width: rect.w, height: rect.h }, factor: 1 }
+      : encodeForModel(crop, rect.w, rect.h)
     const promptLines = factor === 1 ? targetLines : targetLines.map((l) => ({ ...l, box: scaleRect(l.box, factor) }))
     let seenLang: CachedLangMeta | undefined = matched.lang
     const onEvent = (ev: TranslateEvent) => {
@@ -1959,6 +2086,52 @@ ipcMain.handle('settings:set', (_e, patch: SettingsPatch) => {
   return settings.public()
 })
 ipcMain.handle('engine:status', () => engineStatus())
+ipcMain.handle('local:state', () => currentLocalState())
+ipcMain.handle('local:download', async (_e, autoEnable = true) => {
+  if (!localModel) return { ok: false, message: t('local.noEngine') }
+  const res = await localModel.download()
+  if (res.ok && autoEnable) {
+    settings.update({ localTranslate: true })
+  }
+  return res
+})
+ipcMain.on('local:cancel', () => localModel?.cancelDownload())
+ipcMain.handle('local:unload', () => {
+  localModel?.unload()
+  return currentLocalState()
+})
+ipcMain.handle('local:delete', () => {
+  localModel?.deleteModel()
+  const cur = settings.get()
+  if (cur.localTranslate || cur.localModelPath) {
+    settings.update({ localTranslate: false, localModelPath: '' })
+  }
+  return currentLocalState()
+})
+ipcMain.handle('local:import', async (): Promise<{ ok: boolean; canceled?: boolean; message?: string }> => {
+  if (!localModel) return { ok: false, message: t('local.noEngine') }
+  const owner = settingsWin && !settingsWin.isDestroyed() ? settingsWin : undefined
+  const res = owner
+    ? await dialog.showOpenDialog(owner, {
+        title: t('local.importTitle'),
+        properties: ['openFile'],
+        filters: [{ name: 'GGUF Model', extensions: ['gguf'] }]
+      })
+    : await dialog.showOpenDialog({
+        title: t('local.importTitle'),
+        properties: ['openFile'],
+        filters: [{ name: 'GGUF Model', extensions: ['gguf'] }]
+      })
+  if (res.canceled || !res.filePaths[0]) return { ok: false, canceled: true }
+  const picked = res.filePaths[0]
+  if (!localModel.validateImportPath(picked)) {
+    return { ok: false, message: t('local.importInvalid') }
+  }
+  localModel.unload()
+  settings.update({ localModelPath: picked, localTranslate: true })
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('local:state', currentLocalState())
+  return { ok: true }
+})
 ipcMain.handle('mac:settings-status', () => macSettingsStatus())
 ipcMain.handle('mac:open-settings', (_event, pane: string) => openMacSettings(pane))
 /** 本机已有的 OpenAI 兼容凭据（Codex 配置、CC Switch），可一键导入 */
@@ -1968,7 +2141,7 @@ ipcMain.handle('openai:sources', (): OpenAISource[] =>
 ipcMain.handle('openai:import', (_e, id: string) => {
   const src = findOpenAISources().find((f) => f.id === id)
   if (!src) return settings.public()
-  settings.update({ provider: 'custom', providers: { custom: { baseUrl: src.baseURL, key: src.apiKey, model: '' } } })
+  settings.update({ localTranslate: false, provider: 'custom', providers: { custom: { baseUrl: src.baseURL, key: src.apiKey, model: '' } } })
   return settings.public()
 })
 /** 打开服务商的网页（获取 Key、文档）；只允许 https */
@@ -2006,7 +2179,7 @@ ipcMain.handle('chatgpt:signin', async (): Promise<{ ok: boolean; message?: stri
     const s = settings.get()
     const sess = await signInChatGPT(s.installId, chatgptSession(s))
     if (settingsWin && !settingsWin.isDestroyed()) settingsWin.focus()
-    settings.update({ provider: 'chatgpt', providers: { chatgpt: { key: JSON.stringify(sess), label: sess.email ?? '', baseUrl: '', expired: false } } })
+    settings.update({ localTranslate: false, provider: 'chatgpt', providers: { chatgpt: { key: JSON.stringify(sess), label: sess.email ?? '', baseUrl: '', expired: false } } })
     return { ok: true }
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : String(e) }
@@ -2308,7 +2481,16 @@ export const startup = app.whenReady().then(async () => {
     })
   }
   settings.onChange((next, prev) => {
-    if (next.provider !== prev.provider || JSON.stringify(next.providers[next.provider]) !== JSON.stringify(prev.providers[prev.provider])) buildEngine(next)
+    if (prev.localTranslate && !next.localTranslate) localModel?.unload()
+    if (next.localModelPath !== prev.localModelPath) localModel?.unload()
+    if (
+      next.localTranslate !== prev.localTranslate ||
+      next.localModelPath !== prev.localModelPath ||
+      next.provider !== prev.provider ||
+      JSON.stringify(next.providers[next.provider]) !== JSON.stringify(prev.providers[prev.provider])
+    ) {
+      buildEngine(next)
+    }
     if (next.launchAtLogin !== prev.launchAtLogin) app.setLoginItemSettings({ openAtLogin: next.launchAtLogin })
     if (next.autoUpdate !== prev.autoUpdate) setAutoUpdate(next.autoUpdate)
     if (next.uiLang !== prev.uiLang) broadcastUiLang()
@@ -2506,6 +2688,7 @@ app.on('before-quit', () => {
   stopQuickDrag()
   flushModelCaps()
   engine?.dispose()
+  localModel?.dispose()
   globalShortcut.unregisterAll()
   winSpace.stop()
 })

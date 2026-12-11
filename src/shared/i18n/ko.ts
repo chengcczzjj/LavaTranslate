@@ -383,7 +383,30 @@ const ko: Messages = {
   'pin.top': '항상 위에 표시',
   'pin.close': '닫기 (Esc / 오른쪽 클릭)',
   'pin.collapseHint': '더블클릭으로 축소 · 오른쪽 클릭으로 닫기',
-  'pin.expandHint': '더블클릭으로 원래 크기 복원 · 오른쪽 클릭으로 닫기'
+  'pin.expandHint': '더블클릭으로 원래 크기 복원 · 오른쪽 클릭으로 닫기',
+
+  'local.title': '로컬 번역 켜기',
+  'local.tag': 'Hy-MT3 · 오프라인',
+  'local.where': '로컬 오프라인',
+  'local.descNew': '인터넷이나 API 키 없이 Tencent Hunyuan Hy-MT3-1.8B로 기기에서 바로 번역합니다. 최초 1회 약 1.26 GB 모델 다운로드가 필요합니다.',
+  'local.descReady': '모델 준비 완료 ({size}) · 스위치를 켜면 오프라인으로 번역합니다',
+  'local.descActiveLoaded': 'Hy-MT3-1.8B 실행 중 · 5분 유휴 시 VRAM 자동 해제',
+  'local.descActiveIdle': 'Hy-MT3-1.8B 활성화됨 · 대기 중 (추가 메모리 0 MB)',
+  'local.downloading': '모델 다운로드 중 {p}% · {done} / {total}{speed}',
+  'local.verifying': '모델 무결성 확인 중 (SHA-256)…',
+  'local.needDownload': '로컬 모델이 아직 다운로드되지 않았습니다 (약 1.26 GB)',
+  'local.statusDownloading': '로컬 모델 다운로드 중 ({p}%)…',
+  'local.noEngine': '내장 추론 엔진을 찾을 수 없습니다. 앱을 다시 설치하세요.',
+  'local.unload': '메모리 해제',
+  'local.delete': '모델 삭제',
+  'local.import': '기존 모델 가져오기',
+  'local.importTitle': '로컬 GGUF 모델 파일 선택',
+  'local.importInvalid': '유효한 GGUF 모델 파일이 아닙니다.',
+  'local.retry': '다시 다운로드',
+  'local.tipTitle': '로컬 오프라인 번역 · 리소스 및 점유 안내',
+  'local.tipEngine': '추론 엔진: 앱에 내장됨 (약 12 MB), 별도 드라이버나 환경 설치 불필요',
+  'local.tipDisk': '추가 다운로드: 최초 1.26 GB 모델 파일 다운로드 (이어받기 지원, 언제든 삭제 가능)',
+  'local.tipMem': '실행 점유: 번역 시 약 1.4–1.6 GB VRAM/RAM 사용, 5분 유휴 시 0 MB로 자동 해제'
 }
 
 export default ko

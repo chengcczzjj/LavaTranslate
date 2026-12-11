@@ -177,3 +177,27 @@ test('deadline arithmetic remains valid across signed 32-bit clock wrap', () => 
     assert.equal(h.live(0), false)
   }])
 })
+
+test('holding Space while pressing PageDown or arrow keys keeps scrollHeld alive past 5s until Space is released', () => {
+  run((h) => [
+    () => h.capture(true),
+    () => {
+      assert.equal(h.press(0x20), 1)
+      assert.equal(h.state[h.S.held], 1)
+      h.advance(3000); h.beat(); h.capture(true)
+      // Pressing PageDown (0x22) passes through to underlying app and refreshes lastSpace
+      assert.equal(h.press(0x22), 42)
+      assert.equal(h.press(0x22, true), 42)
+      assert.equal(h.state[h.S.held], 1)
+      // Total elapsed 6000ms (> 5000ms watchdog), Down arrow (0x28) keeps scrollHeld active
+      h.advance(3000); h.beat(); h.capture(true)
+      assert.equal(h.press(0x28), 42)
+      assert.equal(h.press(0x28, true), 42)
+      assert.equal(h.state[h.S.held], 1)
+      // Releasing Space cleanly ends passthrough
+      assert.equal(h.press(0x20, true), 1)
+      assert.equal(h.state[h.S.held], 0)
+    }
+  ])
+})
+

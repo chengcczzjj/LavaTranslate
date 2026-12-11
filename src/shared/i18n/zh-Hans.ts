@@ -397,7 +397,31 @@ const zhHans = {
   'pin.top': '始终在最上层',
   'pin.close': '关闭（Esc / 右键）',
   'pin.collapseHint': '双击缩小为方块 · 右键关闭',
-  'pin.expandHint': '双击恢复原尺寸 · 右键关闭'
+  'pin.expandHint': '双击恢复原尺寸 · 右键关闭',
+
+  // 本地离线翻译
+  'local.title': '开启本地翻译',
+  'local.tag': '混元 Hy-MT3 · 离线',
+  'local.where': '本地离线',
+  'local.descNew': '无需联网与 API Key，使用腾讯混元 Hy-MT3-1.8B 在本机翻译。首次开启需下载约 1.26 GB 模型。',
+  'local.descReady': '模型已就绪（{size}），打开开关即可在本机离线翻译',
+  'local.descActiveLoaded': '混元 Hy-MT3-1.8B 运行中 · 闲置 5 分钟自动释放显存',
+  'local.descActiveIdle': '已启用混元 Hy-MT3-1.8B · 当前待命（0 MB 额外显存占用）',
+  'local.downloading': '正在下载模型 {p}% · {done} / {total}{speed}',
+  'local.verifying': '正在校验模型完整性（SHA-256）…',
+  'local.needDownload': '尚未下载本地离线模型（约 1.26 GB）',
+  'local.statusDownloading': '正在下载本地模型（{p}%）…',
+  'local.noEngine': '未检测到内置本地推理引擎，请重新安装软件',
+  'local.unload': '释放显存',
+  'local.delete': '删除模型',
+  'local.import': '导入已有模型',
+  'local.importTitle': '选择本地 GGUF 模型文件',
+  'local.importInvalid': '所选文件不是有效的 GGUF 模型文件',
+  'local.retry': '重新下载',
+  'local.tipTitle': '本地离线翻译 · 资源与占用说明',
+  'local.tipEngine': '推理引擎：已随软件内置（约 12 MB），无需安装环境或配置驱动',
+  'local.tipDisk': '额外下载：首次开启需下载 1.26 GB 模型权重，支持断点续传，可随时一键删除',
+  'local.tipMem': '运行占用：翻译时约占 1.4–1.6 GB 显存（无独显自动走核显/CPU 内存）；闲置 5 分钟自动释放回 0 MB'
 }
 
 export type MsgKey = keyof typeof zhHans

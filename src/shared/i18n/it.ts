@@ -383,7 +383,30 @@ const it: Messages = {
   'pin.top': 'Sempre in primo piano',
   'pin.close': 'Chiudi (Esc / clic destro)',
   'pin.collapseHint': 'Doppio clic per ridurre · Clic destro per chiudere',
-  'pin.expandHint': 'Doppio clic per ripristinare le dimensioni · Clic destro per chiudere'
+  'pin.expandHint': 'Doppio clic per ripristinare le dimensioni · Clic destro per chiudere',
+
+  'local.title': 'Attiva traduzione locale',
+  'local.tag': 'Hy-MT3 · Offline',
+  'local.where': 'Locale offline',
+  'local.descNew': 'Traduci sul dispositivo con Tencent Hunyuan Hy-MT3-1.8B senza internet o chiave API. Richiede un download unico di ~1.26 GB.',
+  'local.descReady': 'Modello pronto ({size}). Attiva l’interruttore per tradurre offline su questo dispositivo.',
+  'local.descActiveLoaded': 'Hy-MT3-1.8B attivo · Libera automaticamente la VRAM dopo 5 min di inattività',
+  'local.descActiveIdle': 'Hy-MT3-1.8B abilitato · In standby (0 MB di VRAM/RAM extra)',
+  'local.downloading': 'Download modello {p}% · {done} / {total}{speed}',
+  'local.verifying': 'Verifica integrità modello (SHA-256)…',
+  'local.needDownload': 'Modello offline locale non ancora scaricato (~1.26 GB)',
+  'local.statusDownloading': 'Download modello locale ({p}%)…',
+  'local.noEngine': 'Motore di inferenza locale integrato non trovato. Reinstalla l’applicazione.',
+  'local.unload': 'Libera VRAM',
+  'local.delete': 'Elimina modello',
+  'local.import': 'Importa modello esistente',
+  'local.importTitle': 'Seleziona file modello GGUF locale',
+  'local.importInvalid': 'Il file selezionato non è un modello GGUF valido.',
+  'local.retry': 'Riprova download',
+  'local.tipTitle': 'Traduzione locale · Risorse e memoria',
+  'local.tipEngine': 'Motore: Integrato nell’app (~12 MB), nessun driver o configurazione aggiuntiva.',
+  'local.tipDisk': 'Download: File pesi da 1.26 GB con ripresa del download; eliminabile in qualsiasi momento.',
+  'local.tipMem': 'Memoria: Usa ~1.4–1.6 GB di VRAM/RAM durante la traduzione e torna a 0 MB dopo 5 min di inattività.'
 }
 
 export default it
