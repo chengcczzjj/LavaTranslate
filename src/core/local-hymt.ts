@@ -17,6 +17,8 @@ export interface DetectedLang {
 }
 
 export interface LocalHyMtOptions {
+  /** 直连本地回环 HTTP 客户端（绕过系统代理与 Chromium 流缓冲，实现零延迟逐 token 推送） */
+  rpcFetch?: typeof fetch
   detectLang?: (text: string) => Promise<DetectedLang | null> | DetectedLang | null
   toTraditional?: (text: string) => string
   warm?: () => void
@@ -303,6 +305,20 @@ export function cleanHyMtOutput(raw: string, source: string): string {
   return out
 }
 
+/** 清理流式增量输出中的未闭合思考块、尾部半截序号标签（如末尾刚生成的 "⟦" 或 "⟦2"）及前缀 */
+export function cleanPartialHyMtOutput(raw: string, source: string): string {
+  let out = raw.replace(/<think>[\s\S]*?<\/think>/gi, '')
+  if (/<think>/i.test(out)) out = out.replace(/<think>[\s\S]*$/i, '')
+  out = out.replace(/\s*⟦\d*$/, '').trimStart()
+  out = out.replace(/^(?:翻译结果|译文|Translation)\s*[:：]\s*/i, '')
+  if (out.startsWith('“') && !source.startsWith('“') && !out.slice(1).includes('”')) {
+    out = out.slice(1)
+  } else if (out.startsWith('"') && !source.startsWith('"') && !out.slice(1).includes('"')) {
+    out = out.slice(1)
+  }
+  return out.trimEnd()
+}
+
 /** 解析批量输出中的 ⟦序号⟧ 段落；completedOnly=true 时只提取后续已出现下一个 ⟦序号⟧ 的完整段 */
 export function extractTaggedSegments(raw: string, completedOnly: boolean): Map<number, string> {
   const result = new Map<number, string>()
@@ -323,6 +339,34 @@ export function extractTaggedSegments(raw: string, completedOnly: boolean): Map<
   return result
 }
 
+/** 同时提取已闭合段落（completed）与当前正在逐字生成的活跃尾部段落（active） */
+export function extractTaggedProgress(raw: string): {
+  completed: Map<number, string>
+  active: { id: number; text: string } | null
+} {
+  const completed = new Map<number, string>()
+  const re = /⟦(\d+)⟧\s*/g
+  const matches: { id: number; start: number; contentStart: number }[] = []
+  let m: RegExpExecArray | null
+  while ((m = re.exec(raw)) !== null) {
+    matches.push({ id: Number(m[1]), start: m.index, contentStart: m.index + m[0].length })
+  }
+  if (!matches.length) return { completed, active: null }
+  for (let i = 0; i < matches.length - 1; i++) {
+    const cur = matches[i]
+    const text = raw.slice(cur.contentStart, matches[i + 1].start).trim()
+    if (text && !completed.has(cur.id)) completed.set(cur.id, text)
+  }
+  const last = matches[matches.length - 1]
+  if (completed.has(last.id)) return { completed, active: null }
+  const tail = raw.slice(last.contentStart).replace(/\s*⟦\d*$/, '')
+  return {
+    completed,
+    active: tail.trim() ? { id: last.id, text: tail } : null
+  }
+}
+
+const STREAM_THROTTLE_MS = 32
 let localRunSeq = 0
 
 export class LocalHyMtEngine implements Engine {
@@ -353,7 +397,16 @@ export class LocalHyMtEngine implements Engine {
     return cleaned
   }
 
-  /** 调用本地 llama-server /v1/chat/completions（单轮 user 消息、流式 SSE） */
+  private partialText(raw: string, source: string, targetCode: string): string {
+    const cleaned = cleanPartialHyMtOutput(raw, source)
+    if (!cleaned) return ''
+    if (baseCode(targetCode) === 'zh-hant' && this.opts.toTraditional) {
+      return this.opts.toTraditional(cleaned)
+    }
+    return cleaned
+  }
+
+  /** 调用本地 llama-server /v1/chat/completions（单轮 user 消息、直连回环流式 SSE、启用槽位前缀 KV 复用） */
   private async streamCompletion(
     prompt: string,
     maxTokens: number,
@@ -363,9 +416,10 @@ export class LocalHyMtEngine implements Engine {
     if (signal.aborted) throw new TranslateError('已取消', 'unknown', { id: 'err.cancelled' })
     const ep = await this.ensureEndpoint(signal)
     this.opts.onActivity?.()
+    const doFetch = this.opts.rpcFetch ?? pfetch
     let res: Response
     try {
-      res = await pfetch(`${ep.baseURL}/v1/chat/completions`, {
+      res = await doFetch(`${ep.baseURL}/v1/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -375,9 +429,10 @@ export class LocalHyMtEngine implements Engine {
           model: 'Hy-MT3-1.8B',
           messages: [{ role: 'user', content: prompt }],
           stream: true,
+          cache_prompt: true,
           stream_options: { include_usage: true },
-          temperature: 0.7,
-          top_p: 0.6,
+          temperature: 0.15,
+          top_p: 0.85,
           top_k: 20,
           repeat_penalty: 1.05,
           max_tokens: maxTokens
@@ -465,14 +520,26 @@ export class LocalHyMtEngine implements Engine {
       .filter((g) => !g.keep)
       .map((g) => g.source)
       .join('\n')
-    const detected = await this.detectSource(combinedText || grouped.map((g) => g.source).join('\n'))
-    if (detected) {
+    const sampleForDetect = combinedText || grouped.map((g) => g.source).join('\n')
+    const targetIsZh = baseCode(req.target.code).startsWith('zh')
+
+    // 目标语言已是中文时，提示词模板固定为中文，无需阻塞首字等待 eld 语种检测，改为与推理并行执行
+    const detectedBox: { value: DetectedLang | null } = { value: null }
+    const emitDetected = (d: DetectedLang | null) => {
+      if (!d || sig.aborted) return
+      detectedBox.value = d
       onEvent({
         type: 'lang',
-        code: detected.code,
-        name: detected.name,
+        code: d.code,
+        name: d.name,
         chat: inferIsChat(req.lines, grouped)
       })
+    }
+    let langPromise: Promise<void> | null = null
+    if (targetIsZh) {
+      langPromise = this.detectSource(sampleForDetect).then(emitDetected, () => {})
+    } else {
+      emitDetected(await this.detectSource(sampleForDetect))
     }
 
     let firstTokenMs: number | undefined
@@ -480,8 +547,9 @@ export class LocalHyMtEngine implements Engine {
     let totalOutput = 0
     let hasUsage = false
     let blockSeq = 0
+    const nextKey = () => `l${runId}b${++blockSeq}`
 
-    const emitBlock = (g: GroupedBlock, rawTranslation: string, forceKeep = false) => {
+    const emitFinalBlock = (g: GroupedBlock, key: string, rawTranslation: string, forceKeep = false) => {
       const translation = forceKeep ? g.source : this.finalizeText(rawTranslation, g.source, req.target.code) || g.source
       const same =
         forceKeep ||
@@ -489,7 +557,7 @@ export class LocalHyMtEngine implements Engine {
       onEvent({
         type: 'block',
         block: {
-          key: `l${runId}b${++blockSeq}`,
+          key,
           lineIds: g.lineIds,
           source: g.source,
           translation: same ? g.source : translation,
@@ -499,13 +567,32 @@ export class LocalHyMtEngine implements Engine {
       })
     }
 
+    const emitStreamingBlock = (g: GroupedBlock, key: string, rawPartial: string) => {
+      const partial = this.partialText(rawPartial, g.source, req.target.code)
+      if (!partial) return false
+      onEvent({
+        type: 'block',
+        block: {
+          key,
+          lineIds: g.lineIds,
+          source: g.source,
+          translation: partial,
+          streaming: true,
+          role: g.role
+        }
+      })
+      return true
+    }
+
     // 先将无需翻译的符号/数字/链接块直接标记原样保留，不消耗推理算力
-    const pending: GroupedBlock[] = []
+    const pending: { group: GroupedBlock; key: string }[] = []
     for (const g of grouped) {
-      if (g.keep) emitBlock(g, g.source, true)
-      else pending.push(g)
+      const key = nextKey()
+      if (g.keep) emitFinalBlock(g, key, g.source, true)
+      else pending.push({ group: g, key })
     }
     if (!pending.length) {
+      if (langPromise) await langPromise
       return { firstTokenMs: 0 }
     }
 
@@ -519,38 +606,71 @@ export class LocalHyMtEngine implements Engine {
       totalOutput += u.output
     }
 
-    const translateSingle = async (g: GroupedBlock) => {
+    const translateSingle = async (item: { group: GroupedBlock; key: string }) => {
+      const { group: g, key } = item
       const prompt = buildSinglePrompt(g.source, req.target, {
-        srcCode: detected?.code,
+        srcCode: detectedBox.value?.code,
         styleHint: req.styleHint
       })
-      const res = await this.streamCompletion(prompt, this.estimateMaxTokens(g.source.length), sig, () => markFirstToken())
+      let acc = ''
+      let lastEmitAt = 0
+      let shownFirst = false
+      let lastShown = ''
+      const res = await this.streamCompletion(prompt, this.estimateMaxTokens(g.source.length), sig, (delta) => {
+        markFirstToken()
+        acc += delta
+        const now = Date.now()
+        if (!shownFirst || now - lastEmitAt >= STREAM_THROTTLE_MS) {
+          const partial = this.partialText(acc, g.source, req.target.code)
+          if (partial && partial !== lastShown) {
+            lastShown = partial
+            shownFirst = true
+            lastEmitAt = now
+            onEvent({
+              type: 'block',
+              block: {
+                key,
+                lineIds: g.lineIds,
+                source: g.source,
+                translation: partial,
+                streaming: true,
+                role: g.role
+              }
+            })
+          }
+        }
+      })
       addUsage(res.usage)
       const cleaned = cleanHyMtOutput(res.text, g.source)
       if (!cleaned) throw new TranslateError('模型没有返回可用的译文，请重试', 'unknown', { id: 'err.noOutput' })
-      emitBlock(g, cleaned)
+      emitFinalBlock(g, key, cleaned)
     }
 
     if (pending.length === 1) {
       await translateSingle(pending[0])
+      if (langPromise) await langPromise
       return {
         firstTokenMs,
         usage: hasUsage ? { input: totalInput, output: totalOutput } : undefined
       }
     }
 
-    // 按每批最多 6 段且不超过 1000 字符分批：兼顾单次 Prefill 吞吐与 1.8B 小模型指令稳定性
-    const batches: GroupedBlock[][] = []
-    let curBatch: GroupedBlock[] = []
+    // 首屏极速微分批：多段选区下第一批控制在 1~2 短段（<=120 字），把 Prefill 压到最低让首字瞬间浮现；后续按最多 4 段（<=600 字）流式推进
+    const batches: { group: GroupedBlock; key: string }[][] = []
+    let curBatch: { group: GroupedBlock; key: string }[] = []
     let curChars = 0
-    for (const g of pending) {
-      if (curBatch.length >= 6 || (curBatch.length > 0 && curChars + g.source.length > 1000)) {
+    for (const item of pending) {
+      const len = item.group.source.length
+      const isFirstBatch = batches.length === 0
+      const maxItems = isFirstBatch ? (curChars >= 60 || len >= 60 ? 1 : 2) : 4
+      const maxChars = isFirstBatch ? 120 : 600
+      if (curBatch.length >= maxItems || (curBatch.length > 0 && curChars + len > maxChars)) {
         batches.push(curBatch)
         curBatch = []
         curChars = 0
       }
-      curBatch.push(g)
-      curChars += g.source.length
+      curBatch.push(item)
+      curChars += len
     }
     if (curBatch.length) batches.push(curBatch)
 
@@ -559,37 +679,52 @@ export class LocalHyMtEngine implements Engine {
         await translateSingle(batch[0])
         continue
       }
-      const indexed = batch.map((g, idx) => ({ index: idx + 1, source: g.source, group: g }))
+      const indexed = batch.map((it, idx) => ({ index: idx + 1, source: it.group.source, group: it.group, key: it.key }))
       const prompt = buildBatchPrompt(indexed, req.target, {
-        srcCode: detected?.code,
+        srcCode: detectedBox.value?.code,
         styleHint: req.styleHint
       })
-      const batchChars = batch.reduce((s, g) => s + g.source.length, 0)
+      const batchChars = batch.reduce((s, it) => s + it.group.source.length, 0)
       const emitted = new Set<number>()
+      const shownFirstFor = new Set<number>()
+      const lastShownFor = new Map<number, string>()
+      let lastStreamAt = 0
       let acc = ''
 
       const res = await this.streamCompletion(prompt, this.estimateMaxTokens(batchChars + batch.length * 8), sig, (delta) => {
         markFirstToken()
         acc += delta
-        // 流式检测已完成闭合的 ⟦k⟧ 段并立即上屏
-        const ready = extractTaggedSegments(acc, true)
-        for (const [id, text] of ready) {
+        const { completed, active } = extractTaggedProgress(acc)
+        for (const [id, text] of completed) {
           if (id >= 1 && id <= batch.length && !emitted.has(id)) {
             emitted.add(id)
-            emitBlock(batch[id - 1], text)
+            const targetItem = batch[id - 1]
+            emitFinalBlock(targetItem.group, targetItem.key, text)
+          }
+        }
+        if (active && active.id >= 1 && active.id <= batch.length && !emitted.has(active.id)) {
+          const now = Date.now()
+          const isFirstChar = !shownFirstFor.has(active.id)
+          if (isFirstChar || now - lastStreamAt >= STREAM_THROTTLE_MS) {
+            const targetItem = batch[active.id - 1]
+            const prevText = lastShownFor.get(active.id)
+            if (active.text !== prevText && emitStreamingBlock(targetItem.group, targetItem.key, active.text)) {
+              lastShownFor.set(active.id, active.text)
+              shownFirstFor.add(active.id)
+              lastStreamAt = now
+            }
           }
         }
       })
       addUsage(res.usage)
 
       const finalMap = extractTaggedSegments(res.text, false)
-      // 若模型仅在只有两三段且没带标签时输出了换行对应文本，仅在行数完全相等时兜底接受；否则逐段重译
       for (let idx = 1; idx <= batch.length; idx++) {
         if (emitted.has(idx)) continue
         const hit = finalMap.get(idx)
         if (hit) {
           emitted.add(idx)
-          emitBlock(batch[idx - 1], hit)
+          emitFinalBlock(batch[idx - 1].group, batch[idx - 1].key, hit)
         }
       }
       for (let idx = 1; idx <= batch.length; idx++) {
@@ -599,6 +734,7 @@ export class LocalHyMtEngine implements Engine {
       }
     }
 
+    if (langPromise) await langPromise
     return {
       firstTokenMs,
       usage: hasUsage ? { input: totalInput, output: totalOutput } : undefined
@@ -630,11 +766,10 @@ export class LocalHyMtEngine implements Engine {
     let forwardRaw = ''
     await this.streamCompletion(forwardPrompt, this.estimateMaxTokens(text.length), sig, (delta) => {
       forwardRaw += delta
-      if (!needTradForward) onDelta(delta)
+      onDelta(needTradForward ? this.opts.toTraditional!(delta) : delta)
     })
     const forwardClean = this.finalizeText(forwardRaw, text, forwardTarget.code)
     if (!forwardClean) throw new TranslateError('模型没有返回可用的译文，请重试', 'unknown', { id: 'err.noOutput' })
-    if (needTradForward) onDelta(forwardClean)
 
     // 译成外语时追加第二轮单轮回译（\n⟲\n 分隔），供用户核对语义；译回母语时无需冗余回译
     const forwardBase = baseCode(forwardTarget.code)
@@ -651,14 +786,9 @@ export class LocalHyMtEngine implements Engine {
         srcCode: forwardTarget.code
       })
       const needTradBack = baseCode(backTarget.code) === 'zh-hant' && !!this.opts.toTraditional
-      let backRaw = ''
       await this.streamCompletion(backPrompt, this.estimateMaxTokens(forwardClean.length), sig, (delta) => {
-        backRaw += delta
-        if (!needTradBack) onDelta(delta)
+        onDelta(needTradBack ? this.opts.toTraditional!(delta) : delta)
       })
-      if (needTradBack) {
-        onDelta(this.finalizeText(backRaw, forwardClean, backTarget.code))
-      }
     }
   }
 }

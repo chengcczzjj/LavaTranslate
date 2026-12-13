@@ -994,6 +994,7 @@ async function openQuick() {
   }
   setQuickBounds(state, layout.bounds, true)
   const cur = settings.get()
+  ;(engine ?? buildEngine(cur))?.warm?.()
   const msg: QuickShowMsg = {
     sessionId: ++quickSessionId,
     tone: cur.replyTone,
@@ -1024,6 +1025,8 @@ async function startCapture(fromHotkey = false) {
   if (generation !== captureGeneration || modalDialogOpen()) return
   rememberForeground()
   overlayActive = true
+  // 按下截图热键瞬间立刻并发预热引擎（本地 llama-server 装入显存 / 云端 TLS 握手），与截屏和用户框选动作完全重叠
+  ;(engine ?? buildEngine(settings.get()))?.warm?.()
   // The native worker owns this short lease, even if capture blocks the main loop.
   if (process.platform === 'win32' && !AUTOTEST) {
     await winSpace.setCaptureSpace(true, 3000)
@@ -1055,9 +1058,8 @@ async function startCapture(fromHotkey = false) {
     for (const o of overlays.values()) {
       if (isOverlayHealthy(o)) o.win.webContents.setBackgroundThrottling?.(false)
     }
-    // 截图与后续框选期间同步预热 TLS 连接 / 本地推理服务、OAuth 令牌及闲置释放过的 OCR 会话
+    // 截图与后续框选期间同步预热闲置释放过的 OCR 会话
     const cur = settings.get()
-    ;(engine ?? buildEngine(cur))?.warm?.()
     void ensureFreshToken()
     if (!AUTOTEST && !mockEngine && typeof ocr.init === 'function') void ocr.init().catch(() => {})
     const caps = await captureAll()
@@ -1637,7 +1639,7 @@ ipcMain.on('translate:start', async (e, msg: TranslateRequestMsg) => {
       if (ev.type === 'lang') {
         seenLang = { code: ev.code, name: ev.name, chat: ev.chat }
         cache?.setLang(seenLang)
-      } else if (ev.type === 'block') {
+      } else if (ev.type === 'block' && !ev.block.streaming) {
         cache?.add(lines!, ev.block, seenLang)
       }
       send(ev)
@@ -2490,6 +2492,9 @@ export const startup = app.whenReady().then(async () => {
       JSON.stringify(next.providers[next.provider]) !== JSON.stringify(prev.providers[prev.provider])
     ) {
       buildEngine(next)
+      if (next.localTranslate && (!prev.localTranslate || next.localModelPath !== prev.localModelPath)) {
+        engine?.warm?.()
+      }
     }
     if (next.launchAtLogin !== prev.launchAtLogin) app.setLoginItemSettings({ openAtLogin: next.launchAtLogin })
     if (next.autoUpdate !== prev.autoUpdate) setAutoUpdate(next.autoUpdate)

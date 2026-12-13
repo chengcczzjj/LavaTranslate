@@ -31,6 +31,8 @@ export interface TranslatedBlock {
   translation: string
   /** 模型判断此块无需翻译（代码、URL、已是目标语言等） */
   keep?: boolean
+  /** 流式生成中的未定稿中间态：同 key 实时更新原位文字，定稿后再写入持久化缓存 */
+  streaming?: boolean
   /** 块的语义角色，用于排版微调 */
   role?: 'title' | 'paragraph' | 'ui' | 'code' | 'caption' | 'other'
 }

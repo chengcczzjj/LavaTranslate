@@ -17,6 +17,7 @@ import {
   statfsSync,
   statSync
 } from 'node:fs'
+import { Agent as HttpAgent, request as httpRequest } from 'node:http'
 import { createServer } from 'node:net'
 import { basename, dirname, join } from 'node:path'
 import { LANGUAGES, type LocalModelState } from '../shared/types'
@@ -119,6 +120,174 @@ async function allocateLoopbackPort(): Promise<number> {
   })
 }
 
+const loopbackAgent = new HttpAgent({
+  keepAlive: true,
+  maxSockets: 4,
+  keepAliveMsecs: 30_000
+})
+
+/**
+ * 本地回环直连 HTTP 客户端（专供 127.0.0.1 llama-server 推理与健康探针）：
+ * - 绕过 Electron/Chromium net.fetch 的网络子进程 IPC、系统 PAC/VPN 代理评估与 Mojo DataPipe 帧聚合缓冲；
+ * - 开启 TCP_NODELAY + Keep-Alive，确保 llama-server 每吐出 1 个 token 的 SSE 帧都以零延迟直推主进程与渲染层；
+ * - 取消（Esc / 重新框选）时立即销毁底层套接字，让单槽位 llama-server 瞬间中止残余生成释放算力。
+ */
+export const nodeHttpLoopbackFetch: typeof fetch = (input, init) => {
+  return new Promise<Response>((resolve, reject) => {
+    const url = typeof input === 'string' ? new URL(input) : input instanceof URL ? input : new URL(input.url)
+    const signal = init?.signal
+    if (signal?.aborted) {
+      reject(signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'))
+      return
+    }
+
+    const headers: Record<string, string> = {}
+    if (init?.headers) {
+      const h = new Headers(init.headers)
+      h.forEach((v, k) => {
+        headers[k] = v
+      })
+    }
+    const bodyStr = typeof init?.body === 'string' ? init.body : undefined
+    if (bodyStr !== undefined && headers['content-length'] === undefined && headers['Content-Length'] === undefined) {
+      headers['Content-Length'] = String(Buffer.byteLength(bodyStr))
+    }
+
+    let settled = false
+    const req = httpRequest(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port,
+        path: `${url.pathname}${url.search}`,
+        method: init?.method ?? 'GET',
+        headers,
+        agent: loopbackAgent
+      },
+      (res) => {
+        res.socket?.setNoDelay(true)
+        const resHeaders = new Headers()
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (Array.isArray(v)) {
+            for (const item of v) resHeaders.append(k, item)
+          } else if (typeof v === 'string') {
+            resHeaders.set(k, v)
+          }
+        }
+
+        const status = res.statusCode ?? 500
+        const nullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304
+        if (nullBodyStatus) {
+          cleanupAbort()
+          res.resume()
+          settled = true
+          resolve(new Response(null, { status, statusText: res.statusMessage ?? '', headers: resHeaders }))
+          return
+        }
+
+        let streamClosed = false
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            res.on('data', (chunk: Buffer) => {
+              if (streamClosed) return
+              controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength))
+            })
+            res.on('end', () => {
+              if (streamClosed) return
+              streamClosed = true
+              cleanupAbort()
+              try {
+                controller.close()
+              } catch {
+                /* 已关闭 */
+              }
+            })
+            res.on('error', (err) => {
+              if (streamClosed) return
+              streamClosed = true
+              cleanupAbort()
+              try {
+                controller.error(err)
+              } catch {
+                /* 已关闭 */
+              }
+            })
+            res.on('close', () => {
+              if (streamClosed) return
+              streamClosed = true
+              cleanupAbort()
+              if (!res.complete) {
+                try {
+                  controller.error(
+                    signal?.aborted
+                      ? signal.reason instanceof Error
+                        ? signal.reason
+                        : new DOMException('The operation was aborted.', 'AbortError')
+                      : new Error('Loopback stream closed prematurely')
+                  )
+                } catch {
+                  /* 已关闭 */
+                }
+              } else {
+                try {
+                  controller.close()
+                } catch {
+                  /* 已关闭 */
+                }
+              }
+            })
+          },
+          cancel() {
+            streamClosed = true
+            cleanupAbort()
+            res.destroy()
+            req.destroy()
+          }
+        })
+
+        settled = true
+        resolve(
+          new Response(stream, {
+            status,
+            statusText: res.statusMessage ?? '',
+            headers: resHeaders
+          })
+        )
+      }
+    )
+
+    req.setNoDelay(true)
+    req.on('socket', (sock) => {
+      sock.setNoDelay(true)
+    })
+
+    const onAbort = () => {
+      const abortErr =
+        signal?.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError')
+      req.destroy(abortErr)
+      if (!settled) {
+        settled = true
+        reject(abortErr)
+      }
+    }
+    const cleanupAbort = () => {
+      signal?.removeEventListener('abort', onAbort)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+
+    req.on('error', (err) => {
+      cleanupAbort()
+      if (!settled) {
+        settled = true
+        reject(err)
+      }
+    })
+
+    if (bodyStr !== undefined) req.write(bodyStr)
+    req.end()
+  })
+}
+
 async function verifyFileSha256(filePath: string, signal: AbortSignal): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const hash = createHash('sha256')
@@ -145,6 +314,10 @@ async function verifyFileSha256(filePath: string, signal: AbortSignal): Promise<
 
 let eldCache: { detect: (text: string) => { language: string; isReliable: () => boolean } } | null = null
 let s2tConverter: ((text: string) => string) | null = null
+
+function isTraditionalTarget(code: string): boolean {
+  return /(?:hant|tw|hk|mo)/i.test(code)
+}
 
 async function detectWithEld(text: string): Promise<DetectedLang | null> {
   const fast = heuristicDetectLang(text)
@@ -182,6 +355,7 @@ export interface LocalModelManagerOptions {
   resourcesDir: () => string
   customModelPath: () => string
   fetchFn: typeof fetch
+  rpcFetchFn?: typeof fetch
   idleUnloadMs?: number
   urls?: readonly string[]
   expectedBytes?: number
@@ -207,6 +381,10 @@ export class LocalModelManager {
   private lastBroadcastAt = 0
 
   constructor(private opts: LocalModelManagerOptions) {}
+
+  private get rpcFetch(): typeof fetch {
+    return this.opts.rpcFetchFn ?? (this.opts.spawnFn ? this.opts.fetchFn : nodeHttpLoopbackFetch)
+  }
 
   private get expectedBytes(): number {
     return this.opts.expectedBytes ?? HY_MT3_TOTAL_BYTES
@@ -598,8 +776,15 @@ export class LocalModelManager {
     this.idleTimer.unref?.()
   }
 
-  /** 框选期间后台预热推理服务 */
+  /** 框选或输入期间后台预热推理服务与语种检测词典 */
   warm() {
+    if (!eldCache) {
+      void import('eld/small')
+        .then((mod) => {
+          eldCache = mod.eld
+        })
+        .catch(() => {})
+    }
     if (this.endpoint || this.starting) {
       this.touchActivity()
       return
@@ -645,6 +830,8 @@ export class LocalModelManager {
   private async spawnOnce(bin: string, modelPath: string, cpuOnly: boolean): Promise<LocalEndpoint> {
     const port = await allocateLoopbackPort()
     const apiKey = randomUUID()
+    // --no-warmup 省去启动期空跑预热；--cache-reuse 64 开启槽位指令前缀 KV 复用；
+    // 跨语种翻译中源文与译文词表几乎无重叠，不启用 ngram-simple 投机解码以避免 0% 命中率下的批量回滚开销。
     const args = [
       '-m',
       modelPath,
@@ -655,6 +842,9 @@ export class LocalModelManager {
       '--api-key',
       apiKey,
       '--no-webui',
+      '--no-warmup',
+      '--cache-reuse',
+      '64',
       '-c',
       '2048',
       '-np',
@@ -665,9 +855,7 @@ export class LocalModelManager {
       '256',
       '-fa',
       'auto',
-      ...(cpuOnly ? ['-ngl', '0'] : ['--fit', 'on']),
-      '--spec-type',
-      'ngram-simple'
+      ...(cpuOnly ? ['-ngl', '0'] : ['--fit', 'on'])
     ]
 
     const spawnProc = this.opts.spawnFn ?? spawn
@@ -711,10 +899,11 @@ export class LocalModelManager {
         throw new Error(`本地推理服务启动失败：${reason}`)
       }
       try {
-        const res = await this.opts.fetchFn(`${baseURL}/health`, {
+        const res = await this.rpcFetch(`${baseURL}/health`, {
           headers: { Authorization: `Bearer ${apiKey}` },
           signal: AbortSignal.timeout(1200)
         })
+        await res.text().catch(() => '')
         if (res.status === 200) {
           this.child = child
           this.endpoint = { baseURL, apiKey }
@@ -725,7 +914,7 @@ export class LocalModelManager {
       } catch {
         /* 服务端口仍在初始化 */
       }
-      await new Promise((r) => setTimeout(r, 80))
+      await new Promise((r) => setTimeout(r, 25))
     }
 
     try {
@@ -740,11 +929,9 @@ export class LocalModelManager {
   createEngine(): LocalHyMtEngine {
     let tradFn: ((s: string) => string) | undefined
     const inner = new LocalHyMtEngine(
-      async (signal) => {
-        if (!tradFn) tradFn = await ensureTraditionalConverter()
-        return this.ensureServer(signal)
-      },
+      (signal) => this.ensureServer(signal),
       {
+        rpcFetch: (input, init) => this.rpcFetch(input, init),
         detectLang: (text) => detectWithEld(text),
         toTraditional: (text) => (tradFn ? tradFn(text) : text),
         warm: () => this.warm(),
@@ -754,8 +941,20 @@ export class LocalModelManager {
     )
     const origTranslate = inner.translate.bind(inner)
     const origReply = inner.reply.bind(inner)
-    inner.translate = (req, onEvent, signal) => this.withActiveRequest(() => origTranslate(req, onEvent, signal))
-    inner.reply = (req, onDelta, signal) => this.withActiveRequest(() => origReply(req, onDelta, signal))
+    inner.translate = (req, onEvent, signal) =>
+      this.withActiveRequest(async () => {
+        if (!tradFn && isTraditionalTarget(req.target.code)) {
+          tradFn = await ensureTraditionalConverter()
+        }
+        return origTranslate(req, onEvent, signal)
+      })
+    inner.reply = (req, onDelta, signal) =>
+      this.withActiveRequest(async () => {
+        if (!tradFn && (isTraditionalTarget(req.to.code) || isTraditionalTarget(req.from.code))) {
+          tradFn = await ensureTraditionalConverter()
+        }
+        return origReply(req, onDelta, signal)
+      })
     return inner
   }
 
