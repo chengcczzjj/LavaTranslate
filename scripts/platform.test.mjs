@@ -119,8 +119,6 @@ const localBundle = await esbuild({
       export {
         LocalHyMtEngine,
         cleanHyMtOutput,
-        cleanPartialHyMtOutput,
-        extractTaggedProgress,
         extractTaggedSegments,
         groupOcrLines,
         shouldKeepText
@@ -140,8 +138,6 @@ const {
   setPlatform,
   LocalHyMtEngine,
   cleanHyMtOutput,
-  cleanPartialHyMtOutput,
-  extractTaggedProgress,
   extractTaggedSegments,
   groupOcrLines,
   shouldKeepText,
@@ -150,13 +146,16 @@ const {
   nodeHttpLoopbackFetch
 } = await import(`data:text/javascript;base64,${Buffer.from(localBundle.outputFiles[0].text).toString('base64')}`)
 
-test('LocalHyMtEngine groups paragraph OCR lines, progressively streams single & tagged blocks in-place, falls back per-block on untagged output, and runs 2-pass reply', async () => {
+test('LocalHyMtEngine groups paragraph OCR lines, streams completed blocks in reading order for unified blur-reveal animation, falls back per-block on untagged output, and runs 2-pass reply', async () => {
   assert.equal(shouldKeepText('2026-12-11 10:30'), true)
   assert.equal(shouldKeepText('https://example.com/docs'), true)
   assert.equal(shouldKeepText('Translate now'), false)
   assert.equal(cleanHyMtOutput('<think>draft</think>译文：“你好，世界”', 'Hello, world'), '你好，世界')
-  assert.equal(cleanPartialHyMtOutput('<think>draft', 'Hello'), '')
-  assert.equal(cleanPartialHyMtOutput('译文：“你好 ⟦2', 'Hello'), '你好')
+
+  // TranslationLayer must maintain a single unified animation pipeline (no separate streamed branch)
+  const layerSource = readFileSync(join(repoRoot, 'src/renderer/src/components/TranslationLayer.tsx'), 'utf8')
+  assert.equal(/streamed/.test(layerSource), false, 'TranslationLayer must not branch on streamed blocks')
+  assert.match(layerSource, /blur\(6px\)/, 'TranslationLayer must preserve unified blur-to-sharp entrance')
 
   const lines = [
     { id: 1, text: 'First line of paragraph', score: 0.99, box: { x: 20, y: 10, w: 220, h: 20 } },
@@ -174,19 +173,18 @@ test('LocalHyMtEngine groups paragraph OCR lines, progressively streams single &
   const partialTags = extractTaggedSegments('⟦1⟧ 第一段译文\n⟦2⟧ 第二段尚未结束', true)
   assert.equal(partialTags.get(1), '第一段译文')
   assert.equal(partialTags.has(2), false)
-  const prog = extractTaggedProgress('⟦1⟧ 第一段译文\n⟦2⟧ 第二段正在逐字 ⟦')
-  assert.equal(prog.completed.get(1), '第一段译文')
-  assert.deepEqual(prog.active, { id: 2, text: '第二段正在逐字' })
   const finalTags = extractTaggedSegments('⟦1⟧ 第一段译文\n⟦2⟧ 第二段完整译文', false)
   assert.equal(finalTags.get(2), '第二段完整译文')
 
   const calls = []
-  const sseResponse = (chunks) => {
+  let gateSecondFinish = null
+  const sseResponse = (chunks, beforeLastChunk = null) => {
     const encoder = new TextEncoder()
     const body = new ReadableStream({
-      start(ctl) {
-        for (const text of chunks) {
-          ctl.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`))
+      async start(ctl) {
+        for (let i = 0; i < chunks.length; i++) {
+          if (beforeLastChunk && i === chunks.length - 1) await beforeLastChunk()
+          ctl.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: chunks[i] } }] })}\n\n`))
         }
         ctl.enqueue(encoder.encode('data: [DONE]\n\n'))
         ctl.close()
@@ -208,7 +206,7 @@ test('LocalHyMtEngine groups paragraph OCR lines, progressively streams single &
         return sseResponse(['单段首字', '继续逐字出现'])
       }
       if (mode === 'tagged') {
-        return sseResponse(['⟦1⟧ 第一段', '完整中文\n⟦2⟧ 独立', '按钮'])
+        return sseResponse(['⟦1⟧ 第一段', '完整中文\n⟦2⟧ 独立', '按钮'], gateSecondFinish)
       }
       if (mode === 'untagged') {
         if (prompt.includes('⟦1⟧')) return sseResponse(['没有标签的合并输出'])
@@ -225,7 +223,7 @@ test('LocalHyMtEngine groups paragraph OCR lines, progressively streams single &
     { detectLang: () => ({ code: 'en', name: '英语' }) }
   )
 
-  // Single-paragraph selection must emit live streaming=true partial text before the finalized block with identical key
+  // Single-paragraph selection emits one finalized block once complete (matching cloud BlockParser)
   mode = 'single'
   const singleEvents = []
   await engine.translate(
@@ -234,31 +232,37 @@ test('LocalHyMtEngine groups paragraph OCR lines, progressively streams single &
     new AbortController().signal
   )
   const singleBlocks = singleEvents.filter((e) => e.type === 'block').map((e) => e.block)
-  assert.ok(singleBlocks.some((b) => b.streaming === true && b.translation === '单段首字'), 'must stream first token immediately')
-  const singleFinal = singleBlocks.filter((b) => !b.streaming)
-  assert.equal(singleFinal.length, 1)
-  assert.equal(singleFinal[0].translation, '单段首字继续逐字出现')
-  assert.equal(singleBlocks[0].key, singleFinal[0].key, 'streaming and finalized block must share identical key for in-place upsert')
+  assert.equal(singleBlocks.length, 1)
+  assert.equal('streaming' in singleBlocks[0], false)
+  assert.equal(singleBlocks[0].translation, '单段首字继续逐字出现')
 
-  // Multi-block batch must also emit live streaming=true updates per active ⟦N⟧ tag before finalized blocks
+  // Multi-block batch emits completed ⟦1⟧ mid-stream as soon as ⟦2⟧ starts, with keep blocks ordered in reading sequence
   mode = 'tagged'
   const events1 = []
+  let releaseLast = null
+  const waitGate = new Promise((r) => { releaseLast = r })
+  let sawMidStream = false
+  gateSecondFinish = async () => {
+    await new Promise((r) => setTimeout(r, 10))
+    const midBlocks = events1.filter((e) => e.type === 'block').map((e) => e.block)
+    // ⟦1⟧ and the following keep block ('12:45') must already be emitted in reading order while ⟦2⟧ is still generating
+    assert.deepEqual(midBlocks.map((b) => b.translation), ['第一段完整中文', '12:45'])
+    sawMidStream = true
+    releaseLast()
+    await waitGate
+  }
   await engine.translate(
     { lines, target: { code: 'zh-Hans', name: '简体中文', native: '简体中文' }, styleHint: '' },
     (e) => events1.push(e),
     new AbortController().signal
   )
-  const allBlocks1 = events1.filter((e) => e.type === 'block').map((e) => e.block)
-  const streaming1 = allBlocks1.filter((b) => b.streaming)
-  assert.ok(streaming1.some((b) => b.translation === '第一段'), 'must stream partial ⟦1⟧ before ⟦2⟧ starts')
-  assert.ok(streaming1.some((b) => b.translation === '独立'), 'must stream partial final ⟦2⟧ block before completion')
-  const blocks1 = allBlocks1.filter((b) => !b.streaming)
+  gateSecondFinish = null
+  assert.equal(sawMidStream, true)
+  const blocks1 = events1.filter((e) => e.type === 'block').map((e) => e.block)
   assert.equal(blocks1.length, 3)
-  assert.equal(blocks1.find((b) => b.keep)?.translation, '12:45')
-  const tr1 = blocks1.filter((b) => !b.keep)
-  assert.equal(tr1.length, 2)
-  assert.equal(tr1[0].translation, '第一段完整中文')
-  assert.equal(tr1[1].translation, '独立按钮')
+  assert.ok(blocks1.every((b) => !('streaming' in b)), 'blocks must never carry partial streaming state')
+  assert.deepEqual(blocks1.map((b) => b.translation), ['第一段完整中文', '12:45', '独立按钮'])
+  assert.equal(blocks1[1].keep, true)
 
   // Untagged batch output triggers per-block fallback so no OCR block is ever dropped
   mode = 'untagged'
@@ -268,7 +272,7 @@ test('LocalHyMtEngine groups paragraph OCR lines, progressively streams single &
     (e) => events2.push(e),
     new AbortController().signal
   )
-  const tr2 = events2.filter((e) => e.type === 'block' && !e.block.keep && !e.block.streaming).map((e) => e.block)
+  const tr2 = events2.filter((e) => e.type === 'block' && !e.block.keep).map((e) => e.block)
   assert.equal(tr2.length, 2)
   assert.equal(tr2[0].translation, '兜底段落译文')
   assert.equal(tr2[1].translation, '兜底按钮译文')

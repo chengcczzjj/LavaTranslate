@@ -1685,7 +1685,7 @@ ipcMain.on('translate:start', async (e, msg: TranslateRequestMsg) => {
       if (ev.type === 'lang') {
         seenLang = { code: ev.code, name: ev.name, chat: ev.chat }
         cache?.setLang(seenLang)
-      } else if (ev.type === 'block' && !ev.block.streaming) {
+      } else if (ev.type === 'block') {
         cache?.add(lines!, ev.block, seenLang)
       }
       send(ev)
