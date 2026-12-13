@@ -44,7 +44,7 @@ import {
   type TranslateEvent,
   type TranslateRequestMsg
 } from '../shared/types'
-import { captureAll, cropRgba, rgbaToBgra, sameRegionRgba, type DisplayCapture } from './capture'
+import { captureAll, cropRgba, preloadCapture, rgbaToBgra, sameRegionRgba, type DisplayCapture } from './capture'
 import { chatgptSession, findOpenAISources, resolveProvider } from './credentials'
 import { detectProvider } from '../core/detect'
 import { langFor } from '../core/lang'
@@ -69,7 +69,8 @@ import {
   keyDown,
   promoteOverlay,
   restoreForeground,
-  VK_SPACE
+  VK_SPACE,
+  warmWin32
 } from './winapi'
 import {
   configureMacOverlay,
@@ -502,15 +503,12 @@ function createOverlay(display: Display): Overlay {
         hardTimer = null
         if (overlay.loaded) return
         overlay.loaded = true
-        if (!overlayActive && !AUTOTEST && (typeof win.isDestroyed !== 'function' || !win.isDestroyed())) {
-          win.webContents.setBackgroundThrottling?.(true)
-        }
         resolve()
       }
       overlay.markReady = done
       win.webContents.once('did-finish-load', () => {
         if (overlay.loaded || finishTimer) return
-        finishTimer = setTimeout(done, 80)
+        finishTimer = setTimeout(done, 16)
         finishTimer.unref?.()
       })
       win.webContents.once('did-fail-load', done)
@@ -615,12 +613,30 @@ let quickState: QuickWinState | null = null
 let quickGeneration = 0
 let quickSessionId = 0
 let quickRevealTimer: NodeJS.Timeout | null = null
+let quickWarmTimer: NodeJS.Timeout | null = null
 let quickDragTimer: NodeJS.Timeout | null = null
 
 function clearQuickRevealTimer() {
   if (!quickRevealTimer) return
   clearTimeout(quickRevealTimer)
   quickRevealTimer = null
+}
+
+function clearQuickWarmTimer() {
+  if (!quickWarmTimer) return
+  clearTimeout(quickWarmTimer)
+  quickWarmTimer = null
+}
+
+function scheduleQuickBackendWarm(generation = quickGeneration) {
+  clearQuickWarmTimer()
+  quickWarmTimer = setTimeout(() => {
+    quickWarmTimer = null
+    if (quitting || generation !== quickGeneration || !quickState?.open || modalDialogOpen()) return
+    ;(engine ?? buildEngine(settings.get()))?.warm?.()
+    void ensureFreshToken()
+  }, 16)
+  quickWarmTimer.unref?.()
 }
 
 function stopQuickDrag() {
@@ -696,6 +712,7 @@ function destroyQuickWindow(target?: BrowserWindow) {
   quickState = null
   quickGeneration++
   clearQuickRevealTimer()
+  clearQuickWarmTimer()
   stopQuickDrag()
   const wcId = state.win.webContents?.id
   if (wcId !== undefined) {
@@ -710,6 +727,7 @@ function destroyQuickWindow(target?: BrowserWindow) {
 function hideQuickWindow() {
   quickGeneration++
   clearQuickRevealTimer()
+  clearQuickWarmTimer()
   stopQuickDrag()
   if (!quickState) return
   const state = quickState
@@ -734,7 +752,6 @@ function hideQuickWindow() {
     hideWindowNative?.(hwndOf(win.getNativeWindowHandle()))
   }
   win.webContents.send('quick:reset')
-  if (!AUTOTEST) win.webContents.setBackgroundThrottling?.(true)
 }
 
 function ensureQuickWindow(initial: ReturnType<typeof resolveQuickWindow>, origin: QuickOrigin, workArea: Rect): QuickWinState {
@@ -801,15 +818,12 @@ function ensureQuickWindow(initial: ReturnType<typeof resolveQuickWindow>, origi
         hardTimer = null
         if (state.loaded) return
         state.loaded = true
-        if (!state.open && !AUTOTEST && (typeof win.isDestroyed !== 'function' || !win.isDestroyed())) {
-          win.webContents.setBackgroundThrottling?.(true)
-        }
         resolve()
       }
       state.markReady = done
       win.webContents.once('did-finish-load', () => {
         if (state.loaded || finishTimer) return
-        finishTimer = setTimeout(done, 80)
+        finishTimer = setTimeout(done, 16)
         finishTimer.unref?.()
       })
       win.webContents.once('did-fail-load', done)
@@ -832,6 +846,7 @@ function ensureQuickWindow(initial: ReturnType<typeof resolveQuickWindow>, origi
     if (quickState?.win === win) {
       quickState = null
       clearQuickRevealTimer()
+      clearQuickWarmTimer()
       stopQuickDrag()
     }
   })
@@ -852,6 +867,7 @@ function showQuickWindow(state: QuickWinState, refocusInput = false) {
   state.win.focus()
   state.win.webContents.focus()
   if (refocusInput) state.win.webContents.send('quick:focus')
+  scheduleQuickBackendWarm()
 }
 
 ipcMain.on('quick:loaded', (e) => {
@@ -937,6 +953,31 @@ function onHotkey() {
   else void startCapture(true)
 }
 
+let captureWarmTimer: NodeJS.Timeout | null = null
+const revealedDisplays = new Set<number>()
+
+function clearCaptureWarmTimer() {
+  if (!captureWarmTimer) return
+  clearTimeout(captureWarmTimer)
+  captureWarmTimer = null
+}
+
+/**
+ * 截屏遮罩已上屏显示后，利用用户移动鼠标与拖拽框选的时间窗口后台预热翻译引擎与 OCR 会话，
+ * 彻底消除首次启动截图时加载 ONNX Runtime / DirectML / 本地模型对抓屏与首帧显示的阻塞。
+ */
+function scheduleCaptureBackendWarm(generation = captureGeneration, delayMs = 16) {
+  clearCaptureWarmTimer()
+  captureWarmTimer = setTimeout(() => {
+    captureWarmTimer = null
+    if (quitting || !overlayActive || generation !== captureGeneration || modalDialogOpen()) return
+    ;(engine ?? buildEngine(settings.get()))?.warm?.()
+    void ensureFreshToken()
+    if (!AUTOTEST && !mockEngine && typeof ocr.init === 'function') void ocr.init().catch(() => {})
+  }, delayMs)
+  captureWarmTimer.unref?.()
+}
+
 /** 直接输入一句话翻译：打开独立紧凑悬浮窗，彻底脱离全屏截屏遮罩，窗口外画面变化与鼠标操作完全穿透。 */
 function startQuick() {
   if (modalDialogOpen()) {
@@ -945,9 +986,6 @@ function startQuick() {
   }
   // 立即取消并同步隐藏所有全屏截屏遮罩，确保不会残留在屏幕上或占用 Windows 空格钩子。
   void hideOverlays(true)
-  const cur = settings.get()
-  ;(engine ?? buildEngine(cur))?.warm?.()
-  void ensureFreshToken()
   if (quickState?.open && isQuickHealthy(quickState)) {
     if (quickState.win.isVisible()) showQuickWindow(quickState, true)
     return
@@ -962,6 +1000,7 @@ async function openQuick() {
   }
   const generation = ++quickGeneration
   clearQuickRevealTimer()
+  clearQuickWarmTimer()
   stopQuickDrag()
   const displays = screen.getAllDisplays()
   const cursor = screen.getCursorScreenPoint()
@@ -994,7 +1033,6 @@ async function openQuick() {
   }
   setQuickBounds(state, layout.bounds, true)
   const cur = settings.get()
-  ;(engine ?? buildEngine(cur))?.warm?.()
   const msg: QuickShowMsg = {
     sessionId: ++quickSessionId,
     tone: cur.replyTone,
@@ -1021,12 +1059,12 @@ async function startCapture(fromHotkey = false) {
   const generation = ++captureGeneration
   captureRevealAt = fromHotkey ? tHotkey + CAPTURE_REVEAL_DELAY_MS : 0
   clearAllShowTimers()
+  clearCaptureWarmTimer()
+  revealedDisplays.clear()
   if (hiding) await hiding
   if (generation !== captureGeneration || modalDialogOpen()) return
   rememberForeground()
   overlayActive = true
-  // 按下截图热键瞬间立刻并发预热引擎（本地 llama-server 装入显存 / 云端 TLS 握手），与截屏和用户框选动作完全重叠
-  ;(engine ?? buildEngine(settings.get()))?.warm?.()
   // The native worker owns this short lease, even if capture blocks the main loop.
   if (process.platform === 'win32' && !AUTOTEST) {
     await winSpace.setCaptureSpace(true, 3000)
@@ -1058,10 +1096,6 @@ async function startCapture(fromHotkey = false) {
     for (const o of overlays.values()) {
       if (isOverlayHealthy(o)) o.win.webContents.setBackgroundThrottling?.(false)
     }
-    // 截图与后续框选期间同步预热闲置释放过的 OCR 会话
-    const cur = settings.get()
-    void ensureFreshToken()
-    if (!AUTOTEST && !mockEngine && typeof ocr.init === 'function') void ocr.init().catch(() => {})
     const caps = await captureAll()
     if (generation !== captureGeneration || !overlayActive) return
     const pending = caps.map((c) => overlays.get(c.display.id)).filter((o): o is Overlay => !!o && !o.loaded)
@@ -1090,7 +1124,8 @@ function presentCaptures(caps: DisplayCapture[], refresh = false) {
   overlayActive = true
   if (refresh) captureRevealAt = 0
   clearAllShowTimers()
-  ;(engine ?? buildEngine(s))?.warm?.()
+  clearCaptureWarmTimer()
+  revealedDisplays.clear()
   captures = new Map(caps.map((c) => [c.display.id, c]))
   ocrCache.clear()
   const cursor = screen.getCursorScreenPoint()
@@ -1141,6 +1176,13 @@ function revealOverlay(o: Overlay, fallback = false) {
     const extra = process.platform === 'win32' ? ` topmost=${isTopmost(hwndOf(o.win.getNativeWindowHandle()))}` : ''
     console.log('[show] visible display', o.displayId, Date.now() - tHotkey, 'ms', 'focused', o.win.isFocused(), 'bounds', JSON.stringify(o.win.getBounds()), extra)
   }
+  revealedDisplays.add(o.displayId)
+  let expected = 0
+  for (const id of captures.keys()) {
+    const target = overlays.get(id)
+    if (target && isOverlayHealthy(target)) expected++
+  }
+  scheduleCaptureBackendWarm(captureGeneration, revealedDisplays.size >= Math.max(1, expected) ? 16 : 80)
 }
 
 function showOverlayWindow(o: Overlay, notifySpace = true) {
@@ -1304,7 +1346,6 @@ function hideOverlayList(targets: Overlay[], restoreFocus: boolean) {
   for (const o of alive) {
     if (!isOverlayHealthy(o)) continue
     o.win.webContents.send('overlay:reset')
-    if (!overlayActive && !AUTOTEST) o.win.webContents.setBackgroundThrottling?.(true)
   }
 }
 
@@ -1323,6 +1364,8 @@ function hideOverlays(immediate = false, restoreFocus = false) {
   hideGeneration++
   captureRevealAt = 0
   clearAllShowTimers()
+  clearCaptureWarmTimer()
+  revealedDisplays.clear()
   for (const timer of revealTimers.values()) clearTimeout(timer)
   revealTimers.clear()
   cancelFades()
@@ -2395,11 +2438,12 @@ function migrateLegacy() {
   }
 }
 
+let idlePreloadTimer: NodeJS.Timeout | null = null
+
 export const startup = app.whenReady().then(async () => {
   migrateLegacy()
   let s = settings.load()
   if (!s.installId) s = settings.update({ installId: `urn:uuid:${randomUUID()}` })
-  loadModelCaps()
   if (process.env.LENS_REVIEW || process.env.LENS_MOCK || process.env.LENS_PASSTEST) {
     const dev = await import('./devtest')
     if (process.env.LENS_REVIEW) fixtureEngine = new dev.FixtureEngine()
@@ -2409,15 +2453,35 @@ export const startup = app.whenReady().then(async () => {
       mockTranslateCalls = () => m.translateCalls
     }
   }
+
+  // 最优先启动遮罩窗口预热与全局快捷键注册，让刚启动应用后的首次按键能够立即响应
+  syncOverlays()
+  screen.on('display-added', syncOverlays)
+  screen.on('display-removed', syncOverlays)
+  screen.on('display-metrics-changed', syncOverlays)
+
+  const onWinSpacePress = (recording: boolean) => {
+    if (recording) settingsWin?.webContents.send('hotkey:recorded', 'Super+Space')
+    else onHotkey()
+  }
+  const onWinSpaceExpired = () => {
+    if (quitting) return
+    if (overlayActive) logError('overlay expired', `framesShown=${framesShown} heartbeats=${overlayHeartbeats.size}/${captures.size}`)
+    void hideOverlays(true, true)
+  }
+  if (typeof winSpace.configure === 'function') {
+    winSpace.configure(onWinSpacePress, requestScrollAtCursor, onWinSpaceExpired)
+  } else {
+    await winSpace.start(onWinSpacePress, requestScrollAtCursor, onWinSpaceExpired)
+  }
+  const hotkeyReady = registerHotkey(s.hotkey)
+
+  loadModelCaps()
   sentLang = uiLang()
   updateMacMenu()
   if (isMac) app.dock?.setIcon(nativeImage.createFromPath(appIcon))
   buildEngine(s)
   // OCR loads on the first capture/settings request, not during Windows sign-in.
-  syncOverlays()
-  screen.on('display-added', syncOverlays)
-  screen.on('display-removed', syncOverlays)
-  screen.on('display-metrics-changed', syncOverlays)
 
   const trayImage = nativeImage.createFromPath(join(resources, 'tray.png'))
   tray = new Tray(isMac ? trayImage.resize({ width: 18, height: 18 }) : trayImage)
@@ -2454,21 +2518,16 @@ export const startup = app.whenReady().then(async () => {
     }
   })
 
-  const onWinSpacePress = (recording: boolean) => {
-    if (recording) settingsWin?.webContents.send('hotkey:recorded', 'Super+Space')
-    else onHotkey()
+  const ok = await hotkeyReady
+  if (!AUTOTEST) {
+    idlePreloadTimer = setTimeout(() => {
+      idlePreloadTimer = null
+      if (quitting) return
+      if (process.platform === 'win32') warmWin32?.()
+      preloadCapture?.()
+    }, 120)
+    idlePreloadTimer.unref?.()
   }
-  const onWinSpaceExpired = () => {
-    if (quitting) return
-    if (overlayActive) logError('overlay expired', `framesShown=${framesShown} heartbeats=${overlayHeartbeats.size}/${captures.size}`)
-    void hideOverlays(true, true)
-  }
-  if (typeof winSpace.configure === 'function') {
-    winSpace.configure(onWinSpacePress, requestScrollAtCursor, onWinSpaceExpired)
-  } else {
-    await winSpace.start(onWinSpacePress, requestScrollAtCursor, onWinSpaceExpired)
-  }
-  const ok = await registerHotkey(s.hotkey)
   if (process.platform === 'win32') {
     const releaseInput = () => { void hideOverlays(true); void winSpace.setMode(0) }
     powerMonitor.on('lock-screen', releaseInput)
@@ -2688,8 +2747,14 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   quitting = true
+  if (idlePreloadTimer) {
+    clearTimeout(idlePreloadTimer)
+    idlePreloadTimer = null
+  }
   cancelFades()
+  clearCaptureWarmTimer()
   clearQuickRevealTimer()
+  clearQuickWarmTimer()
   stopQuickDrag()
   flushModelCaps()
   engine?.dispose()

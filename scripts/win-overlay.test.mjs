@@ -257,6 +257,8 @@ function overlayHarness(opts = {}) {
   const nativeVisible = new Set()
   let currentFg = opts.initialForeground ?? 999
   let ocrCalls = 0
+  let ocrInits = 0
+  let engineWarms = 0
   const { sameRegionRgba } = loadTs('src/main/capture.ts', {
     electron: { screen },
     './capture-geometry': loadTs('src/main/capture-geometry.ts')
@@ -281,11 +283,15 @@ function overlayHarness(opts = {}) {
     },
     '../shared/types': { LANGUAGES: [{ code: 'zh-Hans', name: '简体中文', native: '简体中文' }], providerInfo: () => ({ id: 'gemini', api: 'chat' }) },
     './capture': { captureAll, cropRgba: () => Buffer.alloc(4), rgbaToBgra: noop, sameRegionRgba },
-    './credentials': { chatgptSession: () => null, findOpenAISources: () => [], resolveProvider: () => null },
+    './credentials': {
+      chatgptSession: () => null,
+      findOpenAISources: () => [],
+      resolveProvider: () => (opts.withEngine ? { info: { id: 'gemini', api: 'chat' }, baseURL: 'https://api.example.com/v1', apiKey: 'k', model: 'm' } : null)
+    },
     '../core/detect': { detectProvider: noop },
     '../core/lang': { langFor: noop },
     '../core/platform': { setPlatform: noop },
-    './ocr': { PaddleOcr: class { async recognize() { ocrCalls++; return [] } } },
+    './ocr': { PaddleOcr: class { async init() { ocrInits++ } async recognize() { ocrCalls++; return [] } } },
     './ocr-language': { matchesTargetLanguage: async () => false },
     './pricing': { refreshPrices: noop, sortByPrice: () => [] },
     './updater': { check: noop, initUpdater: noop, installNow: noop, setAutoUpdate: noop, updateState: () => ({ state: 'idle', version: '1.4.11' }) },
@@ -322,7 +328,7 @@ function overlayHarness(opts = {}) {
     '../shared/mac-update': { macUpdateText: () => '' },
     './win-space': { WinSpaceHotkey: FakeWinSpace },
     './local-model': { LocalModelManager: class { state() { return { engineReady: true, ready: false, loaded: false, totalBytes: 1348432160, downloadedBytes: 0, percent: 0, speedBytesPerSec: 0, phase: 'idle' } } createEngine() { return null } unload() {} dispose() {} } },
-    '../core/translator': { OpenAIEngine: class {}, TranslateError: Error },
+    '../core/translator': { OpenAIEngine: class { warm() { engineWarms++ } dispose() {} }, TranslateError: Error },
     './chatgpt': { cancelSignIn: noop, listPlanModels: noop, refresh: noop, SignInExpired: Error, signIn: noop },
     './devtest': { fakeModelServer: noop, FixtureEngine: class {}, MockEngine: class {}, runAutotest: noop, runEngineTest: noop, runI18nShots: noop, runPassTest: noop, runReview: noop, runSignInTest: noop },
     './diagnostics': { logError: (kind, detail) => { errors.push([kind, detail]); return null } }
@@ -334,6 +340,8 @@ function overlayHarness(opts = {}) {
     setForeground: (hwnd) => { currentFg = hwnd },
     getForeground: () => currentFg,
     getOcrCalls: () => ocrCalls,
+    getOcrInits: () => ocrInits,
+    getEngineWarms: () => engineWarms,
     pressHotkey: () => onHotkeyPress(false)
   }
 }
@@ -989,6 +997,111 @@ test('Space passthrough page-turn truly hides visible overlays before recapture 
   assert.equal(frames[0].refresh, true)
   assert.equal(frames[0].pixels[0], 210, 'delivered frame must contain updated page 2 pixels, not stuck page 1 pixels')
 })
+
+test('first capture defers OCR and engine warm-up until after all overlays reveal, and double-tap quick mode never loads OCR', async () => {
+  const h = overlayHarness({ withEngine: true })
+  await h.mod.startup
+  const [w1, w2] = h.createdWindows
+  h.ipc.emit('overlay:ready', { sender: w1.webContents })
+  h.ipc.emit('overlay:ready', { sender: w2.webContents })
+
+  assert.equal(h.getOcrInits(), 0, 'startup must not initialize ONNX Runtime')
+  assert.equal(h.getEngineWarms(), 0, 'startup must not pre-warm engine')
+
+  // Fast double-tap into Quick mode cancels capture before reveal -> OCR never loads, engine warms only after quick window is shown.
+  h.pressHotkey()
+  await flush()
+  h.pressHotkey()
+  await flush()
+  const q = h.createdWindows[2]
+  h.ipc.emit('quick:loaded', { sender: q.webContents })
+  await flush()
+  assert.equal(h.getOcrInits(), 0, 'double-tap quick mode must never initialize OCR')
+  assert.equal(h.getEngineWarms(), 0, 'engine warm waits until quick floating window is visible')
+
+  h.ipc.emit('quick:ready', { sender: q.webContents })
+  assert.equal(q.visible, true)
+  await new Promise((r) => setTimeout(r, 35))
+  assert.equal(h.getEngineWarms(), 1, 'engine warms right after quick window reveals')
+  assert.equal(h.getOcrInits(), 0, 'quick mode still leaves OCR unloaded')
+  h.ipc.emit('quick:close', { sender: q.webContents })
+
+  // First real screenshot capture: during captureAll(), presentCaptures(), and showOverlayWindow(opacity=0), neither OCR nor engine warm blocks UI reveal.
+  h.ipc.emit('capture:start')
+  await flush()
+  await flush()
+  assert.equal(h.getOcrInits(), 0, 'captureAll and presentCaptures must not block on cold OCR init')
+  assert.equal(h.getEngineWarms(), 1, 'captureAll and presentCaptures must not block on engine warm')
+
+  h.ipc.emit('overlay:frame-ready', { sender: w1.webContents })
+  h.ipc.emit('overlay:frame-ready', { sender: w2.webContents })
+  assert.equal(w1.opacity, 0)
+  assert.equal(h.getOcrInits(), 0, 'opacity=0 pre-paint must finish before OCR warm starts')
+
+  // Monitor 1 reveals; Monitor 2 has not revealed yet -> short grace window avoids stalling Monitor 2 reveal.
+  h.ipc.emit('overlay:visible', { sender: w1.webContents })
+  assert.equal(w1.opacity, 1)
+  assert.equal(h.getOcrInits(), 0)
+
+  // Monitor 2 reveals -> all displays visible on screen -> background warm fires after 1-frame settle.
+  h.ipc.emit('overlay:visible', { sender: w2.webContents })
+  assert.equal(w2.opacity, 1)
+  await new Promise((r) => setTimeout(r, 35))
+  assert.equal(h.getOcrInits(), 1, 'OCR warms in background once overlays are visible')
+  assert.equal(h.getEngineWarms(), 2, 'engine warms in background once overlays are visible')
+  h.ipc.emit('overlay:close')
+})
+
+test('WinSpaceHotkey setCaptureSpace skips blocking revision roundtrip when Super+Space hook is already active', async () => {
+  const workers = []
+  let revisionAcks = 0
+  class FakeWorker extends EventEmitter {
+    constructor(_script, opts) {
+      super()
+      this.state = new Int32Array(opts.workerData)
+      Atomics.store(this.state, 1, 77)
+      workers.push(this)
+      setImmediate(() => this.emit('message', 'ready'))
+    }
+    unref() {}
+  }
+  const koffi = {
+    load: () => ({
+      func: () => () => {
+        const w = workers.at(-1)
+        const rev = w ? Atomics.load(w.state, 7) : 0
+        // Only reply if a new revision was actually requested via apply().
+        if (w && rev > revisionAcks) {
+          revisionAcks = rev
+          setImmediate(() => w.emit('message', { revision: rev, ok: true }))
+        }
+        return 1
+      }
+    })
+  }
+  const stateMod = loadTs('src/main/win-space-state.ts')
+  const { WinSpaceHotkey } = loadTs('src/main/win-space.ts', {
+    'node:worker_threads': { Worker: FakeWorker },
+    koffi,
+    './win-space-state': stateMod
+  })
+
+  const hk = new WinSpaceHotkey()
+  hk.configure(noop, noop, noop)
+  assert.equal(await hk.setMode(1), true)
+  assert.equal(revisionAcks, 1)
+
+  // With mode=1 hook already confirmed active, setCaptureSpace(true) and setCaptureSpace(false) must resolve without incrementing revision or awaiting worker IPC.
+  assert.equal(await hk.setCaptureSpace(true, 3000), true)
+  assert.equal(Atomics.load(workers[0].state, stateMod.KEY_STATE.capture), 1)
+  assert.equal(revisionAcks, 1, 'must not wait for a new revision roundtrip when hook is already active')
+
+  assert.equal(await hk.setCaptureSpace(false), true)
+  assert.equal(Atomics.load(workers[0].state, stateMod.KEY_STATE.capture), 0)
+  assert.equal(revisionAcks, 1)
+  hk.stop()
+})
+
 
 
 

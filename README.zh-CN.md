@@ -26,14 +26,15 @@
 
 | 平台 | 下载入口 | 第一次翻译 |
 | --- | --- | --- |
-| Windows 10/11 · x64 | [Windows 安装程序（.exe），v1.5.1](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.1/LavaTranslate-Setup-1.5.1.exe) | 按 **Win + 空格**，拖动框选即可识别文字。双击托盘图标可配置翻译服务。 |
+| Windows 10/11 · x64 | [Windows 安装程序（.exe），v1.5.2](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.2/LavaTranslate-Setup-1.5.2.exe) | 按 **Win + 空格**，拖动框选即可识别文字。双击托盘图标可配置翻译服务。 |
 | 安卓 10 及以上 · arm64 | [安卓安装包（APK），v1.4.7](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.7/LavaTranslate-Android-1.4.7.apk) | 打开应用，填写 API Key。安卓 11 及以上可在「无障碍」中启用 LavaTranslate，再点应用图标 →「翻译」。安卓 10 使用「截屏授权」。 |
-| macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v1.5.1](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.1/LavaTranslate-Mac-1.5.1-arm64.dmg) | 从菜单栏图标打开「设置」，配置翻译服务。按 **Option + 空格**，按提示授予录屏权限后即可框选。 |
+| macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v1.5.2](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.2/LavaTranslate-Mac-1.5.2-arm64.dmg) | 从菜单栏图标打开「设置」，配置翻译服务。按 **Option + 空格**，按提示授予录屏权限后即可框选。 |
 
 Windows 安装程序尚未签名。如果 SmartScreen 显示「未知发布者」，确认文件来自上方发布链接后，可点「更多信息 → 仍要运行」。
 
 ### 近期版本改动
 
+- **Windows 和 Mac 1.5.2** 消除冷启动软件后首次按键截图的界面弹出延迟，同时保持后台常驻内存与显存极致轻量：将本地 OCR（`onnxruntime-node` 与 DirectML 预热）、`llama-server` 与云端连接预热全量后置到所有显示器遮罩完成首帧显示（`opacity: 1`）之后并在极速框选时自动跳过空跑预热，移除预热阶段同步解析 `1.6 MB` `eld/small` 词表的主线程阻塞与 `.gguf` 重复读盘，将 `openai`/`electron-updater`/`koffi`/`node-screenshots` 改为按需懒加载并启用 `Win + 空格` 原子写入快路径，同时取消隐藏遮罩后台唤醒节流、实现首帧暗色遮罩与提示零延迟同步直出。[版本说明](docs/releases/v1.5.2.md)
 - **Windows 和 Mac 1.5.1** 为本地离线翻译（`Hy-MT3-1.8B`）补齐截屏原位真·逐字流式上屏，并全链路降低首字延迟：新增 `node:http` `TCP_NODELAY` 本地回环直连（绕过 Chromium `net.fetch` 代理评估与流帧聚合缓冲、取消时瞬间断开套接字释放算力），截图热键/双击快速输入/开启本地开关瞬间并发预热显存，`llama-server` 启用 `--no-warmup` 与 `--cache-reuse 64` 前缀 KV 复用并移除跨语种低命中的 `ngram-simple` 投机解码，结合首屏极速微分批与并行语种检测让首字更快清晰浮现。[版本说明](docs/releases/v1.5.1.md)
 - **Windows 和 Mac 1.5.0** 新增桌面端本地离线翻译（内置 `llama.cpp` 推理引擎 + 按需断点续传下载 `1.26 GB` 腾讯混元 `Hy-MT3-1.8B` 模型或导入本地 `.gguf`，支持 Vulkan / Metal 硬件加速与 CPU 自动回退、闲置 5 分钟自动释放显存回 `0 MB`、版面几何聚合成段及回复回译；设置页移除原问卷，在「概览」与「翻译服务」提供原生「开启本地翻译」开关与 `Tips` 资源说明），并修复按住空格翻页后偶发卡在第一次截屏内容的问题。[版本说明](docs/releases/v1.5.0.md)
 - **Windows 和 Mac 1.4.16** 修复截图翻译按 `Esc` 取消后残留全透明遮挡层拦截鼠标点击的问题（Windows 多屏环境尤为明显）：`Esc` / 关闭操作改为同步立即隐藏全部显示器遮罩、消除 140ms 淡出期间的点击拦截，隐藏态始终保持鼠标穿透与非置顶并增加 Win32 原生隐藏兜底，多屏下先隐藏非焦点屏并交还打开前的外部前台窗口焦点，同时清扫残留可见窗口并拦截迟到 IPC 与输入翻译窗重叠唤起。[版本说明](docs/releases/v1.4.16.md)

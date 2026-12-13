@@ -9,6 +9,15 @@ function getScreenshots() {
   return (nsMod ??= require('node-screenshots') as typeof import('node-screenshots'))
 }
 
+/** 启动空闲期预加载原生截图扩展（仅载入动态库，不枚举显示器或抓屏，不会触发系统录屏授权） */
+export function preloadCapture(): void {
+  try {
+    getScreenshots()
+  } catch {
+    /* 留待实际截图时按常规流程报错 */
+  }
+}
+
 export interface DisplayCapture {
   display: Display
   width: number

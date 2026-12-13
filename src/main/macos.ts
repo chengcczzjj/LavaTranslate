@@ -1,6 +1,5 @@
 // macOS 系统权限与全局空格状态；只在 Mac 上加载系统框架。
 import { app, dialog, shell, systemPreferences, type BrowserWindow } from 'electron'
-import { load } from 'koffi'
 import { uiLang } from './i18n'
 
 export const isMac = process.platform === 'darwin'
@@ -38,6 +37,8 @@ function api(): Quartz | null {
   if (!isMac) return null
   if (quartz !== undefined) return quartz
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { load } = require('koffi') as typeof import('koffi')
     const cg = load('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
     quartz = {
       requestCapture: cg.func('bool CGRequestScreenCaptureAccess()'),

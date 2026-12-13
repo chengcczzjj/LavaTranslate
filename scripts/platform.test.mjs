@@ -442,3 +442,29 @@ test('nodeHttpLoopbackFetch streams SSE chunks without coalescing and destroys s
   }
 })
 
+test('isValidGgufFile caches valid header checks and invalidates on file mutation, and built main bundle has no heavy top-level external requires', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lava-gguf-cache-'))
+  try {
+    const file = join(dir, 'sample.gguf')
+    const valid = Buffer.alloc(1024)
+    valid.write('GGUF', 0, 'ascii')
+    valid.writeUInt32LE(3, 4)
+    writeFileSync(file, valid)
+    assert.equal(isValidGgufFile(file, 1024), true)
+    assert.equal(isValidGgufFile(file, 1024), true, 'cached repeat check must stay true')
+
+    // Mutate file length / content -> cache must invalidate immediately
+    writeFileSync(file, Buffer.alloc(512))
+    assert.equal(isValidGgufFile(file, 512), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+
+  const appBundlePath = join(repoRoot, 'out/main/app.js')
+  const head = readFileSync(appBundlePath, 'utf8').slice(0, 1400)
+  for (const heavy of ['openai', 'electron-updater', 'koffi', 'onnxruntime-node', 'node-screenshots', 'eld']) {
+    assert.equal(head.includes(`require("${heavy}")`), false, `out/main/app.js top-level header must not eagerly require("${heavy}")`)
+  }
+})
+
+

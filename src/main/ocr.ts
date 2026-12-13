@@ -160,8 +160,16 @@ export class PaddleOcr {
         // CPU has no GPU shape compilation. Do not make the first capture wait
         // for two synthetic detector + recognizer passes on a Retina Mac.
         if (this.provider === 'dml') {
-          await warm(640, 360)
-          await warm(1280, 720)
+          const yieldTurn = () =>
+            typeof setImmediate === 'function' ? new Promise<void>((r) => setImmediate(r)) : Promise.resolve()
+          if (this.activeCount === 0) {
+            await yieldTurn()
+            if (this.activeCount === 0) await warm(640, 360)
+          }
+          if (this.activeCount === 0) {
+            await yieldTurn()
+            if (this.activeCount === 0) await warm(1280, 720)
+          }
         }
         this.initialized = true
         if (this.activeCount === 0) this.scheduleIdleRelease()

@@ -1,6 +1,5 @@
 // 少量 Win32 调用（koffi）。按住空格穿透遮罩时用户可能点进了别的软件，
 // 遮罩收不到 keyup，只能读全局按键状态；回来时也要绕过系统的前台锁把焦点抢回来。
-import { load } from 'koffi'
 
 interface User32 {
   GetAsyncKeyState: (vk: number) => number
@@ -38,6 +37,8 @@ function win32(): User32 | null {
   if (process.platform !== 'win32') return null
   if (api !== undefined) return api
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { load } = require('koffi') as typeof import('koffi')
     const u = load('user32.dll')
     const k = load('kernel32.dll')
     api = {
@@ -62,6 +63,11 @@ function win32(): User32 | null {
     api = null
   }
   return api
+}
+
+/** 启动空闲期预热 Win32 FFI 句柄，避免首次按快捷键时才解析 DLL 符号 */
+export function warmWin32() {
+  win32()
 }
 
 export const VK_SPACE = 0x20
