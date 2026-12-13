@@ -508,7 +508,7 @@ function createOverlay(display: Display): Overlay {
       overlay.markReady = done
       win.webContents.once('did-finish-load', () => {
         if (overlay.loaded || finishTimer) return
-        finishTimer = setTimeout(done, 16)
+        finishTimer = setTimeout(done, 1200)
         finishTimer.unref?.()
       })
       win.webContents.once('did-fail-load', done)
@@ -823,7 +823,7 @@ function ensureQuickWindow(initial: ReturnType<typeof resolveQuickWindow>, origi
       state.markReady = done
       win.webContents.once('did-finish-load', () => {
         if (state.loaded || finishTimer) return
-        finishTimer = setTimeout(done, 16)
+        finishTimer = setTimeout(done, 1200)
         finishTimer.unref?.()
       })
       win.webContents.once('did-fail-load', done)
@@ -1182,7 +1182,7 @@ function revealOverlay(o: Overlay, fallback = false) {
     const target = overlays.get(id)
     if (target && isOverlayHealthy(target)) expected++
   }
-  scheduleCaptureBackendWarm(captureGeneration, revealedDisplays.size >= Math.max(1, expected) ? 16 : 80)
+  scheduleCaptureBackendWarm(captureGeneration, revealedDisplays.size >= Math.max(1, expected) ? 320 : 400)
 }
 
 function showOverlayWindow(o: Overlay, notifySpace = true) {
@@ -1603,6 +1603,9 @@ let liveCache: LiveCache | null = null
 ipcMain.on('translate:start', async (e, msg: TranslateRequestMsg) => {
   const sender = e.sender
   if (!overlayActive || !overlayOf(sender)) return
+  clearCaptureWarmTimer()
+  ;(engine ?? buildEngine(settings.get()))?.warm?.()
+  void ensureFreshToken()
   const send = (event: TranslateEvent) => {
     if (!ctl.signal.aborted && !sender.isDestroyed()) sender.send('translate:event', { requestId: msg.requestId, event })
   }
