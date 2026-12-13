@@ -30,19 +30,12 @@ const SWEEP = 0.12
 const SWEEP_WINDOW = 700
 
 const PatchGroup = memo(function PatchGroup({ L, peek, delay }: { L: Layout; peek: boolean; delay: number }) {
-  const streamed = useRef(!!L.streaming)
   return (
     <motion.div
       className="tl-pgroup"
       initial={{ opacity: 0 }}
       animate={{ opacity: peek ? 0 : 1 }}
-      transition={
-        peek
-          ? { duration: 0.22, delay: delay + 0.05, ease: EASE }
-          : streamed.current
-            ? { duration: 0.1, delay: 0, ease: EASE }
-            : { duration: 0.24, delay, ease: EASE }
-      }
+      transition={peek ? { duration: 0.22, delay: delay + 0.05, ease: EASE } : { duration: 0.24, delay, ease: EASE }}
     >
       {L.patches.map((q, i) => (
         <div
@@ -70,7 +63,6 @@ const TextBlock = memo(function TextBlock({
   isHover: boolean
   onHover?: (key: string | null) => void
 }) {
-  const streamed = useRef(!!L.streaming)
   return (
     <motion.div
       className={`tl-block${isHover ? ' is-hover' : ''}`}
@@ -79,21 +71,13 @@ const TextBlock = memo(function TextBlock({
       onMouseEnter={() => onHover?.(L.key)}
       onMouseLeave={() => onHover?.(null)}
       style={{ left: L.box.x, top: L.box.y, width: L.box.w, height: L.box.h, color: L.fg, fontFamily: L.family, fontWeight: L.weight, fontSize: L.fontSize }}
-      initial={streamed.current ? { opacity: 0 } : { opacity: 0, filter: 'blur(6px)' }}
+      initial={{ opacity: 0, filter: 'blur(6px)' }}
       animate={
         peek
           ? { opacity: 0, filter: 'blur(4px)' }
-          : streamed.current
-            ? { opacity: 1, filter: 'none' }
-            : { opacity: 1, filter: 'blur(0px)', transitionEnd: { filter: 'none' } }
+          : { opacity: 1, filter: 'blur(0px)', transitionEnd: { filter: 'none' } }
       }
-      transition={
-        peek
-          ? { duration: 0.2, delay, ease: EASE }
-          : streamed.current
-            ? { duration: 0.1, delay: 0, ease: EASE }
-            : { duration: 0.3, delay: delay + 0.06, ease: EASE }
-      }
+      transition={peek ? { duration: 0.2, delay, ease: EASE } : { duration: 0.3, delay: delay + 0.06, ease: EASE }}
     >
       {L.pieces.map((q, i) =>
         q.text ? (
