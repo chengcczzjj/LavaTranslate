@@ -104,7 +104,7 @@ test('LiveCache preserves multi-scope LRU entries across target switches, guards
 
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -442,7 +442,7 @@ test('nodeHttpLoopbackFetch streams SSE chunks without coalescing and destroys s
   }
 })
 
-test('isValidGgufFile caches valid header checks and invalidates on file mutation, and built main bundle has no heavy top-level external requires', () => {
+test('isValidGgufFile caches valid header checks and invalidates on file mutation, and built main bundle has no heavy top-level external requires', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lava-gguf-cache-'))
   try {
     const file = join(dir, 'sample.gguf')
@@ -460,10 +460,22 @@ test('isValidGgufFile caches valid header checks and invalidates on file mutatio
     rmSync(dir, { recursive: true, force: true })
   }
 
+  const memBundle = await esbuild({
+    absWorkingDir: repoRoot,
+    entryPoints: [join(repoRoot, 'src/main/index.ts')],
+    bundle: true,
+    platform: 'node',
+    packages: 'external',
+    format: 'cjs',
+    write: false
+  })
+  const heads = [memBundle.outputFiles[0].text.slice(0, 1400)]
   const appBundlePath = join(repoRoot, 'out/main/app.js')
-  const head = readFileSync(appBundlePath, 'utf8').slice(0, 1400)
-  for (const heavy of ['openai', 'electron-updater', 'koffi', 'onnxruntime-node', 'node-screenshots', 'eld']) {
-    assert.equal(head.includes(`require("${heavy}")`), false, `out/main/app.js top-level header must not eagerly require("${heavy}")`)
+  if (existsSync(appBundlePath)) heads.push(readFileSync(appBundlePath, 'utf8').slice(0, 1400))
+  for (const head of heads) {
+    for (const heavy of ['openai', 'electron-updater', 'koffi', 'onnxruntime-node', 'node-screenshots', 'eld']) {
+      assert.equal(head.includes(`require("${heavy}")`), false, `main bundle top-level header must not eagerly require("${heavy}")`)
+    }
   }
 })
 
