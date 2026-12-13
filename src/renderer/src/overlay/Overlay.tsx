@@ -143,7 +143,20 @@ export function Overlay() {
     if (!pendingBlocks.current.length) return
     const batch = pendingBlocks.current
     pendingBlocks.current = []
-    setBlocks((bs) => [...bs, ...batch])
+    setBlocks((bs) => {
+      const next = [...bs]
+      const pos = new Map<string, number>()
+      next.forEach((b, idx) => pos.set(b.key, idx))
+      for (const b of batch) {
+        const hit = pos.get(b.key)
+        if (hit !== undefined) next[hit] = b
+        else {
+          pos.set(b.key, next.length)
+          next.push(b)
+        }
+      }
+      return next
+    })
   }, [])
 
   const clearPendingBlocks = useCallback(() => {
@@ -571,13 +584,14 @@ export function Overlay() {
   }, [])
 
   const covered = useMemo(() => new Set(blocks.flatMap((b) => b.lineIds)), [blocks])
+  const doneCovered = useMemo(() => new Set(blocks.filter((b) => !b.streaming).flatMap((b) => b.lineIds)), [blocks])
   const pending = useMemo(
     () => (phase === 'translating' ? new Set(lines.filter((l) => !covered.has(l.id)).map((l) => l.id)) : null),
     [phase, lines, covered]
   )
   const progress = useMemo(
-    () => ({ done: lines.reduce((n, l) => n + (covered.has(l.id) ? 1 : 0), 0), total: lines.length }),
-    [lines, covered]
+    () => ({ done: lines.reduce((n, l) => n + (doneCovered.has(l.id) ? 1 : 0), 0), total: lines.length }),
+    [lines, doneCovered]
   )
 
   // ------------------------------------------------------------ 指针交互

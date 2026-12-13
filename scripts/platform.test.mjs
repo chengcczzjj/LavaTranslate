@@ -116,8 +116,16 @@ const localBundle = await esbuild({
   stdin: {
     contents: `
       export { setPlatform } from './src/core/platform.ts'
-      export { LocalHyMtEngine, cleanHyMtOutput, extractTaggedSegments, groupOcrLines, shouldKeepText } from './src/core/local-hymt.ts'
-      export { LocalModelManager, isValidGgufFile } from './src/main/local-model.ts'
+      export {
+        LocalHyMtEngine,
+        cleanHyMtOutput,
+        cleanPartialHyMtOutput,
+        extractTaggedProgress,
+        extractTaggedSegments,
+        groupOcrLines,
+        shouldKeepText
+      } from './src/core/local-hymt.ts'
+      export { LocalModelManager, isValidGgufFile, nodeHttpLoopbackFetch } from './src/main/local-model.ts'
     `,
     resolveDir: repoRoot,
     loader: 'ts'
@@ -132,18 +140,23 @@ const {
   setPlatform,
   LocalHyMtEngine,
   cleanHyMtOutput,
+  cleanPartialHyMtOutput,
+  extractTaggedProgress,
   extractTaggedSegments,
   groupOcrLines,
   shouldKeepText,
   LocalModelManager,
-  isValidGgufFile
+  isValidGgufFile,
+  nodeHttpLoopbackFetch
 } = await import(`data:text/javascript;base64,${Buffer.from(localBundle.outputFiles[0].text).toString('base64')}`)
 
-test('LocalHyMtEngine groups paragraph OCR lines, streams tagged batches, falls back per-block on untagged output, and runs 2-pass reply with back-translation', async () => {
+test('LocalHyMtEngine groups paragraph OCR lines, progressively streams single & tagged blocks in-place, falls back per-block on untagged output, and runs 2-pass reply', async () => {
   assert.equal(shouldKeepText('2026-12-11 10:30'), true)
   assert.equal(shouldKeepText('https://example.com/docs'), true)
   assert.equal(shouldKeepText('Translate now'), false)
   assert.equal(cleanHyMtOutput('<think>draft</think>译文：“你好，世界”', 'Hello, world'), '你好，世界')
+  assert.equal(cleanPartialHyMtOutput('<think>draft', 'Hello'), '')
+  assert.equal(cleanPartialHyMtOutput('译文：“你好 ⟦2', 'Hello'), '你好')
 
   const lines = [
     { id: 1, text: 'First line of paragraph', score: 0.99, box: { x: 20, y: 10, w: 220, h: 20 } },
@@ -161,6 +174,9 @@ test('LocalHyMtEngine groups paragraph OCR lines, streams tagged batches, falls 
   const partialTags = extractTaggedSegments('⟦1⟧ 第一段译文\n⟦2⟧ 第二段尚未结束', true)
   assert.equal(partialTags.get(1), '第一段译文')
   assert.equal(partialTags.has(2), false)
+  const prog = extractTaggedProgress('⟦1⟧ 第一段译文\n⟦2⟧ 第二段正在逐字 ⟦')
+  assert.equal(prog.completed.get(1), '第一段译文')
+  assert.deepEqual(prog.active, { id: 2, text: '第二段正在逐字' })
   const finalTags = extractTaggedSegments('⟦1⟧ 第一段译文\n⟦2⟧ 第二段完整译文', false)
   assert.equal(finalTags.get(2), '第二段完整译文')
 
@@ -185,10 +201,14 @@ test('LocalHyMtEngine groups paragraph OCR lines, streams tagged batches, falls 
       const payload = JSON.parse(String(init.body))
       assert.equal(payload.messages.length, 1, 'Hy-MT3 must use single-turn user message without system role')
       assert.equal(payload.messages[0].role, 'user')
+      assert.equal(payload.cache_prompt, true, 'must enable llama-server slot prefix KV cache reuse')
       const prompt = payload.messages[0].content
       calls.push(prompt)
+      if (mode === 'single') {
+        return sseResponse(['单段首字', '继续逐字出现'])
+      }
       if (mode === 'tagged') {
-        return sseResponse(['⟦1⟧ 第一段完整中文', '\n⟦2⟧ 独立按钮'])
+        return sseResponse(['⟦1⟧ 第一段', '完整中文\n⟦2⟧ 独立', '按钮'])
       }
       if (mode === 'untagged') {
         if (prompt.includes('⟦1⟧')) return sseResponse(['没有标签的合并输出'])
@@ -205,13 +225,34 @@ test('LocalHyMtEngine groups paragraph OCR lines, streams tagged batches, falls 
     { detectLang: () => ({ code: 'en', name: '英语' }) }
   )
 
+  // Single-paragraph selection must emit live streaming=true partial text before the finalized block with identical key
+  mode = 'single'
+  const singleEvents = []
+  await engine.translate(
+    { lines: lines.slice(0, 2), target: { code: 'zh-Hans', name: '简体中文', native: '简体中文' }, styleHint: '' },
+    (e) => singleEvents.push(e),
+    new AbortController().signal
+  )
+  const singleBlocks = singleEvents.filter((e) => e.type === 'block').map((e) => e.block)
+  assert.ok(singleBlocks.some((b) => b.streaming === true && b.translation === '单段首字'), 'must stream first token immediately')
+  const singleFinal = singleBlocks.filter((b) => !b.streaming)
+  assert.equal(singleFinal.length, 1)
+  assert.equal(singleFinal[0].translation, '单段首字继续逐字出现')
+  assert.equal(singleBlocks[0].key, singleFinal[0].key, 'streaming and finalized block must share identical key for in-place upsert')
+
+  // Multi-block batch must also emit live streaming=true updates per active ⟦N⟧ tag before finalized blocks
+  mode = 'tagged'
   const events1 = []
   await engine.translate(
     { lines, target: { code: 'zh-Hans', name: '简体中文', native: '简体中文' }, styleHint: '' },
     (e) => events1.push(e),
     new AbortController().signal
   )
-  const blocks1 = events1.filter((e) => e.type === 'block').map((e) => e.block)
+  const allBlocks1 = events1.filter((e) => e.type === 'block').map((e) => e.block)
+  const streaming1 = allBlocks1.filter((b) => b.streaming)
+  assert.ok(streaming1.some((b) => b.translation === '第一段'), 'must stream partial ⟦1⟧ before ⟦2⟧ starts')
+  assert.ok(streaming1.some((b) => b.translation === '独立'), 'must stream partial final ⟦2⟧ block before completion')
+  const blocks1 = allBlocks1.filter((b) => !b.streaming)
   assert.equal(blocks1.length, 3)
   assert.equal(blocks1.find((b) => b.keep)?.translation, '12:45')
   const tr1 = blocks1.filter((b) => !b.keep)
@@ -227,7 +268,7 @@ test('LocalHyMtEngine groups paragraph OCR lines, streams tagged batches, falls 
     (e) => events2.push(e),
     new AbortController().signal
   )
-  const tr2 = events2.filter((e) => e.type === 'block' && !e.block.keep).map((e) => e.block)
+  const tr2 = events2.filter((e) => e.type === 'block' && !e.block.keep && !e.block.streaming).map((e) => e.block)
   assert.equal(tr2.length, 2)
   assert.equal(tr2[0].translation, '兜底段落译文')
   assert.equal(tr2[1].translation, '兜底按钮译文')
@@ -344,6 +385,9 @@ test('LocalModelManager supports HTTP Range resume + SHA-256 check, GPU-to-CPU (
     const ep = await mgr.ensureServer(new AbortController().signal)
     assert.match(ep.baseURL, /^http:\/\/127\.0\.0\.1:\d+$/)
     assert.equal(spawnedArgs.length, 2, 'must retry with CPU fallback after GPU failure')
+    assert.ok(spawnedArgs[0].includes('--no-warmup'), 'must disable dummy warmup pass for faster cold start')
+    assert.ok(spawnedArgs[0].includes('--cache-reuse') && spawnedArgs[0].includes('64'), 'must enable KV prefix cache reuse')
+    assert.ok(!spawnedArgs[0].includes('--spec-type'), 'must not enable 0%-hit cross-lingual ngram speculative decoding')
     assert.ok(spawnedArgs[1].includes('-ngl') && spawnedArgs[1].includes('0'))
     assert.equal(mgr.state().loaded, true)
 
@@ -355,6 +399,46 @@ test('LocalModelManager supports HTTP Range resume + SHA-256 check, GPU-to-CPU (
     assert.equal(mgr.state().ready, false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('nodeHttpLoopbackFetch streams SSE chunks without coalescing and destroys socket immediately on AbortSignal', async () => {
+  const { createServer } = await import('node:http')
+  let peerClosedResolve
+  const peerClosed = new Promise((r) => {
+    peerClosedResolve = r
+  })
+
+  const srv = createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
+    res.socket?.setNoDelay(true)
+    res.write('data: token-1\n\n')
+    req.on('close', () => peerClosedResolve())
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const port = srv.address().port
+  try {
+    const ctl = new AbortController()
+    const res = await nodeHttpLoopbackFetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stream: true }),
+      signal: ctl.signal
+    })
+    assert.equal(res.status, 200)
+    const reader = res.body.getReader()
+    const first = await reader.read()
+    assert.equal(first.done, false)
+    assert.equal(new TextDecoder().decode(first.value), 'data: token-1\n\n')
+
+    // Aborting while waiting on next token must reject reader.read() and notify server socket immediately
+    const pendingRead = reader.read()
+    ctl.abort()
+    await assert.rejects(pendingRead)
+    await peerClosed
+  } finally {
+    srv.closeAllConnections?.()
+    await new Promise((r) => srv.close(r))
   }
 })
 

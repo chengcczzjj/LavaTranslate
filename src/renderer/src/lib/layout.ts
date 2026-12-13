@@ -26,6 +26,7 @@ export interface Layout {
   weight: number
   align: 'left' | 'center' | 'right'
   box: Slot
+  streaming?: boolean
 }
 
 export interface IncrementalLayoutState {
@@ -95,6 +96,10 @@ export function layoutBlocksIncremental(
 
   for (let i = startIdx; i < blocks.length; i++) {
     const block = blocks[i]
+    if (block.streaming && !sawDeferred) {
+      sawDeferred = true
+      safeHandled = new Set(handled)
+    }
     if (!block.keep && !handled.has(block.key)) {
       const own = block.lineIds.map((id) => lineMap.get(id)).filter((l): l is OcrLine => !!l)
       const region = own.length ? colors[own[0].id]?.textRegion : undefined
@@ -116,6 +121,7 @@ export function layoutBlocksIncremental(
           const obstacles = [...lines.filter((l) => !ids.has(l.id)).map((l) => ({ x: l.box.x / scale, y: l.box.y / scale, w: l.box.w / scale, h: l.box.h / scale })), ...occupied]
           const group = layoutBubble(related, regionLines, region.box, colors, scale, targetLang, width, height, obstacles)
           if (group) {
+            if (related.some((b) => b.streaming)) for (const g of group) g.streaming = true
             layouts.push(...group)
             for (const g of group) for (const p of g.pieces) if (p.text) occupied.push(p)
             related.forEach((b) => handled.add(b.key))
@@ -126,6 +132,7 @@ export function layoutBlocksIncremental(
       if (!placedBubble) {
         const layout = layoutBlock(block, lineMap, lines, colors, scale, width, height, targetLang, occupied)
         if (layout) {
+          if (block.streaming) layout.streaming = true
           layouts.push(layout)
           // 补丁始终在文字下层；只为字占位，避免反复叠加补丁留白，把相邻段落无故挤开。
           for (const p of layout.pieces) if (p.text) occupied.push(p)
