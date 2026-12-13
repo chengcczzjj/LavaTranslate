@@ -7,6 +7,7 @@ export class WinSpaceHotkey {
   private worker: Worker | null = null
   private state = new Int32Array(new SharedArrayBuffer(KEY_STATE_SIZE * 4))
   private ready = false
+  private hookInstalled = false
   private stopped = false
   private starting: Promise<boolean> | null = null
   private callbacks: { onPress: (recording: boolean) => void; onScroll?: () => void; onExpired?: () => void } | null = null
@@ -53,6 +54,10 @@ export class WinSpaceHotkey {
             this.heartbeat.unref()
             resolve(true)
           } else if (typeof message === 'object') {
+            if (message.revision >= Atomics.load(this.state, S.revision)) {
+              const active = Atomics.load(this.state, S.mode) !== 0 || Atomics.load(this.state, S.capture) !== 0
+              this.hookInstalled = message.ok && active
+            }
             for (const [revision, done] of this.pending) if (revision <= message.revision) {
               this.pending.delete(revision)
               done(message.ok)
@@ -142,7 +147,16 @@ export class WinSpaceHotkey {
       Atomics.store(this.state, S.held, 0)
       Atomics.add(this.state, S.reset, 1)
     }
-    if (previous === Number(enabled)) return this.ready
+    if (previous === Number(enabled)) {
+      this.beat()
+      return this.ready
+    }
+    // Win+Space 模式下键盘钩子已常驻生效，共享内存原子态即时可见，无需阻塞抓屏等待跨线程消息往返
+    if (this.ready && this.hookInstalled && Atomics.load(this.state, S.mode) !== 0) {
+      this.beat()
+      this.wake()
+      return true
+    }
     return this.apply()
   }
 
@@ -150,6 +164,7 @@ export class WinSpaceHotkey {
 
   private clear() {
     this.ready = false
+    this.hookInstalled = false
     if (this.heartbeat) clearInterval(this.heartbeat)
     this.heartbeat = null
     for (const done of this.pending.values()) done(false)

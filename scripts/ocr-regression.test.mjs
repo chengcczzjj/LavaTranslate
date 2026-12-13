@@ -85,3 +85,10 @@ test('upright columns preserve glyph orientation and top-to-bottom order', () =>
 test('blank tall boxes cannot invent an upright strip', () => {
   assert.equal(unfoldVertical({ data: new Uint8Array(40 * 200 * 4).fill(255), width: 40, height: 200 }, { x: 0, y: 0, w: 40, h: 200 }), null)
 })
+
+test('real recognize() skips synthetic DirectML warm-up passes instead of queueing behind dummy images', async () => {
+  const { ocr, calls } = harness('win32')
+  await ocr.recognize({ data: new Uint8Array(480 * 160 * 4).fill(255), width: 480, height: 160 })
+  assert.equal(calls.det.length, 1, 'real recognize() on cold start must run only the user image without synthetic dummy passes')
+})
+

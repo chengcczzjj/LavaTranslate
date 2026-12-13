@@ -36,21 +36,30 @@ const IDLE_UNLOAD_MS = 5 * 60 * 1000
 const STARTUP_TIMEOUT_MS = 35_000
 const DISK_RESERVE_BYTES = 128 * 1024 * 1024
 
-/** 快速校验 GGUF 魔数（"GGUF"）与版本号（v2/v3）及最小体积 */
+const ggufHeaderCache = new Map<string, { size: number; mtimeMs: number; valid: boolean }>()
+
+/** 快速校验 GGUF 魔数（"GGUF"）与版本号（v2/v3/v4）及最小体积；同路径且大小与修改时间未变时复用结果 */
 export function isValidGgufFile(filePath: string, exactBytes?: number): boolean {
-  if (!filePath || !existsSync(filePath)) return false
+  if (!filePath) return false
   let fd = -1
   try {
     const st = statSync(filePath)
     if (!st.isFile()) return false
     if (exactBytes !== undefined ? st.size !== exactBytes : st.size < 64 * 1024 * 1024) return false
+    const hit = ggufHeaderCache.get(filePath)
+    if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.valid
     fd = openSync(filePath, 'r')
     const hdr = Buffer.alloc(8)
-    if (readSync(fd, hdr, 0, 8, 0) !== 8) return false
-    if (hdr.subarray(0, 4).toString('ascii') !== 'GGUF') return false
-    const ver = hdr.readUInt32LE(4)
-    return ver >= 2 && ver <= 4
+    const ok =
+      readSync(fd, hdr, 0, 8, 0) === 8 &&
+      hdr.subarray(0, 4).toString('ascii') === 'GGUF' &&
+      hdr.readUInt32LE(4) >= 2 &&
+      hdr.readUInt32LE(4) <= 4
+    if (ggufHeaderCache.size >= 16) ggufHeaderCache.delete(ggufHeaderCache.keys().next().value as string)
+    ggufHeaderCache.set(filePath, { size: st.size, mtimeMs: st.mtimeMs, valid: ok })
+    return ok
   } catch {
+    ggufHeaderCache.delete(filePath)
     return false
   } finally {
     if (fd >= 0) {
@@ -776,15 +785,8 @@ export class LocalModelManager {
     this.idleTimer.unref?.()
   }
 
-  /** 框选或输入期间后台预热推理服务与语种检测词典 */
+  /** 框选或输入期间后台预热本地推理进程（不抢先在主线程解析 1.6MB eld 词典，避免阻塞界面响应与无谓常驻堆占用） */
   warm() {
-    if (!eldCache) {
-      void import('eld/small')
-        .then((mod) => {
-          eldCache = mod.eld
-        })
-        .catch(() => {})
-    }
     if (this.endpoint || this.starting) {
       this.touchActivity()
       return

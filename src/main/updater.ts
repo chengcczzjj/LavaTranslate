@@ -2,11 +2,17 @@
 import { app, shell } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { autoUpdater } from 'electron-updater'
+import type { AppUpdater } from 'electron-updater'
 import type { UpdateState } from '../shared/types'
 import type { MsgKey } from '../shared/i18n'
 import { t, uiLang } from './i18n'
 import { macUpdateText } from '../shared/mac-update'
+
+let updaterMod: AppUpdater | null = null
+function getAutoUpdater(): AppUpdater {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return (updaterMod ??= (require('electron-updater') as typeof import('electron-updater')).autoUpdater)
+}
 
 const mac = process.platform === 'darwin'
 let manualInstall = mac
@@ -43,6 +49,7 @@ export function initUpdater(opts: { enabled: () => boolean; onChange: (s: Update
     set({ state: 'disabled', version, message: 'upd.devBuild' })
     return
   }
+  const autoUpdater = getAutoUpdater()
   if (mac) {
     // Only the signed build entry point opts into native Squirrel installation.
     try { manualInstall = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')).macUpdateMode !== 'native' } catch { manualInstall = true }
@@ -105,7 +112,7 @@ export async function check(): Promise<UpdateState> {
   if (!app.isPackaged) return updateState()
   if (state.state === 'downloading' || state.state === 'ready') return updateState()
   try {
-    await autoUpdater.checkForUpdates()
+    await getAutoUpdater().checkForUpdates()
   } catch (e) {
     set(failed(e))
   }
@@ -119,7 +126,7 @@ export function installNow() {
     else set({ state: 'error', version: app.getVersion(), message: 'mac.missing' })
     return
   }
-  autoUpdater.quitAndInstall(true, true)
+  getAutoUpdater().quitAndInstall(true, true)
 }
 
 /** 仓库里还没有任何发布（404）不算失败 */

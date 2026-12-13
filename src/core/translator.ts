@@ -1,8 +1,21 @@
 // 模型翻译：所有服务（含 Claude、ChatGPT 会员）都走 OpenAI 兼容接口（Responses 或 Chat Completions），
 // 共用同一套提示词与 JSONL 流式解析；网络由宿主注入（platform.ts），截图界面一打开就预连接。桌面与安卓共用
-import OpenAI from 'openai'
+import type OpenAI from 'openai'
 import type { ErrorCode, Language, OcrLine, TranslatedBlock, TranslateEvent } from '../shared/types'
 import { env, pfetch, preconnect } from './platform'
+
+type OpenAICtor = typeof import('openai').default
+let openAICtor: OpenAICtor | null = null
+let openAILoading: Promise<OpenAICtor> | null = null
+
+async function loadOpenAI(): Promise<OpenAICtor> {
+  if (openAICtor) return openAICtor
+  openAILoading ??= import('openai').then((m) => {
+    openAICtor = m.default
+    return openAICtor
+  })
+  return openAILoading
+}
 
 export interface EngineCredentials {
   baseURL: string
@@ -276,7 +289,7 @@ type Part = { type: 'text'; text: string } | { type: 'image'; url: string }
 
 /** 服务商没有 Responses 接口（多数国产模型的官方 API 只有 Chat Completions） */
 function missingEndpoint(e: unknown) {
-  if (!(e instanceof OpenAI.APIError)) return false
+  if (!openAICtor || !(e instanceof openAICtor.APIError)) return false
   if (/model/i.test(e.message) && !/responses/i.test(e.message)) return false // 「模型不存在」也是 404，不能当成没有接口
   if (e.status === 404 || e.status === 405 || e.status === 501) return true
   return e.status === 400 && /(responses|endpoint|not supported|unsupported).*(api|path|url|endpoint|route)|invalid url|unknown url/i.test(e.message)
@@ -284,12 +297,12 @@ function missingEndpoint(e: unknown) {
 
 /** Key 无效：多数服务返回 401，Gemini 返回 400 */
 function badKey(e: unknown) {
-  return e instanceof OpenAI.BadRequestError && /api[ _-]?key|API_KEY_INVALID/i.test(e.message)
+  return !!openAICtor && e instanceof openAICtor.BadRequestError && /api[ _-]?key|API_KEY_INVALID/i.test(e.message)
 }
 
 /** 模型不能看图 */
 function imageUnsupported(e: unknown) {
-  return e instanceof OpenAI.APIError && /image|vision|multimodal|modalit|unsupported.*(content|type)|content.*type|unknown variant/i.test(e.message)
+  return !!openAICtor && e instanceof openAICtor.APIError && /image|vision|multimodal|modalit|unsupported.*(content|type)|content.*type|unknown variant/i.test(e.message)
 }
 
 /** 参数名本身不被识别（如 Unsupported parameter: reasoning_effort），应直接跳到 null 而非逐档尝试 */
@@ -302,7 +315,9 @@ function unsupportedParam(msg: string) {
 
 export class OpenAIEngine implements Engine {
   readonly name: string
-  private client: OpenAI
+  private client: OpenAI | null = null
+  private readonly maxRetries: number
+  private readonly timeout: number
   /** 已知该模型可用的推理强度，避免每次都从头试 */
   private effortIdx = 0
   /** 模型不支持看图：只发 OCR 文本 */
@@ -327,15 +342,23 @@ export class OpenAIEngine implements Engine {
     this.textOnly = saved?.textOnly ?? false
     this.noUsage = saved?.noUsage ?? false
     this.extra = env('LENS_OPENAI_EFFORT') === 'default' || saved?.noExtra ? null : (opts.chatExtra ?? null)
-    this.client = new OpenAI({
-      apiKey: creds.apiKey,
-      baseURL: creds.baseURL,
-      maxRetries: opts.maxRetries ?? 1,
-      timeout: opts.timeout ?? 60_000,
+    this.maxRetries = opts.maxRetries ?? 1
+    this.timeout = opts.timeout ?? 60_000
+  }
+
+  private async ensureClient(): Promise<OpenAI> {
+    if (this.client) return this.client
+    const Ctor = await loadOpenAI()
+    this.client ??= new Ctor({
+      apiKey: this.creds.apiKey,
+      baseURL: this.creds.baseURL,
+      maxRetries: this.maxRetries,
+      timeout: this.timeout,
       fetch: pfetch,
       // 安卓版在 WebView 里运行；Key 是用户自己的，只发给用户配置的服务
       dangerouslyAllowBrowser: true
     })
+    return this.client
   }
 
   warm() {
@@ -353,7 +376,7 @@ export class OpenAIEngine implements Engine {
         updateCaps(this.creds.baseURL, this.model, { effortIdx: idx })
         return res
       } catch (e) {
-        if (e instanceof OpenAI.BadRequestError && effort && !badKey(e)) {
+        if (openAICtor && e instanceof openAICtor.BadRequestError && effort && !badKey(e)) {
           // 字段本身不认：直接去掉推理参数；只是枚举档位不支持：换下一档
           this.effortIdx = !unsupportedParam(e.message) && /reason|effort/i.test(e.message) ? idx + 1 : efforts.length - 1
           updateCaps(this.creds.baseURL, this.model, { effortIdx: this.effortIdx })
@@ -366,10 +389,11 @@ export class OpenAIEngine implements Engine {
 
   /** 流式请求，逐段回调文本，返回用量 */
   private async run(instructions: string, parts: Part[], signal: AbortSignal, onText: (d: string) => void): Promise<TranslateResult['usage']> {
+    const client = await this.ensureClient()
     if (this.api === 'responses') {
       try {
         const stream = await this.withEffort((effort) =>
-          this.client.responses.create(
+          client.responses.create(
             {
               model: this.model,
               instructions,
@@ -396,7 +420,7 @@ export class OpenAIEngine implements Engine {
         updateCaps(this.creds.baseURL, this.model, { api: 'chat' })
       }
     }
-    return this.chat(instructions, parts, signal, onText)
+    return this.chat(client, instructions, parts, signal, onText)
   }
 
   private async drain(stream: AsyncIterable<OpenAI.Responses.ResponseStreamEvent>, onText: (d: string) => void) {
@@ -418,13 +442,13 @@ export class OpenAIEngine implements Engine {
     return usage
   }
 
-  private async chat(instructions: string, parts: Part[], signal: AbortSignal, onText: (d: string) => void) {
+  private async chat(client: OpenAI, instructions: string, parts: Part[], signal: AbortSignal, onText: (d: string) => void) {
     const content =
       parts.length === 1 && parts[0].type === 'text'
         ? parts[0].text
         : parts.map((p) => (p.type === 'text' ? { type: 'text' as const, text: p.text } : { type: 'image_url' as const, image_url: { url: p.url, detail: 'high' as const } }))
     const create = (usage: boolean, more: Record<string, unknown>) =>
-      this.client.chat.completions.create(
+      client.chat.completions.create(
         {
           model: this.model,
           messages: [
@@ -446,7 +470,7 @@ export class OpenAIEngine implements Engine {
         stream = await open(usage)
         break
       } catch (e) {
-        if (!(e instanceof OpenAI.BadRequestError)) throw e
+        if (!openAICtor || !(e instanceof openAICtor.BadRequestError)) throw e
         // 少数服务不认 stream_options
         if (usage && /stream_options|include_usage/i.test(e.message)) {
           usage = false
@@ -470,10 +494,12 @@ export class OpenAIEngine implements Engine {
   private fail(e: unknown, signal: AbortSignal): never {
     if (signal.aborted) throw new TranslateError('已取消', 'unknown', { id: 'err.cancelled' })
     if (e instanceof TranslateError) throw e
-    if (e instanceof OpenAI.AuthenticationError || e instanceof OpenAI.PermissionDeniedError || badKey(e)) throw new TranslateError('API Key 无效或已停用', 'auth', { id: 'err.badKey' })
-    if (e instanceof OpenAI.RateLimitError) throw new TranslateError('请求过于频繁或额度不足', 'rate-limit', { id: 'err.rateLimit' })
-    if (e instanceof OpenAI.APIConnectionError) throw new TranslateError('无法连接到 API 服务', 'network', { id: 'err.network' })
-    if (e instanceof OpenAI.APIError) {
+    if ((openAICtor && (e instanceof openAICtor.AuthenticationError || e instanceof openAICtor.PermissionDeniedError)) || badKey(e)) {
+      throw new TranslateError('API Key 无效或已停用', 'auth', { id: 'err.badKey' })
+    }
+    if (openAICtor && e instanceof openAICtor.RateLimitError) throw new TranslateError('请求过于频繁或额度不足', 'rate-limit', { id: 'err.rateLimit' })
+    if (openAICtor && e instanceof openAICtor.APIConnectionError) throw new TranslateError('无法连接到 API 服务', 'network', { id: 'err.network' })
+    if (openAICtor && e instanceof openAICtor.APIError) {
       if (/no available .*accounts? support/i.test(e.message)) throw new TranslateError(`服务商当前没有可用的 ${this.model}，请在设置里换个模型`, 'unknown', { id: 'err.modelUnavailable', vars: { model: this.model } })
       throw new TranslateError(`API 错误 ${e.status ?? ''}：${e.message}`, 'unknown', { id: 'err.api', vars: { status: e.status ?? '', msg: e.message } })
     }
@@ -535,8 +561,9 @@ export class OpenAIEngine implements Engine {
       if (!res.ok) throw new Error(json.error?.message ?? `HTTP ${res.status}`)
       return (json.data ?? []).map((m) => m.id)
     }
+    const client = await this.ensureClient()
     const ids: string[] = []
-    for await (const m of this.client.models.list()) ids.push(m.id.replace(/^models\//, ''))
+    for await (const m of client.models.list()) ids.push(m.id.replace(/^models\//, ''))
     return ids
   }
 
