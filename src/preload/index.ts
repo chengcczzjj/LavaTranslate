@@ -29,14 +29,52 @@ function on<T>(channel: string, cb: (data: T) => void) {
   }
 }
 
+function bufferedChannel<T>(channel: string, resetChannels: string[]) {
+  let hasPending = false
+  let pending: T | undefined
+  const listeners = new Set<(data: T) => void>()
+  ipcRenderer.on(channel, (_e: IpcRendererEvent, data: T) => {
+    if (listeners.size === 0) {
+      hasPending = true
+      pending = data
+      return
+    }
+    for (const cb of [...listeners]) cb(data)
+  })
+  for (const resetChannel of resetChannels) {
+    ipcRenderer.on(resetChannel, () => {
+      hasPending = false
+      pending = undefined
+    })
+  }
+  return (cb: (data: T) => void) => {
+    listeners.add(cb)
+    if (hasPending) {
+      const data = pending as T
+      hasPending = false
+      pending = undefined
+      queueMicrotask(() => {
+        if (listeners.has(cb)) cb(data)
+      })
+    }
+    return () => {
+      listeners.delete(cb)
+    }
+  }
+}
+
+const onBufferedFrame = bufferedChannel<CaptureFrame>('overlay:frame', ['overlay:reset', 'overlay:quick'])
+const onBufferedShown = bufferedChannel<void>('overlay:shown', ['overlay:reset', 'overlay:quick'])
+const onBufferedQuickShow = bufferedChannel<QuickShowMsg>('quick:show', ['quick:reset'])
+
 const api = {
   // 界面语言：加载时同步取（首帧就是对的语言），之后变化由主进程推送
   uiLang: (): string => ipcRenderer.sendSync('ui:lang'),
   onUiLang: (cb: (lang: string) => void) => on('ui:lang', cb),
 
   // 遮罩
-  onFrame: (cb: (f: CaptureFrame) => void) => on('overlay:frame', cb),
-  onShown: (cb: () => void) => on('overlay:shown', cb),
+  onFrame: (cb: (f: CaptureFrame) => void) => onBufferedFrame(cb),
+  onShown: (cb: () => void) => onBufferedShown(() => cb()),
   onSpaceHold: (cb: (point: { x: number; y: number }) => void) => on('overlay:space-hold', cb),
   setSpaceEditing: (editing: boolean) => ipcRenderer.send('overlay:space-editing', editing),
   onPassing: (cb: (rect: Rect | null) => void) => on('overlay:passing', cb),
@@ -52,7 +90,7 @@ const api = {
   close: () => ipcRenderer.send('overlay:close'),
 
   // 独立快速输入悬浮窗（不铺全屏，窗口外画面变化与鼠标操作完全直达原软件）
-  onQuickShow: (cb: (msg: QuickShowMsg) => void) => on('quick:show', cb),
+  onQuickShow: (cb: (msg: QuickShowMsg) => void) => onBufferedQuickShow(cb),
   onQuickBox: (cb: (box: QuickBoxMsg) => void) => on('quick:box', cb),
   onQuickFocus: (cb: () => void) => on('quick:focus', cb),
   onQuickReset: (cb: () => void) => on('quick:reset', cb),

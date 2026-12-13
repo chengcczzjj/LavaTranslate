@@ -1,6 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
 import {
   DEFAULT_SETTINGS,
   LANGUAGES,
@@ -301,10 +300,15 @@ export function Overlay() {
   }, [flushBlocks])
 
   useEffect(() => {
+    let frameReadyTimer = 0
     let revealTimer = 0
     let raf1 = 0
     let raf2 = 0
     const cancelReveal = () => {
+      if (frameReadyTimer) {
+        clearTimeout(frameReadyTimer)
+        frameReadyTimer = 0
+      }
       if (revealTimer) {
         clearTimeout(revealTimer)
         revealTimer = 0
@@ -317,6 +321,13 @@ export function Overlay() {
         cancelAnimationFrame(raf2)
         raf2 = 0
       }
+    }
+    const scheduleFrameReady = () => {
+      if (frameReadyTimer) clearTimeout(frameReadyTimer)
+      frameReadyTimer = window.setTimeout(() => {
+        frameReadyTimer = 0
+        window.lens.frameReady()
+      }, 0)
     }
     const syncViewport = () => {
       setVw(window.innerWidth)
@@ -333,7 +344,10 @@ export function Overlay() {
       const same = prev.stage === 'selected' && prevCompleted && !!keep && !!prevSelCrop.current && sameCropRegion(prevSelCrop.current, f.pixels, f.width, f.height)
       prevSelCrop.current = null
       scrollSelection.current = null
+      setPassing(false)
       const draft = replyDraft.current
+      if (!same) reset()
+      else endAlt()
       const c = canvas.current
       if (c) {
         if (f.width > 0 && f.height > 0 && f.pixels.byteLength > 0) {
@@ -351,50 +365,46 @@ export function Overlay() {
       }
       const nextMeta: FrameMeta = { displayId: f.displayId, width: f.width, height: f.height, scale: f.scale, windows: f.windows }
       live.current.meta = nextMeta
+      setFrameNo((n) => n + 1)
+      setMeta(nextMeta)
+      setWorkArea(f.workArea ?? null)
+      setTarget(f.targetLang)
+      setAutoTranslate(f.autoTranslate)
+      setMode(f.displayMode)
+      setHotkey(f.hotkey)
+      setReplyAssist(f.replyAssist)
+      setReplyTone(f.replyTone)
+      syncViewport()
       quickDraft.current = ''
-      flushSync(() => {
-        setPassing(false)
-        if (!same) reset()
-        else endAlt()
-        setFrameNo((n) => n + 1)
-        setMeta(nextMeta)
-        setWorkArea(f.workArea ?? null)
-        setTarget(f.targetLang)
-        setAutoTranslate(f.autoTranslate)
-        setMode(f.displayMode)
-        setHotkey(f.hotkey)
-        setReplyAssist(f.replyAssist)
-        setReplyTone(f.replyTone)
-        syncViewport()
-        if (f.quick) {
-          setQuickCursor(f.cursor)
-          setQuickDragged(null)
-          setQuickDragging(false)
-          setRpH(0)
-          setStage('quick')
-          setQuickHere(true)
-          return
-        }
-        if (keep) {
-          if (!same) {
-            replyDraft.current = draft
-            setSel(keep)
-            setStage('selected')
-          }
-          return
-        }
-        setStage('idle')
-        if (f.cursor) {
-          const s = f.scale
-          const w = f.windows.find((r) => inside(f.cursor!.x * s, f.cursor!.y * s, r))
-          if (w) setSnap(toCss(w, s))
-        }
-      })
-      if (!f.quick && keep && !same) {
-        beginTranslate(keep, nextMeta, f.targetLang)
+      if (f.quick) {
+        setQuickCursor(f.cursor)
+        setQuickDragged(null)
+        setQuickDragging(false)
+        setRpH(0)
+        setStage('quick')
+        setQuickHere(true)
+        scheduleFrameReady()
+        return
       }
-      // 画布与首帧遮罩 DOM 已同步落位，直接通知主进程，避免隐藏窗口中 setTimeout 被节流延迟
-      window.lens.frameReady()
+      if (keep) {
+        if (!same) {
+          replyDraft.current = draft
+          setSel(keep)
+          setStage('selected')
+          beginTranslate(keep, nextMeta, f.targetLang)
+        }
+        scheduleFrameReady()
+        return
+      }
+      setStage('idle')
+      if (f.cursor) {
+        const s = f.scale
+        const w = f.windows.find((r) => inside(f.cursor!.x * s, f.cursor!.y * s, r))
+        if (w) setSnap(toCss(w, s))
+      }
+      // 隐藏窗口里 rAF 不会触发：画布已同步写入，直接通知主进程即可；
+      // 真正显示前主进程会把窗口透明度设为 0，等可见后的首帧再显示
+      scheduleFrameReady()
     })
     const offShown = window.lens.onShown(() => {
       cancelReveal()
@@ -1264,33 +1274,33 @@ export function Overlay() {
         <div className="scroll-outline" style={{ left: scrollRect.x, top: scrollRect.y, width: scrollRect.w, height: scrollRect.h }} />
       )}
 
-      {/* 遮罩：选区/窗口之外压暗；在窗口 opacity=0 合成首帧阶段即就位，亮屏瞬间直接呈现完整截屏 UI */}
+      {/* 遮罩：选区/窗口之外压暗；快速输入翻译不显示全屏遮罩 */}
       {stage !== 'quick' && (
         <motion.div
           className="mask"
           initial={false}
           animate={
             maskRect
-              ? { left: maskRect.x, top: maskRect.y, width: maskRect.w, height: maskRect.h, opacity: stage === 'hidden' ? 0 : 1 }
-              : { left: vw / 2, top: vh / 2, width: 0, height: 0, opacity: stage === 'hidden' ? 0 : 1 }
+              ? { left: maskRect.x, top: maskRect.y, width: maskRect.w, height: maskRect.h, opacity: shown ? 1 : 0 }
+              : { left: vw / 2, top: vh / 2, width: 0, height: 0, opacity: shown ? 1 : 0 }
           }
           transition={
-            !shown || stage === 'drawing' || drag.current?.kind === 'move' || drag.current?.kind === 'resize'
+            stage === 'drawing' || drag.current?.kind === 'move' || drag.current?.kind === 'resize'
               ? { duration: 0 }
-              : { type: 'spring', stiffness: 520, damping: 42, opacity: { duration: 0.14 } }
+              : { type: 'spring', stiffness: 520, damping: 42, opacity: { duration: 0.22 } }
           }
         />
       )}
 
       {/* 窗口吸附高亮 */}
       <AnimatePresence>
-        {stage === 'idle' && snap && (
+        {stage === 'idle' && snap && shown && (
           <motion.div
             className="snap"
-            initial={false}
+            initial={{ opacity: 0 }}
             animate={{ opacity: 1, left: snap.x, top: snap.y, width: snap.w, height: snap.h }}
             exit={{ opacity: 0 }}
-            transition={!shown ? { duration: 0 } : { type: 'spring', stiffness: 520, damping: 42, opacity: { duration: 0.15 } }}
+            transition={{ type: 'spring', stiffness: 520, damping: 42, opacity: { duration: 0.15 } }}
           />
         )}
       </AnimatePresence>
@@ -1506,12 +1516,13 @@ export function Overlay() {
 
       {/* 顶部提示 */}
       <AnimatePresence>
-        {stage === 'idle' && (
+        {stage === 'idle' && shown && (
           <motion.div
             className="hint"
-            initial={{ opacity: 1, y: 0, x: '-50%' }}
+            initial={{ opacity: 0, y: -10, x: '-50%' }}
             animate={{ opacity: 1, y: 0, x: '-50%' }}
             exit={{ opacity: 0, y: -8, x: '-50%', transition: { duration: 0.15 } }}
+            transition={{ delay: 0.12, type: 'spring', stiffness: 420, damping: 32 }}
           >
             <span className="hint-mark" />
             <span>{i.t('ov.hintDrag')}</span>

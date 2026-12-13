@@ -1043,12 +1043,15 @@ test('first capture defers OCR and engine warm-up until after all overlays revea
   assert.equal(w1.opacity, 1)
   assert.equal(h.getOcrInits(), 0)
 
-  // Monitor 2 reveals -> all displays visible on screen -> background warm fires after 1-frame settle.
+  // Monitor 2 reveals -> all displays visible on screen -> entrance animation (~300ms) runs uncontended before background warm fires.
   h.ipc.emit('overlay:visible', { sender: w2.webContents })
   assert.equal(w2.opacity, 1)
-  await new Promise((r) => setTimeout(r, 35))
-  assert.equal(h.getOcrInits(), 1, 'OCR warms in background once overlays are visible')
-  assert.equal(h.getEngineWarms(), 2, 'engine warms in background once overlays are visible')
+  await new Promise((r) => setTimeout(r, 80))
+  assert.equal(h.getOcrInits(), 0, 'OCR warm must not contend with the ~300ms entrance animation')
+  assert.equal(h.getEngineWarms(), 1, 'engine warm must not contend with the ~300ms entrance animation')
+  await new Promise((r) => setTimeout(r, 280))
+  assert.equal(h.getOcrInits(), 1, 'OCR warms in background right after entrance animation settles')
+  assert.equal(h.getEngineWarms(), 2, 'engine warms in background right after entrance animation settles')
   h.ipc.emit('overlay:close')
 })
 
