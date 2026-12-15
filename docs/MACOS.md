@@ -1,6 +1,6 @@
 # macOS 适配与调试（Apple Silicon）
 
-Apple Silicon（M 系列，arm64）与 Windows 共用最新桌面源码。1.4.9 补上 GitHub Actions 的 Mac 原生构建、安装包和更新通道；发行文件为 DMG、ZIP 与 latest-mac.yml。完整翻译流程、多显示器和混合缩放仍需在实际使用的 Mac 上验收。
+Apple Silicon（M 系列，arm64）与 Windows 共用最新桌面源码（当前版本 v1.5.3）。1.4.9 起通过 GitHub Actions（`mac-build.yml` + `publish-release.yml`）提供原生构建、DMG/ZIP 安装包与 `latest-mac.yml` 更新通道；1.5.0 起支持 Apple Silicon **Metal** 硬件加速的本地离线翻译（`Hy-MT3-1.8B`）。完整翻译流程、多显示器和混合缩放仍需在实际使用的 Mac 上验收。
 
 ## 三个平台的关系
 
@@ -21,7 +21,7 @@ git clone https://github.com/chengcczzjj/LavaTranslate.git
 cd LavaTranslate
 ```
 
-已经有该仓库时，在干净的项目目录运行 `git pull --ff-only origin main`。Git 不包含 OCR 模型或 node_modules，首次拉取后按下面的顺序安装依赖并下载模型。
+已经有该仓库时，在干净的项目目录运行 `git pull --ff-only origin main`。Git 不包含 OCR 模型、内置 `llama-server` 或 `node_modules`，首次拉取后按下面的顺序安装依赖并下载模型与引擎。
 
 ## Windows 可以做哪些工作
 
@@ -55,16 +55,16 @@ npm run check:platform
 npm run dev
 ```
 
-`npm run models` 在模型齐全时直接跳过下载。不要从 Windows 复制 node_modules；两套系统需要不同的原生库。安装包工具需要 Xcode Command Line Tools 时，运行 `xcode-select --install` 并完成系统提示。开发模式加载的是 Electron，权限列表中可能显示 Electron 或启动它的终端；以系统实际显示的项目为准。
+`npm run models` 会同时下载 PP-OCRv6 模型（`resources/models`）与裁剪版 `darwin-arm64` `llama-server`（含 Metal dylib，`resources/llama`），文件齐全时自动跳过。不要从 Windows 复制 node_modules；两套系统需要不同的原生库。安装包工具需要 Xcode Command Line Tools 时，运行 `xcode-select --install` 并完成系统提示。开发模式加载的是 Electron，权限列表中可能显示 Electron 或启动它的终端；以系统实际显示的项目为准。
 
 ## 第一次使用
 
-1. 打开设置，重新配置自己的翻译服务。Windows 的加密凭据不能直接搬到 Mac。
-2. 默认快捷键为 `Option + Space`；连按两次进入输入翻译。也可从菜单栏图标选择「截图翻译」。
-3. 第一次截图时，在「系统设置 → 隐私与安全 → 录屏与系统录音」（旧系统可能名为「屏幕录制」）允许应用。若系统提示重新打开，使用 `Command + Q` 完全退出并重新启动。
+1. 打开设置：可直接开启「**开启本地翻译**」（使用内置 `llama-server` Metal 加速运行 `Hy-MT3-1.8B`，首次按需下载 1.26 GB 模型或导入 `.gguf`，闲置 5 分钟自动释放内存回 `0 MB`），或重新配置云端翻译服务（Windows 的加密凭据不能直接搬到 Mac）。
+2. 默认快捷键为 `Option + Space`；连按两次打开独立的紧凑悬浮输入翻译窗（`quick.html`，无全屏遮罩、支持全屏空间悬浮与原生 `Cmd + A/C/V/X/Z` 编辑）。也可从菜单栏图标选择「截图翻译」。
+3. 第一次截图时，在「系统设置 → 隐私与安全 → 录屏与系统录音」（旧系统可能名为「屏幕录制」）允许应用。若系统提示重新打开，使用 `Command + Q` 完全退出并重新启动。1.4.14 起未授权时双击快捷键会延后权限弹窗并在弹窗前同步收起覆盖窗，避免遮挡卡死。
 4. 按住空格穿透到原应用时，另需「输入监控」权限；普通截屏翻译不需要此权限。代码只读取空格按下状态，不记录文字输入。
 
-Mac 界面支持 `Command+C` 复制译文、`Command+Shift+C` 复制译图、`Command+S` 保存、`Command+R` 重译、`Command+T` 钉图；按住 `Option` 看原文。原有 Ctrl 快捷键仍可使用。F3 可能被系统占用，钉图可使用 Command+T。
+Mac 界面支持 `Command+C` 复制译文、`Command+Shift+C` 复制译图、`Command+S` 保存、`Command+R` 重译、`Command+T` 钉图（`Option+Command+T` 钉原图）；按住 `Option` 看原文。原有 Ctrl 快捷键仍可使用。F3 可能被系统占用，钉图可使用 Command+T。
 
 「通用」中可直接打开录屏、输入监控、登录项和键盘的系统设置页面，并查看当前权限状态。关闭设置窗口后应用仍在菜单栏运行；点击菜单栏图标选择「设置」，或按 `Command + ,` 重新打开。
 

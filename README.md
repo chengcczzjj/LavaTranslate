@@ -8,12 +8,12 @@
 
 <p align="center">
   <a href="docs/media/watch-en.md"><b>▶ Watch in English · 60 sec</b></a> · <a href="docs/media/watch-zh.md">中文版</a> · <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-en.mp4">MP4 with sound</a><br>
-  <sub>Animated demo with sample translations and Windows shortcuts.</sub>
+  <sub>Animated demo with sample translations and Windows shortcuts (covers in-place translation, offline <code>Hy-MT3-1.8B</code>, pins, replies, floating quick translate, manga bubbles, and Android).</sub>
 </p>
 
 <p align="center">
   <b>Select any part of your screen — the translation appears right on top of it, in the same layout.</b><br>
-  Then answer foreign-language chats in your own language.
+  Reply to foreign-language chats in your own language, or translate completely offline on your device.
 </p>
 
 <p align="center">
@@ -21,199 +21,297 @@
   <a href="https://github.com/chengcczzjj/LavaTranslate/releases"><img src="https://img.shields.io/github/downloads/chengcczzjj/LavaTranslate/total?color=ff8c34" alt="Downloads"></a>
 </p>
 
-<p align="center">Windows x64 · Android arm64 · macOS for Apple Silicon</p>
+<p align="center">Windows x64 · macOS (Apple Silicon) · Android arm64</p>
 
 ## Download and install
 
 | Platform | Download | First translation |
 | --- | --- | --- |
-| Windows 10/11 · x64 | [Windows installer (.exe), v1.5.3](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.3/LavaTranslate-Setup-1.5.3.exe) | Press **Win + Space** and drag over text to recognize it. Double-click the tray icon to configure a translation service. |
-| Android 10+ · arm64 | [Android APK, v1.4.7](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.7/LavaTranslate-Android-1.4.7.apk) | Open the app and add an API key. On Android 11+, enable LavaTranslate under Accessibility. Tap the app icon, then **Translate**. On Android 10, use screen sharing. |
-| macOS · Apple Silicon (M-series) | [Mac installer (.dmg), v1.5.3](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.3/LavaTranslate-Mac-1.5.3-arm64.dmg) | Open **Settings** from the menu bar and configure a service. Press **Option + Space**, grant Screen Recording permission, then drag over the text. |
+| Windows 10/11 · x64 | [Windows installer (.exe), v1.5.3](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.3/LavaTranslate-Setup-1.5.3.exe) | Double-click the tray icon to turn on **Local offline translation** (no API key required) or connect ChatGPT / an API key. Press **Win + Space** and drag over text to translate. |
+| macOS · Apple Silicon (M-series) | [Mac installer (.dmg), v1.5.3](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.3/LavaTranslate-Mac-1.5.3-arm64.dmg) | Open **Settings** from the menu bar to enable local offline translation or add a cloud service. Press **Option + Space**, grant Screen Recording permission, then drag over text. |
+| Android 10+ · arm64 | [Android APK, v1.4.7](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.7/LavaTranslate-Android-1.4.7.apk) | Open the app and add an API key. On Android 11+, enable LavaTranslate under Accessibility, then tap the app icon → **Translate**. On Android 10, use screen sharing. |
 
-The Windows installer is unsigned. If SmartScreen shows **Unknown publisher**, use **More info → Run anyway** after checking that the file came from the release linked above.
+The Windows installer is unsigned. If SmartScreen shows **Unknown publisher**, verify the file comes from the release linked above and choose **More info → Run anyway**.
 
 ### Recent changes
 
-- **Windows and Mac 1.5.3** unify screenshot translation animations between the local offline model (`Hy-MT3-1.8B`) and cloud models like DeepSeek into a single `blur(6px) → blur(0px)` block-reveal pipeline (eliminating dual `streaming` animation branches, mid-sentence font-size jitter, premature skeleton erasure, and the `Alt` peek-restore unblur/sweep bug while preserving `TCP_NODELAY`, pre-warming, and micro-batched segment streaming in reading order), and restore smooth capture mask, window-snap spring, and top shortcut-hint entrance animations alongside instant cold-start responsiveness. [Release notes](docs/releases/v1.5.3.md)
-- **Windows and Mac 1.5.2** eliminate cold-start and first-capture screenshot UI lag while keeping idle RAM/VRAM ultra-lean: OCR (`onnxruntime-node` + DirectML warm-up), local `llama-server`, and cloud pre-warming now run asynchronously *after* all monitor overlays reveal (`opacity: 1`) with automatic synthetic-warmup skip on fast selections, `eld/small` (`1.6 MB` N-gram table) no longer blocks the main thread during pre-warm, `openai`/`electron-updater`/`koffi`/`node-screenshots` load lazily off the startup critical path with a zero-roundtrip `Win + Space` atomic fast path, and hidden overlay windows stay unthrottled and pre-render the dark mask and hint directly into frame 1. [Release notes](docs/releases/v1.5.2.md)
-- **Windows and Mac 1.5.1** bring real-time character-by-character in-place overlay streaming to local offline translation (`Hy-MT3-1.8B`) and cut perceived latency end to end via a direct `node:http` `TCP_NODELAY` loopback client (bypassing Chromium `net.fetch` proxy evaluation and stream coalescing, with instant socket abort on cancel), concurrent hotkey/quick-translate/toggle pre-warming, `llama-server` `--no-warmup` + `--cache-reuse 64` prefix KV reuse without zero-hit cross-lingual `ngram-simple` overhead, and fast-first micro-batching with non-blocking language detection. [Release notes](docs/releases/v1.5.1.md)
-- **Windows and Mac 1.5.0** add desktop local offline translation powered by Tencent Hunyuan `Hy-MT3-1.8B` (`1.26 GB` on-demand resumable download or `.gguf` import) with a bundled `llama.cpp` runtime (Vulkan/CPU auto-fallback on Windows, Metal on Apple Silicon Mac, automatic 5-minute idle VRAM release to `0 MB`, geometric OCR paragraph grouping, and an integrated **Enable local translation** toggle with resource `Tips` replacing the offline survey), and fix `Space` passthrough page-turning getting stuck on the first screenshot. [Release notes](docs/releases/v1.5.0.md)
-- **Windows and Mac 1.4.16** fix a lingering invisible click-blocking overlay after dismissing screenshot translation with `Esc` (especially on Windows multi-monitor setups): `Esc` / close actions now hide all overlays synchronously without a blocking 140ms fade-out, keep hidden overlays click-through and non-topmost with a Win32 native hide fallback, hide inactive displays first and restore the previous external foreground window before hiding the active display, sweep any stray visible overlays, and block stale IPC or `quickWin` overlaps from resurfacing hidden windows. [Release notes](docs/releases/v1.4.16.md)
-- **Windows and Mac 1.4.15** move the double-press quick-translate dialog into a dedicated compact floating `BrowserWindow` (`quick.html`) detached from the full-screen screenshot overlay so hover, scrolling, clicks, and live screen updates outside the card pass straight to underlying apps, keeping the dialog floating when clicking outside (with dynamic dropdown window sizing and cross-display dragging). [Release notes](docs/releases/v1.4.15.md)
-- **Windows and Mac 1.4.14** fix a macOS screen lockup when double-pressing the shortcut after a fresh install or update (deferring Screen Recording permission prompts past the double-press window when ungranted, synchronously hiding overlays before permission modals and blocking reopening, lowering quick translate to `'floating'`, and auto-hiding on blur), and harden Windows multi-monitor Save dialog overlay lowering, Space typing during saves, and cold-worker double-tap Space lease cleanup. [Release notes](docs/releases/v1.4.14.md)
-- **Windows and Mac 1.4.13** redesign the double-press quick-translate dialog to float without a full-screen dark mask or secondary-monitor takeover, eliminate double-press capture flash via deferred reveal, follow the cursor within the visible work area (with auto-flip and growth clamping), switch to a solid opaque background, and support smooth dragging. [Release notes](docs/releases/v1.4.13.md)
-- **Windows and Mac 1.4.12** cut idle RAM/VRAM usage (automatic OCR session unload, zero persistent full-screen pixel buffers, background throttling), fix idle toolbar/glow repaints, speed up streaming layout and drag responsiveness, and add multi-language block translation caching plus persistent model capability caches. [Release notes](docs/releases/v1.4.12.md)
-- **Windows and Mac 1.4.11** fix the capture UI failing to appear or sinking behind other windows after staying idle in the background on Windows by re-asserting topmost Z-order after show, adding opacity reveal fallbacks, and self-healing overlays and the shortcut hook across renderer/GPU restarts and sleep/resume. [Release notes](docs/releases/v1.4.11.md)
-- **Windows and Mac 1.4.10** let you double-click pins to collapse them into compact tiles, pin the original image with Alt / Option, streamline the translation toolbar, and add a compact shortcut guide. [Release notes](docs/releases/v1.4.10.md)
-- **Windows and Mac 1.4.9** add the first downloadable Mac packages and enable Mac update checks/downloads. Mac installation remains a manual Finder step. Windows also fixes cancellation of a pending automatic update check. [Release notes](docs/releases/v1.4.9.md)
+- **Windows and Mac 1.5.3** — Unified local (`Hy-MT3-1.8B`) and cloud screenshot translation into a single smooth blur-to-sharp block-reveal animation, fixed `Alt` peek-restore transitions for local translations, and restored smooth capture mask, window-snap, and hint entrance animations alongside instant cold-start response. [Release notes](docs/releases/v1.5.3.md)
+- **Windows and Mac 1.5.2** — Eliminated cold-start first-capture UI lag by deferring OCR/model warm-up until after overlays appear and lazy-loading heavy modules while keeping idle memory and VRAM minimal. [Release notes](docs/releases/v1.5.2.md)
+- **Windows and Mac 1.5.1** — Accelerated local offline translation end-to-end with a direct `TCP_NODELAY` loopback transport, concurrent hotkey pre-warming, KV-cache prefix reuse, and fast-first micro-batching. [Release notes](docs/releases/v1.5.1.md)
+- **Windows and Mac 1.5.0** — Added built-in desktop **local offline translation** powered by Tencent Hunyuan `Hy-MT3-1.8B` (`1.26 GB` on-demand download or `.gguf` import) with Vulkan / Metal / CPU support and automatic 5-minute idle VRAM release to `0 MB`, and fixed `Space` page-turn recapturing. [Release notes](docs/releases/v1.5.0.md)
+- **Windows and Mac 1.4.15 – 1.4.16** — Moved double-press quick translation into a dedicated compact floating window (`quick.html`) with no full-screen mask (staying open while you scroll or click behind it), and fixed lingering transparent overlays after `Esc` dismiss on multi-monitor setups. [v1.4.16](docs/releases/v1.4.16.md) · [v1.4.15](docs/releases/v1.4.15.md)
 
-- **Windows 1.4.8** hardens keyboard/input-method compatibility, releases Space after failures, and adds an interest poll for an optional ~1.13 GB offline translation model. Android remains on 1.4.7. [Release notes](docs/releases/v1.4.8.md)
-- **Windows and Android 1.4.7** improve vertical speech-bubble layout, rotate whole lines for horizontal target languages, and balance columns while preserving words. Windows also fixes vertical OCR and speeds up CPU recognition; the Mac preview source includes those desktop fixes. [Release notes](docs/releases/v1.4.7.md)
-- **Windows 1.4.6** fixes the extra click previously needed to scroll after capture. Translation progress now appears only when a translation starts. [Release notes](docs/releases/v1.4.6.md)
-- **Windows 1.4.5** lets you turn off automatic translation, copy the recognized text and skip translation when the selection is already in the target language. Hold Space to scroll the underlying app with the selection border visible. [Release notes](docs/releases/v1.4.5.md)
-- **Windows 1.4.4** bundles the Microsoft VC++ x64 runtime that LavaTranslate and its OCR engine need to start. This addresses startup failures on PCs where the runtime is missing or outdated. If initialization still fails, a dialog shows the error and the log location. [Release notes](docs/releases/v1.4.4.md)
-- **Windows 1.4.3** uses **Win + Space** once for a screenshot and twice for typed translation. While LavaTranslate is running, this takes over the Windows input-language shortcut. To keep using it for language switching, choose another capture shortcut in **Settings → General**. Upgrades migrate the old **Alt + Q** default and preserve other custom shortcuts. [Release notes](docs/releases/v1.4.3.md)
-- **Windows 1.4.2** keeps long translations from covering neighboring captions, columns and icons. If the translation still cannot fit, hover over the ellipsis to read the whole block, or use the side-by-side view or copy action for the full text. [Release notes](docs/releases/v1.4.2.md)
-- **Windows and Android 1.4.1** added a target-language picker to replies and typed translation. On Windows, new pins land in the top-left corner and can show either the original or the translation. [Release notes](docs/releases/v1.4.1.md)
+<details>
+<summary>Earlier releases (1.4.1 – 1.4.14)</summary>
 
-## macOS (Apple Silicon)
+- **1.4.14** — Fixed macOS permission modal lockup on double-press after fresh install/update and hardened Windows multi-monitor Save dialogs. [Release notes](docs/releases/v1.4.14.md)
+- **1.4.13** — Redesigned quick-translate to float near the cursor with an opaque card, zero double-press flash, and smooth dragging. [Release notes](docs/releases/v1.4.13.md)
+- **1.4.12** — Cut idle RAM/VRAM usage (auto OCR session unload, zero persistent screen buffers), sped up layout/dragging, and added multi-language block caching. [Release notes](docs/releases/v1.4.12.md)
+- **1.4.11** — Hardened Windows overlay Z-order, reveal fallback, and self-healing across GPU restarts and sleep/resume. [Release notes](docs/releases/v1.4.11.md)
+- **1.4.10** — Added double-click collapsible pin tiles, Alt/Option original-image pinning, a streamlined toolbar with an Auto-translate toggle, and the `?` compact shortcut guide. [Release notes](docs/releases/v1.4.10.md)
+- **1.4.9** — Added downloadable Apple Silicon Mac DMG/ZIP packages and in-app Mac update checks/downloads. [Release notes](docs/releases/v1.4.9.md)
+- **1.4.8** — Hardened Windows keyboard/IME handling and Space key lease recovery. [Release notes](docs/releases/v1.4.8.md)
+- **1.4.7** — Improved vertical manga speech-bubble layout with 90°-rotated balanced word-preserving columns and faster CPU OCR. [Release notes](docs/releases/v1.4.7.md)
+- **1.4.6** — Fixed extra click previously required to scroll after capture; progress bar appears only during active translation. [Release notes](docs/releases/v1.4.6.md)
+- **1.4.5** — Added OCR-only mode (disable auto-translate), copy recognized text, same-language auto-skip, and visible selection frame while holding Space. [Release notes](docs/releases/v1.4.5.md)
+- **1.4.4** — Bundled the Microsoft VC++ x64 runtime beside the Windows app and added startup diagnostics. [Release notes](docs/releases/v1.4.4.md)
+- **1.4.3** — Switched default Windows shortcut to **Win + Space** (once for capture, twice for typed translation). [Release notes](docs/releases/v1.4.3.md)
+- **1.4.2** — Prevented long translations from covering adjacent captions, columns, or icons; hover over ellipses to read full text. [Release notes](docs/releases/v1.4.2.md)
+- **1.4.1** — Added target-language picker to replies and typed translation; desktop pins land neatly in the top-left corner. [Release notes](docs/releases/v1.4.1.md)
 
-Download the DMG above and move LavaTranslate into Applications. Version 1.4.9 enables in-app update checks and automatic ZIP downloads. After downloading, choose **Show update package**, unzip it in Finder, quit the app and replace it in Applications. Older preview builds need one manual upgrade first. The current Mac build uses ad-hoc signing and is not Apple-notarized; macOS security checks still apply. Full screen-capture interaction and mixed-display alignment still need validation on your Mac.
-
-To build from source, clone this repository on an Apple Silicon Mac, open its directory and use native arm64 Node.js 22.18 or later:
-
-```bash
-npm ci
-npm run models
-npm run dev
-```
-
-On first capture, allow **Screen & System Audio Recording** under **System Settings → Privacy & Security** for Electron in development or LavaTranslate in a packaged build. Quit and reopen the app if prompted. **Input Monitoring** is only needed to hold Space and interact with the app beneath the translation.
-
-To build a local app, run `npm run pack:mac`. To build a DMG and ZIP, run `npm run dist:mac`. Default builds are ad-hoc signed and not notarized. Updates download in the app; installation uses Finder. [Mac setup and troubleshooting guide (Chinese)](docs/MACOS.md)
+</details>
 
 ## Why LavaTranslate
 
-![Original page (left) and LavaTranslate's in-place translation (right)](docs/images/compare-wiki.png)
+<p align="center">
+  <img src="docs/images/compare-wiki.png" alt="Original Wikipedia page on the left and LavaTranslate's in-place translation on the right">
+</p>
+<p align="center">
+  <sub><b>In-place layout preservation:</b> original page (left) vs. LavaTranslate overlay (right) — matching font size, bold weight, link colors, alignment, and text wrapping around the embedded video card. · <a href="docs/media/watch-en.md">▶ 0:00 in the 60s demo</a></sub>
+</p>
 
-Most screenshot translators show a list of sentences in a separate window, so you have to match each one back to the screen. LavaTranslate puts every translated line **exactly where the original was**:
+Most screenshot translators dump a list of sentences into a separate box, forcing your eyes to jump back and forth. LavaTranslate puts every translated paragraph **directly where the original stood**:
 
-- **Same position, size, color, weight and alignment.** Each line keeps its font size (measured from the actual stroke height), text color (robust to ClearType fringes), bold or regular weight, and left/center/right alignment. Paragraphs that wrap around images keep their shape.
-- **Icons stay visible.** Arrows, stars, list numbers and other icons that OCR mistakes for letters are not painted over.
-- **The model looks at the screenshot itself.** OCR runs locally; a vision model then fixes recognition errors, merges wrapped lines into paragraphs, and leaves code, commands, URLs, @handles and brand names untranslated.
-- **Translations appear block by block.** Windows tries DirectML for local OCR and falls back to the CPU. The Mac app uses CPU OCR.
+- **Exact visual fidelity.** Each line matches the original font size (measured from actual stroke height), text color (robust to ClearType color fringes), bold or regular weight, and left/center/right alignment. Paragraphs wrapped around images keep their shape, and long translations never spill over neighboring columns or captions (hover over an ellipsis to read the full block).
+- **Icons and technical tokens stay untouched.** Arrows, stars, list badges, folder paths, code snippets, commands, URLs, `@handles`, and brand names are preserved instead of painted over.
+- **On-device OCR + vision or offline translation.** PaddleOCR PP-OCRv6 runs locally (DirectML GPU with CPU fallback on Windows; CPU on Mac). Cloud vision models inspect the screenshot itself to fix OCR mistakes and merge wrapped lines; or run 100% offline with the built-in `Hy-MT3-1.8B` engine.
+- **Fast and light.** Cold-start capture opens immediately with zero warm-up lag, blocks stream in with a unified blur-to-sharp reveal, and idle OCR/LLM sessions unload automatically so background RAM and VRAM return to near zero.
 
-![Before and after on GitHub](docs/images/compare-github.png)
+<p align="center">
+  <img src="docs/images/compare-github.png" alt="Before and after in-place translation on a GitHub repository page">
+</p>
+<p align="center">
+  <sub><b>Dense UI &amp; code preservation (GitHub):</b> navigation tabs, commit summaries, and sidebar labels translate cleanly in place while icons, folder paths (<code>.agents/skills/launch</code>), code tokens (<code>window.open</code>), PR numbers (<code>#333215</code>), and brand names stay untouched.</sub>
+</p>
+
+### Vertical text & manga speech bubbles
+
+LavaTranslate detects upright vertical CJK text as well as rotated signs and spines. Inside comic speech bubbles, it detects the continuous bubble boundary and available margins:
+
+- CJK targets stay upright vertical (top-to-bottom, right-to-left columns).
+- Horizontal target languages (English, French, German, Arabic, Thai, etc.) rotate whole lines **90° clockwise** into balanced right-to-left columns, keeping whole words intact and staying strictly inside curved bubble outlines without covering artwork.
+
+<p align="center">
+  <img src="docs/images/compare-vertical.png" alt="Original vertical Japanese speech bubbles on the left and rotated balanced English columns on the right">
+</p>
+<p align="center">
+  <sub><b>Vertical speech-bubble layout:</b> original upright Japanese dialogue (left) translated into 90°-rotated, word-preserving English columns (right) that flow right-to-left inside each curved bubble without touching the center artwork. · <a href="docs/media/watch-en.md">▶ 0:36 in the 60s demo</a></sub>
+</p>
+
+## Local offline translation (Desktop)
+
+Translate screenshots, write bilingual replies, and use double-press quick translation **completely offline with no API key** on Windows and Apple Silicon Mac:
+
+- **One-switch setup, bundled engine.** The installer includes a trimmed `llama.cpp` (`llama-server`, ~12 MB) runtime with zero driver or Python setup. Flip on **Enable local translation** on **Overview** or at the top of **Translation service** to download Tencent Hunyuan **`Hy-MT3-1.8B`** (`Q4_K_M`, 1.26 GB) on demand (with HTTP resume and SHA-256 verification), or click **Import existing model** to select a local `.gguf` file.
+- **Hardware acceleration & zero idle VRAM.** Runs on Vulkan GPU (with automatic CPU fallback) on Windows and Metal on Apple Silicon Mac. Uses ~1.4–1.6 GB VRAM/RAM while actively translating and **automatically unloads back to `0 MB` after 5 minutes of inactivity** (or immediately via **Free VRAM** / **Delete model**).
+- **Seamless switching.** Turn the switch off anytime to jump straight back to your saved ChatGPT or cloud API configuration.
+- **Local vs. cloud vision.** Because `Hy-MT3-1.8B` is text-only, it groups local OCR lines geometrically into paragraphs and translates from OCR text alone. When translating scripts outside local OCR (such as Korean) or stylized graphics where pixel inspection corrects OCR errors, switch to a cloud vision model.
+
+<p align="center">
+  <img src="docs/images/local-offline.png" width="760" alt="LavaTranslate Overview with local offline Hy-MT3-1.8B enabled and resource footprint Tips popover open">
+</p>
+<p align="center">
+  <sub><b>Overview with local offline mode active:</b> status tiles show <b>Local offline · Ready</b>, <b>Hy-MT3-1.8B</b>, target language, and on-device OCR; the interactive <b>Tips</b> popover details the ~12 MB bundled engine, 1.26 GB resumable download, and automatic 5-minute idle release to 0 MB VRAM. · <a href="docs/media/watch-en.md">▶ 0:12 in the 60s demo</a></sub>
+</p>
 
 ## Reply assistant
 
-You can read the other person's message now — LavaTranslate also helps you answer it.
+Once you read the other person's message, LavaTranslate helps you answer right away.
 
-<img src="docs/images/reply.png" width="520" align="right" alt="Reply assistant">
+<img src="docs/images/reply.png" width="480" align="right" alt="Translated chat screenshot with the v1.5.3 toolbar and Reply assistant showing translation and back-translation">
 
-- When the screenshot is a **chat, DM, comment thread or email**, a reply box opens under the toolbar after the translation finishes. Press <kbd>R</kbd> to open it anytime.
-- Type in your own language. It starts translating after a short pause. **Auto** translates into the language detected on screen; open the language menu to pick any other language instead (your choice holds until you take a new screenshot).
-- Pick a tone: **Match the conversation**, **Formal** or **Casual**. The model reads the conversation on screen to get the wording and form of address right.
-- A **back-translation** below the result shows you what you are actually sending.
-- <kbd>Enter</kbd> copies and closes so you can paste straight into the chat. **Ctrl + Enter** (Mac: **Command + Enter**) copies and keeps the reply box open. **Shift + Enter** adds a new line, and **↑ / ↓** recall previous replies.
+- When a screenshot is a **chat, DM, comment thread, or email**, the reply box opens automatically under the toolbar once translation finishes (toggle in **Settings → Translation**). Press <kbd>R</kbd> to open or hide it anytime.
+- Write in your own language; translation starts after a short pause (or immediately on <kbd>Enter</kbd>). **Auto** (`✨`) targets the language detected on screen, or open the language menu to pick any other language for the current screenshot.
+- Choose a tone: **Match**, **Formal**, or **Casual**. The model reads the conversation on screen to match register and forms of address.
+- A **back-translation** underneath translates your draft back into your language so you can double-check the exact meaning before sending.
+- <kbd>Enter</kbd> copies and closes so you can paste straight into the chat. **Ctrl + Enter** (Mac: **⌘ + Enter**) copies without closing, **Shift + Enter** adds a new line, and **↑ / ↓** recall previous replies.
+
+*In the screenshot: the translated chat selection sits above the streamlined v1.5.3 toolbar (with Reply active) and the reply composer showing tone pills, translated output, and back-translation. ([▶ 0:22 in the 60s demo](docs/media/watch-en.md))*
 
 <br clear="right">
 
 ## Type to translate
 
-Press your capture shortcut **twice** to translate typed text. The defaults are **Win + Space** on Windows and **Option + Space** on Mac. Translation starts after a pause of about two seconds, or immediately when you press <kbd>Enter</kbd>. **Auto** translates between your interface language and the foreign language you last used. Choose a language from the menu to translate everything you type into that language. LavaTranslate remembers your choice. When the translation is ready, <kbd>Enter</kbd> copies it and closes the window.
+Press your capture shortcut **twice** (**Win + Space** on Windows, **Option + Space** on Mac) to open a **dedicated compact floating window** right near your cursor — with **no full-screen dark mask** and no secondary-monitor takeover:
 
-<img src="docs/images/quick.png" width="520" alt="Type to translate">
+- **Stays live and unobtrusive.** Everything outside the card stays 100% interactive — scroll documents, hover links, watch video, or copy text from underlying apps while the card stays floating on top.
+- **Draggable & persistent.** Drag the header, footer, or frame to move it anywhere (including across monitors). Double-press the shortcut again to re-focus without losing your draft; press <kbd>Esc</kbd>, click `×`, or press <kbd>Enter</kbd> to copy and close.
+- **Bidirectional Auto mode.** **Auto** (`⇄`) translates between your interface language and your last-used foreign language; pick a fixed target language from the menu to remember it across sessions. Works with both cloud models and local `Hy-MT3-1.8B`.
 
-## Android
+<p align="center">
+  <img src="docs/images/quick.png" width="600" alt="Compact solid opaque quick-translate floating window hovering directly over a bright webpage without any fullscreen dark mask">
+</p>
+<p align="center">
+  <sub><b>Maskless compact floating window:</b> hovers cleanly over underlying apps with a solid dark surface, bidirectional <b>Auto</b> language routing (<code>Simplified Chinese ⇄ English</code>), tone pills, and back-translation. · <a href="docs/media/watch-en.md">▶ 0:31 in the 60s demo</a></sub>
+</p>
 
-Install the APK linked under [Download and install](#download-and-install), then follow the setup prompts for your Android version.
+## Desktop pins, OCR-only mode & toolbar
 
-- **Turn it on once.** (Android 11+, recommended.) After you enable LavaTranslate under Accessibility, it needs no overlay permission, no screen-sharing prompt each time and no persistent notification, and it's ready again after a reboot.
-- **The app icon opens a floating panel.** Tap the LavaTranslate icon and a frosted-glass bar drops down from the top of the screen (Translate / Reply / Settings, close on the right); drag it up or down. The Quick Settings tiles "翻译屏幕 (Translate screen)" and "快捷回复 (Quick reply)" work too.
-- **Full-screen translation.** Tap Translate: the bar slides away, a small capsule appears at the screen edge, and the whole screen is translated in place over the original, keeping its layout. **Keep scrolling and tapping the app as usual**: the translation lets your touches through and steps aside the moment your finger lands; **when the app stops scrolling or changes page, the new screen is translated automatically** (a tap that changes nothing just brings the translation back). Text you have already seen is cached and shows up instantly.
-- **The capsule** stays on top of the translation: **hold Compare (the eye) to see the original**, let go for the translation; Reply opens the reply box; Exit returns to the panel. While the translation is out of the way, its first button translates again right away.
-- **Reply assistant.** Write in your own language and get it in the language of the conversation on screen, with a back-translation. Reply on the panel (or the Quick reply tile) translates whatever you type.
-- Ordinary app screens are read as text directly (faster and more accurate); text in games and images is recognized on the phone. Only the screen content goes to the translation service you configured.
-- **Easy on the battery.** Nothing runs while you're not translating: no screen capture, no network, no UI events. The translation interface and the text-recognition model load on demand and are released 3 minutes after use (or when the screen turns off).
-- **Fallback.** On Android 10, or if you'd rather not use Accessibility, switch to "截屏授权 (screen sharing)": a floating button in an overlay window plus Android's screen-sharing permission (granted again after the phone is locked or after a few idle minutes, with a persistent notification).
-- **In-app updates.** New versions are announced in the app, downloaded on Wi-Fi, and installed with one tap.
+### Pin screenshots to your desktop
 
-## Setup: sign in with ChatGPT, or bring any API key
+Press **F3** (Mac: **⌘ T**) to float any translated selection onto your desktop — or hold **Alt** (Mac: **Option**) while pinning (**Alt + F3** / **Option + ⌘ T**, or Alt-click the pin button) to pin the **original untranslated image**.
 
-On Windows, double-click the tray icon. On Mac, choose **Settings** from the menu bar icon. Open **Translation service** to connect your account or add your own key. The desktop interface follows your system language by default and offers 12 languages under **Settings → General**.
+- New pins glide to the top-left corner of the current display, staggered neatly so they never stack blindly on top of each other.
+- Drag to move, **scroll to zoom** (30%–400%), hold **Space** (or the hover eye button) to peek at the original text, and click the pin icon to toggle **Always on top**.
+- **Double-click a pin to collapse it into a compact 56 × 56 draggable tile**; double-click again to restore its previous zoom size. **Right-click or press Esc to close.**
 
-- **ChatGPT Plus / Pro** — click **用 ChatGPT 登录 (Sign in with ChatGPT)**. Translations use your plan's usage instead of an API key. This is OpenAI's official "use your ChatGPT plan" sign-in for open-source apps.
-- **Any API key** — paste it and click **识别并保存 (Detect & save)**. LavaTranslate recognizes the provider from the key's format (`AIza…` Gemini, `sk-ant-…` Claude, `sk-or-…` OpenRouter, `sk-proj-…` OpenAI, Zhipu and Doubao formats), or by trying it against DeepSeek, OpenAI, Qwen and Kimi. If it still can't tell, it asks you to pick. For relays and local servers, also fill in the endpoint URL.
+<p align="center">
+  <img src="docs/images/pin.png" width="680" alt="Expanded translated desktop pin with hover toolbar and 110% zoom badge on the left, and its double-click collapsed 56x56 compact tile on the right">
+</p>
+<p align="center">
+  <sub><b>Desktop pinning &amp; collapsible tiles:</b> expanded pin (left) showing the hover toolbar (<b>Peek original</b>, <b>Copy text</b>, <b>Always on top</b>, <b>Close</b>) and <code>110%</code> zoom indicator; double-clicking collapses it into a draggable <code>56 × 56</code> tile (right) and double-clicking again restores it. · <a href="docs/media/watch-en.md">▶ 0:18 in the 60s demo</a></sub>
+</p>
 
-Then pick a model (sorted by estimated cost per 1,000 screenshots) and click **测试翻译 (Test)**. Every key you add is kept, and the saved services appear as chips you can switch between. Each provider has step-by-step instructions and a link to its key page at the bottom of the page.
+### Streamlined toolbar, OCR-only mode & shortcut guide
 
-<img src="docs/images/settings-service.png" width="560" alt="Translation service settings">
+- **OCR-only mode & same-language skip.** Uncheck the **Auto-translate** box beside the language picker (or in **Settings → Translation**) to use LavaTranslate as an instant offline OCR extractor — copy recognized text with **Alt + C** (`Option + C`), or click **Translate** manually whenever you need a translation. Selections already in your target language skip redundant translation automatically.
+- **Built-in shortcut reference.** Hover over the **`?`** button next to Close anytime to view all capture actions without memorizing hotkeys.
 
-**Providers**
+<p align="center">
+  <img src="docs/images/toolbar-help.png" width="560" alt="Streamlined v1.5.3 capture toolbar with the built-in shortcut guide popover open">
+</p>
+<p align="center">
+  <sub><b>Selection toolbar &amp; <code>?</code> shortcut guide:</b> from left to right — status &amp; target language picker, <b>Auto-translate</b> checkbox, <b>Translate / Reply / Side-by-side compare</b>, <b>Copy OCR text / Copy translation / Copy image / Pin / Save</b>, and <b>Settings / <code>?</code> Shortcut guide / Close</b>.</sub>
+</p>
 
-| Provider | Get a key | Good fast models | Notes |
+## Setup: local offline, ChatGPT sign-in, or any API key
+
+On Windows, double-click the tray icon. On Mac, choose **Settings** from the menu bar icon. Open **Translation service** to choose how you want to translate. The desktop interface follows your system language by default and supports 12 interface languages under **Settings → General**.
+
+- **Local offline (`Hy-MT3-1.8B`)** — Toggle **Enable local translation** at the top of the page. No account or API key needed.
+- **ChatGPT Plus / Pro** — Click **Sign in with ChatGPT** to use your ChatGPT subscription instead of an API key (OpenAI's official sign-in flow for open-source apps).
+- **Any API key** — Paste a key and click **Detect and save**. LavaTranslate identifies the provider from the key format (`AIza…` Gemini, `sk-ant-…` Claude, `sk-or-…` OpenRouter, `sk-proj-…` OpenAI, Zhipu, and Doubao), or by probing DeepSeek, OpenAI, Qwen, and Kimi. For relays and local servers (Ollama, LM Studio, etc.), expand **Use a relay or custom endpoint** and fill in the base URL, or click **Import from this PC** to pull an existing configuration from Codex or CC Switch.
+
+Pick a model (sorted by estimated cost per 1,000 screenshots, with **Pick**, **Fast**, and **Text only** badges) and click **Test**. Every configured provider is kept as a one-click chip under **Saved**, and step-by-step key instructions appear at the bottom of the page.
+
+<p align="center">
+  <img src="docs/images/settings-service.png" width="760" alt="LavaTranslate v1.5.3 Translation service settings page showing local offline toggle, ChatGPT sign-in, API key auto-detection, saved provider chips, and model pricing table">
+</p>
+<p align="center">
+  <sub><b>Translation service settings (v1.5.3):</b> test bar, one-switch local offline card, ChatGPT sign-in, auto-detect API key field with local import, saved provider chips, and model list ranked by estimated cost per 1,000 screenshots. · <a href="docs/media/watch-en.md">▶ 0:42 in the 60s demo</a></sub>
+</p>
+
+**Cloud & custom providers**
+
+| Provider | Get a key | Fast recommended models | Notes |
 | --- | --- | --- | --- |
-| ChatGPT Plus / Pro | Sign in — no key | `gpt-6-luna` | Uses your plan's usage. |
-| Gemini | [Google AI Studio](https://aistudio.google.com/apikey) | `gemini-3.5-flash-lite` | Free tier; free-tier data may be used by Google. Needs a proxy in mainland China. |
-| OpenAI | [OpenAI Platform](https://platform.openai.com/api-keys) | `gpt-6-luna`, `gpt-5-mini` | ChatGPT plans don't include API credit. |
-| DeepSeek | [DeepSeek Platform](https://platform.deepseek.com/api_keys) | `deepseek-flash` | Reads images, ~1 s to first token, half price off-peak. |
+| ChatGPT Plus / Pro | Sign in — no key | `gpt-6-luna`, `gpt-5-mini` | Uses your subscription quota. |
+| Gemini | [Google AI Studio](https://aistudio.google.com/apikey) | `gemini-3.5-flash-lite` | Free tier available (free-tier data may be used by Google). Needs a proxy in mainland China. |
+| OpenAI | [OpenAI Platform](https://platform.openai.com/api-keys) | `gpt-6-luna`, `gpt-5-mini`, `gpt-5-nano` | ChatGPT plans do not include API credit. |
+| DeepSeek | [DeepSeek Platform](https://platform.deepseek.com/api_keys) | `deepseek-flash` | Vision-capable, ~1 s to first token, half price off-peak. |
 | Qwen (Alibaba Cloud) | [Model Studio](https://bailian.console.aliyun.com/?tab=model#/api-key) | `qwen3.8-flash` | Free quota for new users. |
-| Zhipu GLM | [BigModel](https://bigmodel.cn/usercenter/proj-mgmt/apikeys) | `glm-4.6v-flash` | Free vision model (one request at a time). |
-| Kimi | [Kimi Platform](https://platform.kimi.com/console/api-keys) | | |
+| Zhipu GLM | [BigModel](https://bigmodel.cn/usercenter/proj-mgmt/apikeys) | `glm-4.6v-flash` | Free vision model (one concurrent request). |
+| Kimi | [Kimi Platform](https://platform.kimi.com/console/api-keys) | — | Direct access in China. |
 | Doubao (Volcano Engine) | [Ark console](https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey) | `doubao-seed-2.0-mini` | Free quota for new users. |
-| Claude | [Claude Console](https://platform.claude.com/settings/keys) | `claude-haiku-4-5` | API key only — Anthropic doesn't allow third-party apps to use Claude Pro/Max logins. Called through Anthropic's OpenAI-compatible endpoint. |
-| OpenRouter | [OpenRouter](https://openrouter.ai/settings/keys) | | One key for many vendors. |
-| Custom | — | | Any OpenAI-compatible endpoint: relays, Ollama, LM Studio… |
+| Claude | [Claude Console](https://platform.claude.com/settings/keys) | `claude-haiku-4-5` | API key only — Anthropic does not allow third-party apps to use Claude Pro/Max logins. Uses Anthropic's OpenAI-compatible endpoint. |
+| OpenRouter | [OpenRouter](https://openrouter.ai/settings/keys) | — | One key for many vendors. |
+| Custom | — | — | Any OpenAI-compatible endpoint: relays, Ollama, LM Studio, etc. |
 
-LavaTranslate asks every model to skip "thinking" (each provider's own switch, falling back automatically), which makes translation 2–4× faster on models such as DeepSeek V4 Flash and GLM Flash. Models without image input still work: they translate from the OCR text alone, so they can't correct OCR mistakes. On the Custom provider, **从本机导入 (Import from this PC)** can fill in a key from Codex or CC Switch.
+LavaTranslate automatically asks cloud models to disable "thinking" mode (using each provider's native parameter, with automatic fallback), cutting latency 2–4× on reasoning-capable flash models. Text-only models still work by translating OCR text without visual OCR correction.
 
 ## Shortcuts
 
 | Desktop action | Windows | macOS |
 | --- | --- | --- |
-| Start a capture | **Win + Space** or click the tray icon | **Option + Space** or choose **Translate screenshot** from the menu bar icon |
-| Translate typed text | Press the capture shortcut twice | Press the capture shortcut twice |
-| Open Settings | Double-click the tray icon | Menu bar icon → **Settings**, or **⌘ ,** while the app is active |
-| Show the original while held | Alt | Option |
-| Copy all translations / all original text | Ctrl + C / Alt + C | ⌘ C / Option + C |
-| Copy / save the translated image | Ctrl + Shift + C / Ctrl + S | ⌘ Shift C / ⌘ S |
-| Pin the translation / original | F3 / Alt + F3 | ⌘ T / Option + ⌘ T |
-| Translate the selection again | Ctrl + R | ⌘ R |
+| Start a capture | **Win + Space** or click the tray icon | **Option + Space** or menu bar → **Translate screenshot** |
+| Type to translate (floating window) | Press capture shortcut twice | Press capture shortcut twice |
+| Open Settings | Double-click the tray icon | Menu bar → **Settings**, or **⌘ ,** while active |
+| Peek at the original (pauses translation) | Hold **Alt** | Hold **Option** |
+| Interact with / scroll app underneath | Hold **Space** (supports `PageUp` / `PageDown` / arrows) | Hold **Space** |
+| Switch overlay / side-by-side view | **Tab** | **Tab** |
+| Open / focus Reply assistant | **R** | **R** |
+| Translate / translate again | **Ctrl + R** or **F5** | **⌘ R** or **F5** |
+| Copy all translations / recognized text | **Ctrl + C** / **Alt + C** | **⌘ C** / **Option + C** |
+| Copy / save translated image | **Ctrl + Shift + C** / **Ctrl + S** | **⌘ Shift C** / **⌘ S** |
+| Pin translated / original image | **F3** / **Alt + F3** | **⌘ T** / **Option + ⌘ T** |
+| Exit capture | **Right-click** or **Esc** | **Right-click** or **Esc** |
 
-On either desktop, drag to select a region, or click to select a window. Drag the selection or its handles to move or resize it. Hold **Space** to interact with the app underneath, then release to capture the same area again.
+- Drag to select a region, or click to snap to a window. Drag the selection or its handles to move or resize it.
+- Hold **Space** to scroll or turn pages in the underlying app (the selection frame stays visible); release **Space** to recapture and re-translate the same area automatically.
+- Click a single block to copy its translation. Press **Enter** to copy all translations and close. Double-click the selection to copy it as an image and close; hold **Alt** (Mac: **Option**) while double-clicking to copy the original image.
+- On a desktop pin: drag to move, scroll to zoom, hold **Space** to peek at the original, **double-click to collapse/expand as a 56 × 56 tile**, and **right-click or press Esc to close**.
 
-- **Tab** switches between in-place and side-by-side views. **R** opens the reply assistant.
-- Click a block to copy its translation. **Enter** copies all translations and closes. Double-click the selection to copy it as an image and close. Hold **Alt** (Mac: **Option**) while double-clicking to copy the original image.
-- Drag a pin to move it, scroll to zoom and double-click to close. Choose **Always on top** in the pin toolbar to keep it above other windows.
-- Right-click or press **Esc** to exit the capture.
+## macOS (Apple Silicon)
+
+Download the DMG above and drag **LavaTranslate** into **Applications**.
+
+- **Permissions:** On first capture, allow **Screen & System Audio Recording** under **System Settings → Privacy & Security** (quit with **⌘ Q** and reopen if prompted). **Input Monitoring** is optional and only required for holding **Space** to scroll the app underneath.
+- **Local offline translation:** Apple Silicon Macs run `Hy-MT3-1.8B` natively with **Metal** hardware acceleration via the bundled `llama-server`.
+- **Signing & updates:** Default Mac builds use ad-hoc signing and are not Apple-notarized, so macOS security prompts still apply. In-app updates check GitHub Releases and download the new ZIP automatically; click **Show update package**, unzip it in Finder, quit LavaTranslate, and replace it in **Applications**. Older previews (`≤ 1.4.8`) require one manual upgrade first.
+
+To run or package from source on an Apple Silicon Mac (native `arm64` Node.js 22.18+):
+
+```bash
+npm ci
+npm run models   # downloads PP-OCRv6 (~30 MB) and darwin-arm64 llama-server
+npm run dev
+```
+
+Use `npm run pack:mac` for a local `.app` or `npm run dist:mac` for a DMG and ZIP. See the [Mac setup and troubleshooting guide (Chinese)](docs/MACOS.md) for details.
+
+## Android
+
+Install the APK linked under [Download and install](#download-and-install), then follow the setup prompts for your Android version ([▶ 0:49 in the 60s demo](docs/media/watch-en.md)).
+
+- **Turn it on once (Android 11+, recommended).** Enable LavaTranslate under Accessibility — no overlay permission, no repeated screen-sharing prompt, no persistent notification, and ready again after reboot.
+- **Floating panel & Quick Settings.** Tap the LavaTranslate app icon to drop down a frosted-glass bar (Translate / Reply / Settings / Close), draggable up or down. The Quick Settings tiles "翻译屏幕 (Translate screen)" and "快捷回复 (Quick reply)" work too.
+- **Live full-screen translation.** Tap **Translate**: the bar slides away, a small edge capsule appears, and the screen is translated in place. **Keep scrolling and tapping normally** — touches pass straight through, the translation steps aside as your finger lands, and **the new screen translates automatically once scrolling or page navigation settles** (taps that change nothing restore the existing translation). Previously seen blocks are cached and appear instantly.
+- **Edge capsule.** Hold **Compare** (eye icon) to peek at the original, tap **Reply** for the reply composer, or **Exit** to return to the bar.
+- **Reply assistant.** Write in your own language to get a reply in the conversation's language with a back-translation; the panel's **Reply** action (or the Quick reply tile) also supports standalone typed translation.
+- **Text extraction & battery.** Standard app views are read directly from accessibility text nodes (faster and more accurate); games and images fall back to on-device PP-OCRv6. Nothing runs while idle — WebView and OCR models load on demand and release 3 minutes after use (or when the screen turns off).
+- **Fallback mode.** On Android 10 (or without Accessibility), switch to "截屏授权 (screen sharing)" for a floating orb plus Android's screen-sharing permission.
+- **In-app updates.** Checks for new releases automatically, downloads APKs over Wi-Fi, and installs with one tap.
 
 ## Privacy
 
-- OCR runs on your device. Desktop translation sends the selected region (image and recognized text) to the service you configure. Android screen translation uses the current screen. Reply and type-to-translate requests also send the text you enter. Recent replies are stored locally so you can recall them with the arrow keys.
-- **Windows** uses Electron’s `safeStorage` (DPAPI) for API keys and ChatGPT sign-in tokens when system encryption is available. **Android** encrypts API keys with a key held in Android Keystore.
-- **macOS** stores credentials in plaintext in the app’s local `settings.json`. File mode `0600` limits access to your macOS account, including apps running as you. The settings window masks keys. If upgrading from a preview that used Keychain, re-enter your key once. Keep the settings file private.
+- **Local offline mode (Desktop):** Both OCR and `Hy-MT3-1.8B` translation run **100% on your device** — no screenshots, text, or replies leave your computer. Network access is only used once if you choose to download the `1.26 GB` weights (or import a local `.gguf` file completely offline).
+- **Cloud mode:** OCR still runs locally on your device. Only the selected region (image and recognized text) or the text you type into Reply / Quick Translate is sent directly to the translation service you configured. Recent replies are stored locally for arrow-key recall.
+- **Credential storage:**
+  - **Windows** encrypts API keys and ChatGPT tokens via Electron's `safeStorage` (DPAPI) when system encryption is available.
+  - **Android** encrypts API keys with a key backed by Android Keystore.
+  - **macOS** stores credentials in local `settings.json` with mode `0600` (masked in Settings UI, no Keychain prompts). Keep this file private; upgrading from older Keychain previews requires re-entering your key once.
 
 ## Updates
 
 **Windows installer**
 
-- LavaTranslate checks this repository's Releases **20 seconds after it starts and then every 4 hours**. To check manually, open **Check for updates** from the tray menu or **Settings → About**.
-- A new version downloads in the background. Only the parts of the installer that changed are downloaded.
-- When it's ready you get a notification, and **重启并更新到 vX (Restart & update)** appears in the tray menu and on the About page. If you don't restart, it installs the next time you quit.
-- The version and update status are also shown at the bottom of the Settings sidebar; click them to open the About page. Turn automatic updates off in Settings → 关于.
+- Checks GitHub Releases **20 seconds after startup and every 4 hours thereafter** (or manually via tray menu → **Check for updates** / **Settings → About**).
+- Downloads differential blockmap updates quietly in the background.
+- When ready, notifies you and shows **Restart & update to vX** in the tray menu and **About** page — or installs automatically the next time you quit. Automatic checks can be turned off under **Settings → About**.
 
-**Android** checks its own update manifest and offers to install new APKs in the app. **Mac** checks and downloads ZIP updates in the app; use Finder to unzip and replace the app after quitting it. Older previews require one manual upgrade to 1.4.9.
+**macOS** checks and downloads ZIP updates in-app (unzip and replace in **Applications** via Finder after quitting). **Android** checks its own update manifest and installs new APKs in-app.
 
 ## FAQ
 
-**Can I use my ChatGPT / Codex subscription?**
-Yes, with ChatGPT Plus or Pro: Settings → 翻译服务 → **用 ChatGPT 登录**. Translations count against your plan's usage. Claude Pro/Max can't be used this way — Anthropic doesn't allow third-party apps to use claude.ai logins — so Claude needs an API key.
+**Can I use LavaTranslate completely offline without an API key?**
+Yes on Windows and Apple Silicon Mac. Open **Settings → Overview** or **Translation service** and toggle **Enable local translation** to use Tencent Hunyuan `Hy-MT3-1.8B` locally (1.26 GB one-time download or `.gguf` import). It accelerates via Vulkan / Metal (falling back to CPU automatically) and releases VRAM back to `0 MB` after 5 minutes idle.
 
-**The translation is slow.**
-Choose a smaller model (marked 快 / fast). Reasoning-heavy models spend seconds thinking before they write.
+**Can I use my ChatGPT / Codex subscription?**
+Yes, with ChatGPT Plus or Pro: go to **Settings → Translation service → Sign in with ChatGPT**. Translations count against your plan's usage. Claude Pro/Max logins cannot be used because Anthropic prohibits third-party apps from using claude.ai subscriptions — Claude requires an API key.
+
+**The translation feels slow.**
+Pick a smaller cloud model marked **Fast** (reasoning models spend extra seconds thinking before writing), or enable the local `Hy-MT3-1.8B` model if you have a Vulkan-capable GPU or Apple Silicon Mac.
 
 **Which languages are supported?**
-The local OCR reads Chinese, Japanese, English and other Latin-script languages, Cyrillic and more. A vision model reads anything the OCR can't (for example Korean) straight from the screenshot. You can translate into any language you pick on the toolbar.
+Local PP-OCRv6 recognizes 50 languages including Chinese, Japanese, English and other Latin scripts, Cyrillic, and more. Cloud vision models also read scripts outside local OCR (such as Korean) straight from the screenshot. You can translate into any of the 14 languages on the toolbar (including Simplified/Traditional Chinese, English, Japanese, Korean, French, German, Spanish, Russian, Portuguese, Italian, Vietnamese, Thai, and Arabic).
 
 **How do I uninstall on Windows?**
-Go to Windows Settings → Apps → LavaTranslate → Uninstall.
+Open **Windows Settings → Apps → LavaTranslate → Uninstall**. If you downloaded the local offline model, you can delete it beforehand via **Delete model** in Settings (or remove the app's local data directory).
 
 ## Build from source
 
-Requirements: Windows 10/11 x64, Node.js 22+, and Python 3 with `onnx` (optional, used to patch the OCR model for speed). Windows packaging downloads and verifies a pinned Microsoft VC++ x64 runtime and bundles it beside the executable. The first build needs internet access; subsequent builds can use the local cache. See [runtime preparation and diagnostics](docs/DEVELOPMENT.md#windows-运行库与启动诊断).
+Requirements: Windows 10/11 x64, Node.js 22+, and Python 3 with `onnx` (optional, patches the OCR recognition model with `ArgMax` for faster inference). Windows packaging downloads and verifies a pinned Microsoft VC++ x64 runtime beside the executable (first build requires internet; cached afterwards). See [runtime preparation and diagnostics](docs/DEVELOPMENT.md#windows-运行库与启动诊断).
 
 ```bash
 npm install
-npm run models   # download the PP-OCRv6 models (~30 MB)
+npm run models   # download PP-OCRv6 (~30 MB) and the bundled llama-server runtime
 npm run dev      # run in development mode
-npm run dist     # build the NSIS installer into dist/
+npm run dist     # build the Windows NSIS installer into dist/
 ```
 
-These commands build the Windows installer. For Apple Silicon, use the [Mac build instructions](docs/MACOS.md). Android build requirements, the layout engine and test commands are in the [development guide (Chinese)](docs/DEVELOPMENT.md).
+For Apple Silicon Macs, see [docs/MACOS.md](docs/MACOS.md). For Android builds, layout/local-model internals, and test suites, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-The desktop app uses Electron, React and Motion. ONNX Runtime runs the local [PaddleOCR PP-OCRv6](https://github.com/PaddlePaddle/PaddleOCR) models.
+The desktop app is built with Electron, React, and Motion, running local [PaddleOCR PP-OCRv6](https://github.com/PaddlePaddle/PaddleOCR) via ONNX Runtime and optional offline [Tencent Hunyuan Hy-MT3-1.8B](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) inference via bundled [llama.cpp](https://github.com/ggml-org/llama.cpp).
 
 ## License
 

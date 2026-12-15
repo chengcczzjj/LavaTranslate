@@ -12,15 +12,15 @@ This silent demo uses sample translations and animated LavaTranslate controls. D
 
 | Time | Action | Windows | Mac |
 | --- | --- | --- | --- |
-| 0:00 | Select an area to translate | Win + Space | Option + Space |
-| 0:04 | Hold to see the original | Alt | Option |
-| 0:06 | Compare side by side | Tab | Tab |
-| 0:09 | Hold to scroll, release to translate | Space | Space |
-| 0:12 | Translate offline after a one-time model download | Settings → Service | Settings → Service |
-| 0:18 | Pin the translation and scroll to zoom | F3 | ⌘ T |
-| 0:22 | Write a reply and check its back-translation | R | R |
-| 0:31 | Type to translate in a floating window | Win + Space twice | Option + Space twice |
-| 0:36 | Read vertical Japanese text in speech bubbles | Select the panel | Select the panel |
-| 0:42 | Choose ChatGPT or a saved API provider | Settings | Settings |
+| 0:00 | [Select an area to translate](../../README.md#why-lavatranslate) | Win + Space | Option + Space |
+| 0:04 | [Hold to see the original](../../README.md#shortcuts) | Alt | Option |
+| 0:06 | [Compare side by side](../../README.md#shortcuts) | Tab | Tab |
+| 0:09 | [Hold to scroll, release to translate](../../README.md#shortcuts) | Space | Space |
+| 0:12 | [Translate offline after a one-time model download](../../README.md#local-offline-translation-desktop) | Settings → Translation service | Settings → Translation service |
+| 0:18 | [Pin the translation and scroll to zoom](../../README.md#desktop-pins-ocr-only-mode--toolbar) | F3 | ⌘ T |
+| 0:22 | [Write a reply and check its back-translation](../../README.md#reply-assistant) | R | R |
+| 0:31 | [Type to translate in a floating window](../../README.md#type-to-translate) | Win + Space twice | Option + Space twice |
+| 0:36 | [Read vertical Japanese text in speech bubbles](../../README.md#vertical-text--manga-speech-bubbles) | Select the panel | Select the panel |
+| 0:42 | [Choose ChatGPT or a saved API provider](../../README.md#setup-local-offline-chatgpt-sign-in-or-any-api-key) | Settings | Settings |
 
-**0:49 · Android** — Scroll to a new message and pause to translate it automatically. This example uses Accessibility on Android 11 or later.
+**0:49 · [Android](../../README.md#android)** — Scroll to a new message and pause to translate it automatically. This example uses Accessibility on Android 11 or later.

@@ -13,7 +13,7 @@
 | `Win + Space`（Windows，可改）/ `Option + Space`（Mac） | 进入截图模式 |
 | 拖动 / 单击 | 框选区域 / 选中鼠标下的窗口 |
 | 拖动选区、拖动手柄 | 移动、调整选区，松开后自动重新翻译 |
-| `Space`（按住） | 遮罩透明、鼠标穿透，可以操作下面的软件；松开后重新截图，选区里画面变了就重译同一块。Windows 由独立键盘线程跟踪空格，按住期间拦截重复事件；主进程与界面必须持续续期，异常时自动放行。Mac 保留原有全局按键状态读取 |
+| `Space`（按住） | 遮罩透明、鼠标穿透，可以操作下面的软件；松开后重新截图（抓图前彻底隐藏遮罩并做翻页/平滑滚动像素落稳重采样 `sameRegionRgba`），选区里画面变了就重译同一块。Windows 由独立键盘线程跟踪空格，按住期间拦截重复事件并在按 `PageUp` / `PageDown` / 方向键翻页时自动续期；主进程与界面必须持续续期，异常时自动放行。Mac 保留原有全局按键状态读取 |
 | `Alt`（按住，有选区） | 显示原文、暂停翻译：请求照常进行，渲染进程把翻译事件攒着，松开后按顺序补上 |
 | `Tab` | 切换「原位覆盖 / 并排对照」 |
 | 单击某段译文 | 复制这一段 |
@@ -25,11 +25,11 @@
 | `Alt` + 双击 | 复制原图并退出（直接从截图数据裁，物理像素） |
 | `Enter` | 复制译文并退出 |
 | `R` | 打开 / 聚焦回复框 |
-| 右键 / `Esc` | 退出 |
+| 右键 / `Esc` | 同步立即隐藏全部显示器遮罩并退出（无淡出阻塞，保持鼠标穿透与非置顶，带 Win32 原生隐藏兜底，先藏非焦点屏再交还前台焦点） |
 
 Windows 的 `Win + Space` 由独立线程上的低级键盘钩子处理（`win-space.ts` / `win-space-worker.ts`），因为系统保留键不能用 `globalShortcut.register` 注册。仅拦截该组合，长按不重复触发；录制时转交设置页，改用其他快捷键或退出后恢复系统输入语言切换。旧默认 `Alt + Q` 在加载配置时迁移，其他自定义快捷键保留。
 
-1.4.8 起，普通自定义快捷键后台不安装低级键盘钩子；独立线程通过 Win32 定时器检查主进程与截图界面的 1.5 秒租期，截图启动阶段最多 3 秒。界面每 250ms 续期；多屏必须都正常响应。主进程阻塞也不妨碍释放输入。关闭截图、打开设置、渲染失败、锁屏、休眠会清理状态；Win + 空格用未分配的 VK_E8 屏蔽开始菜单，不再模拟 Ctrl。OCR 改为按需初始化。
+1.4.8 起，普通自定义快捷键后台不安装低级键盘钩子；独立线程通过 Win32 定时器检查主进程与截图界面的 1.5 秒租期，截图启动阶段最多 3 秒。界面每 250ms 续期；多屏必须都正常响应。1.5.2 起空格捕获状态切换改为 `SharedArrayBuffer` 原子写入零跨线程往返。关闭截图、打开设置、渲染失败、锁屏、休眠会清理状态；Win + 空格用未分配的 VK_E8 屏蔽开始菜单，不再模拟 Ctrl。OCR 改为按需初始化并在闲置时自动卸载。
 
 `npm run build` 后可在 Windows 运行 `npm run check:win-hotkey`：使用独立数据目录和无窗口进程，短暂模拟 Win + 空格，验证长按、连按、录制、释放按键、不误开开始菜单与退出清理。
 
@@ -41,10 +41,11 @@ Windows 的 `Win + Space` 由独立线程上的低级键盘钩子处理（`win-s
 
 `npm run build` 后运行 `npm run check:pin`，用隐藏 Electron 窗口和模拟翻译验证 Alt 钉原图、双击收起/还原、缩放尺寸保留、边缘展开和右键关闭；无需翻译服务。截图输出到 `.scratch/pin-check/`。
 
-### 回复助手
+### 回复助手与独立输入翻译悬浮窗
 
 - 模型判断截图是聊天、私信、评论或邮件时，翻译完成后自动在工具条旁弹出回复框（设置 → 翻译 里可关闭；任何时候按 `R` 都能打开）；
 - 用自己的语言输入，停顿片刻就开始流式翻译；语气可选「跟随语境 / 正式 / 随意」；
+- **独立紧凑悬浮窗（`quick.html` / `src/renderer/src/quick/QuickApp.tsx`，1.4.13–1.4.15）**：连按两次截图快捷键（或从托盘打开）时，保留 `400ms` 双击间隔并对单按遮罩 `show()` 延后 `260ms` 消除闪烁；打开独立悬浮窗仅贴合卡片与极小投影留白、无全屏遮罩、点击框外保持 `'floating'` 悬浮置顶且不吞空格；展开语言菜单时按需扩窗并保持卡片坐标不变，支持跨显示器 `16ms` 拖动与工作区自动钳制。
 - 目标语言菜单：「自动」+ 全部语言（包括自己的语言）。「自己的语言」取界面语言（`i18n.lang`，默认跟随系统），**不取截图翻译的目标语言**——那个可能被临时改成外语。
   回复的「自动」= 截图识别出的对方语言，对方就是自己的语言时用常用外语（上次译成的外语，没有就英语）；手动选的语言这张截图内有效（`pick` ref，换截图回到自动）。
   输入翻译（连按两次快捷键）的「自动」= 自己的语言 ⇄ 常用外语互译（`ReplyStartMsg.both`，方向交给模型判断）；手动选的语言存在 `localStorage['lens.quick.to']`，一直有效；
@@ -87,7 +88,7 @@ Windows 的 `Win + Space` 由独立线程上的低级键盘钩子处理（`win-s
 Mac 1.4.9 起启用检查与 ZIP 自动下载。默认 ad-hoc 构建的 `autoInstallOnAppQuit` 为 false，下载后用 Finder 手动替换；Developer ID 签名/公证入口可开启原生自动安装。Mac 使用 GenericProvider 读取 GitHub 最新发行版中的 `latest-mac.yml`，允许清单中的绝对下载地址指向原来的 Release。发布脚本在只发 Windows 时保留已有 Mac 清单，并固定这些地址，避免下次更新找不到安装包；Windows 继续使用 GitHubProvider。`node --test scripts/updater.test.mjs scripts/retain-platform-update.test.mjs` 验证更新状态以及实际更新库对跨平台清单的解析。
 
 安装版每 4 小时检查一次 GitHub Releases（`chengcczzjj/LavaTranslate`），在后台按块差量下载，下载完成后托盘与设置里出现「重启并更新」，不点也会在下次退出时安装。
-发布新版本：`npm run release -- patch|minor|major|current`（需要 `gh auth login`），会升版本号、打包，并用 `gh release create` 上传安装包、blockmap 和 `latest.yml`，发布说明取 `docs/releases/v<版本>.md`。图标：`python scripts/make-icons.py` 一次生成桌面（exe、托盘、设置页）与安卓（自适应图标、单色图标、通知栏图标）的全部图标，图形定义在 `scripts/icons/lava.py`（黑底上一滴朱红到琥珀的发光熔岩，≤32px 用去掉文字的简化版），用 Electron 渲染 SVG。
+发布新版本：桌面 CI 提供 `.github/workflows/win-build.yml`（Windows x64）、`.github/workflows/mac-build.yml`（Mac arm64）与可复用的 `.github/workflows/publish-release.yml`（校验 Windows/Mac SHA-256 与清单、保留安卓 `latest-android.json` 并发布 Release）；本地也可使用 `npm run release -- patch|minor|major|current`（需要 `gh auth login`），发布说明取 `docs/releases/v<版本>.md`。图标：`python scripts/make-icons.py` 一次生成桌面（exe、托盘、设置页）与安卓（自适应图标、单色图标、通知栏图标）的全部图标，图形定义在 `scripts/icons/lava.py`（黑底上一滴朱红到琥珀的发光熔岩，≤32px 用去掉文字的简化版），用 Electron 渲染 SVG。
 
 改名说明：旧名「Lens 截图翻译」的配置会在首次启动时从 `%APPDATA%\Lens 截图翻译` 迁移到 `%APPDATA%\LavaTranslate`。
 
@@ -95,11 +96,19 @@ Mac 1.4.9 起启用检查与 ZIP 自动下载。默认 ad-hoc 构建的 `autoIns
 
 ```
 快捷键 ──► 截屏 (node-screenshots, DXGI, ~80ms 双屏)
-         └► 每个显示器一个预创建的遮罩窗口，透明度 0 → 画好帧 → 1（~150ms 可见）
-框选 ──► PP-OCRv6 检测 + 识别（onnxruntime + DirectML GPU，~100–200ms）
-         └► 模型（截图 + 每行坐标与 OCR 文字）流式返回 JSON：纠错、分段、语言识别、是否对话、翻译
-              └► 每收到一块立刻渲染（见下）
+         └► 每个显示器一个预创建的遮罩窗口（无后台节流），透明度 0 → 画好帧 → 1
+              └► 所有遮罩完成首帧显示后，再异步并发预热 OCR / llama-server / 云端连接（1.5.2）
+框选 ──► PP-OCRv6 检测 + 识别（onnxruntime + DirectML GPU / CPU，闲置自动卸载）
+         ├► 云端：模型（截图 + 每行坐标与 OCR 文字）流式返回 JSON：纠错、分段、语言识别、是否对话、翻译
+         └► 本地：几何聚合成段 + llama-server (Hy-MT3-1.8B) 经 node:http TCP_NODELAY 流式输出 ⟦序号⟧ 段落
+              └► 统一走整段背景淡入 + blur(6px) → blur(0px) 高斯模糊渐显管线（1.5.3）
 ```
+
+**冷启动与内存控制（1.4.12 / 1.5.2）**
+
+- `openai`、`electron-updater`、`koffi`、`node-screenshots`、`eld/small` 与 `opencc-js` 均按需懒加载，不阻塞主进程启动与首次快捷键弹窗；
+- 隐藏遮罩不常驻整屏 RGBA 像素缓冲（仅按住空格穿透前保留选区小图），OCR 会话与本地 `llama-server` 分别在闲置后自动卸载释放内存/显存；
+- 跨语种块级译文缓存与模型能力缓存持久化减少重复请求。
 
 **排版还原**（`src/renderer/src/lib/colors.ts`、`fit.ts`、`layout.ts`、`components/TranslationLayer.tsx`）
 
@@ -123,7 +132,7 @@ Mac 1.4.9 起启用检查与 ZIP 自动下载。默认 ad-hoc 构建的 `autoIns
 `LENS_REVIEW=1 LENS_AUTOTEST_ROOT=. npx electron .` 回放并截图，`python .scratch/compare.py` 生成原图/译图对照。
 
 - **OCR**：PaddleOCR PP-OCRv6 small（50 种语言）。识别模型的输出在图里追加了 `ArgMax`（`scripts/patch-rec.py`），GPU 直接给出逐帧最佳字符，避免回传 N×T×18710 的概率矩阵。OCR 认不出的文字（如韩文）保留位置，由能看图的模型补全。
-- **网络**：模型请求都走 Electron `net.fetch`（系统代理、HTTP/2），截图界面一打开就预连接当前服务的地址。
+- **网络**：云端模型请求走 Electron `net.fetch`（系统代理、HTTP/2），本地 `llama-server` 走直连 `node:http` `TCP_NODELAY` 回环客户端。
 - 界面：Electron + React + Motion；Windows 11 Mica 设置窗口，跟随系统深浅色。
 
 ## 开发
@@ -134,7 +143,7 @@ Mac 1.4.9 起启用检查与 ZIP 自动下载。默认 ad-hoc 构建的 `autoIns
 
 ```bash
 npm install
-npm run models   # 下载 OCR 模型（需要 python + onnx 才能打 ArgMax 补丁，否则用原始模型）
+npm run models   # 下载 PP-OCRv6 模型（resources/models）与内置 llama-server 引擎（resources/llama）；支持 --ocr-only / --llama-only
 npm run dev      # 开发模式
 npm run dist     # 打包 NSIS 安装程序到 dist/
 ```
@@ -278,13 +287,24 @@ cd android
 - 软件不内置任何 Key，用户填自己的。
 - 只有框选的区域（以及你写的回复）会发送给你配置的服务；OCR 在本地完成，不保存任何会话记录。
 
-## 离线翻译意向调查
+## 本地离线翻译（Hy-MT3-1.8B，1.5.0 起）
 
-桌面设置首页和通用设置的快捷键上方显示 `OfflineSurvey`，12 种界面语言均有文案。`survey:offline` 只接受设置窗口调用，向固定统计接口提交匿名意向；成功后保存 `offlineSurveyDismissed: true`，后续启动不再显示，断网或失败保留重试。
+桌面端（Windows x64 与 Apple Silicon Mac）内置本地离线翻译管线，零外部依赖、零 API Key：
+
+- **内置推理引擎与模型管理（`src/main/local-model.ts`、`scripts/fetch-models.mjs`）**：
+  - `npm run models` 自动拉取并校验裁剪后的 `llama.cpp`（`llama-server` `b13145`）到 `resources/llama/`（Windows 带 Vulkan + CPU 运行库、Mac 带 Metal 运行库且直接落盘为 `@rpath` 精确文件名便于 `codesign --deep --strict`）；打包时经 `extraResources` 随应用分发。
+  - 模型为单档位腾讯混元 `Hy-MT3-1.8B-Q4_K_M.gguf`（`1.26 GB`），首次开启时按需下载（ModelScope 主源 + Hugging Face 自动回退），带磁盘空间预检、HTTP `Range` 断点续传、流式 SHA-256 校验、GGUF 文件头 `(size, mtimeMs)` 缓存及本机 `.gguf` 导入。
+  - 按需启动 `llama-server`（`--no-warmup`、`--cache-reuse 64`、Windows 自动 Vulkan 并回退 `-ngl 0` CPU、Mac 启用 Metal），闲置 5 分钟自动退出将额外显存释放回 `0 MB`；Windows 通过 `koffi` 绑定 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 作业对象防止残留子进程。
+  - 回环通信使用 `nodeHttpLoopbackFetch`（`node:http` + `keepAlive` + `TCP_NODELAY`），绕过 Chromium `net.fetch` 代理评估与流帧聚合，取消时立即销毁底层套接字释放单槽位算力。
+- **成段与单轮翻译引擎（`src/core/local-hymt.ts`）**：
+  - `groupOcrLines` 按字高、行距与对齐几何关系将 OCR 行聚合成自然段落/竖排气泡，纯数字/时间/链接/代码自动标为 `keep` 跳过推理并按阅读顺序与已译段落同步定稿；
+  - 遵循 `Hy-MT3` 无 `system` 单轮提示词协议，多段采用 `⟦序号⟧` 批量流式输出（首包 `1–2` 短段 `≤120` 字极速微分批 + 异常单段兜底），回复助手与快速输入拆为正向流式 + `⟲` 回译流式；
+  - `eld/small` 语种检测与 `opencc-js` 简繁转换均按需懒加载，不阻塞冷启动。
+- **界面入口（`Settings.tsx` `LocalTranslateCard`）**：直接在「概览」与「翻译服务」顶部展示开关卡片与 `Tips` 资源说明浮层，支持一键「释放显存」「删除模型」「导入已有模型」，关闭开关无损切回已保存云端服务。
+
+## 离线翻译意向调查（已于 1.5.0 下线）
+
+> v1.5.0 上线内置本地离线翻译（`Hy-MT3-1.8B`）后，设置界面已移除 `OfflineSurvey` 卡片并替换为 `LocalTranslateCard`。以下为历史归档说明，后端镜像与单元测试仍保留在仓库中：
 
 - 统计页：https://lavatranslate-offline-votes.cracker111.chatgpt.site
-- 只读计数：`GET /api/votes`，达到 11 票为开发门槛，不会自动下载或启用模型。
-- 首次提交前保存独立随机 UUID `offlineSurveyId`，与 ChatGPT 登录的安装标识分开。服务端只保存其 SHA-256 摘要，数据库唯一键去重；提交请求不包含账号、原文、译文或设备信息。清除应用数据/重新安装后可能产生新标识，不能等同于严格的独立人数。
-- `POST /api/votes` 限制 JSON 512 字节、校验 UUID，并校验绑定安装标识与小时的轻量工作量证明。防止无意重复和简单批量请求，不承诺杜绝刻意刷票。客户端计算分片让出事件循环，网络请求 10 秒超时。
-- 后端实现和迁移镜像在 `services/offline-survey/`，托管于 Sites + D1。站点完整构建源另存于 Sites 的受管源码仓库；部署说明见该目录 README。原 GitHub Issue #3 不再作为计票入口。
-- 回归测试：`node --test scripts/offline-survey.test.mjs`（去重、匿名总数、无效请求、失败重试和持久隐藏），设置组件交互由 `npm run check:layout` 覆盖。
+- 后端实现与 D1 迁移镜像在 `services/offline-survey/`；回归测试：`node --test scripts/offline-survey.test.mjs`。
