@@ -3,17 +3,17 @@
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center">
-  <a href="docs/media/watch-en.md"><img src="docs/media/preview-en.webp" width="840" alt="Watch LavaTranslate translate an issue in place and help write a reply"></a>
+  <b>Drag over any part of your screen to translate it in place.</b><br>
+  Read text in images, on web pages and in chats. Write replies in your language and send them in theirs.
 </p>
 
 <p align="center">
-  <a href="docs/media/watch-en.md"><b>▶ Watch in English · 60 sec</b></a> · <a href="docs/media/watch-zh.md">中文版</a> · <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-en.mp4">MP4 with sound</a><br>
-  <sub>Animated demo with sample translations and Windows shortcuts (covers in-place translation, offline <code>Hy-MT3-1.8B</code>, pins, replies, floating quick translate, manga bubbles, and Android).</sub>
+  <a href="docs/media/watch-en.md"><img src="docs/media/preview-en.webp" width="840" alt="Watch the title, time and location on a Japanese fireworks poster change to English in place. Click for the full tour."></a>
 </p>
 
 <p align="center">
-  <b>Select any part of your screen — the translation appears right on top of it, in the same layout.</b><br>
-  Reply to foreign-language chats in your own language, or translate completely offline on your device.
+  <a href="docs/media/watch-en.md"><b>▶ Watch the 60-second tour</b></a> · <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-en.mp4">Download MP4 with English narration</a> · <a href="docs/media/watch-zh.md">中文版</a><br>
+  <sub>Animated examples use Windows shortcuts. On desktop, download the model once to translate offline.</sub>
 </p>
 
 <p align="center">
@@ -95,7 +95,7 @@ LavaTranslate detects upright vertical CJK text as well as rotated signs and spi
   <img src="docs/images/compare-vertical.png" alt="Original vertical Japanese speech bubbles on the left and rotated balanced English columns on the right">
 </p>
 <p align="center">
-  <sub><b>Vertical speech-bubble layout:</b> original upright Japanese dialogue (left) translated into 90°-rotated, word-preserving English columns (right) that flow right-to-left inside each curved bubble without touching the center artwork. · <a href="docs/media/watch-en.md">▶ 0:36 in the 60s demo</a></sub>
+  <sub><b>Vertical speech-bubble layout:</b> original upright Japanese dialogue (left) translated into 90°-rotated, word-preserving English columns (right) that flow right-to-left inside each curved bubble without touching the center artwork. · <a href="docs/media/watch-en.md">▶ 0:35 in the 60s demo</a></sub>
 </p>
 
 ## Local offline translation (Desktop)
@@ -111,7 +111,7 @@ Translate screenshots, write bilingual replies, and use double-press quick trans
   <img src="docs/images/local-offline.png" width="760" alt="LavaTranslate Overview with local offline Hy-MT3-1.8B enabled and resource footprint Tips popover open">
 </p>
 <p align="center">
-  <sub><b>Overview with local offline mode active:</b> status tiles show <b>Local offline · Ready</b>, <b>Hy-MT3-1.8B</b>, target language, and on-device OCR; the interactive <b>Tips</b> popover details the ~12 MB bundled engine, 1.26 GB resumable download, and automatic 5-minute idle release to 0 MB VRAM. · <a href="docs/media/watch-en.md">▶ 0:12 in the 60s demo</a></sub>
+  <sub><b>Overview with local offline mode active:</b> status tiles show <b>Local offline · Ready</b>, <b>Hy-MT3-1.8B</b>, target language, and on-device OCR; the interactive <b>Tips</b> popover details the ~12 MB bundled engine, 1.26 GB resumable download, and automatic 5-minute idle release to 0 MB VRAM. · <a href="docs/media/watch-en.md">▶ 0:40 in the 60s demo</a></sub>
 </p>
 
 ## Reply assistant
@@ -126,7 +126,7 @@ Once you read the other person's message, LavaTranslate helps you answer right a
 - A **back-translation** underneath translates your draft back into your language so you can double-check the exact meaning before sending.
 - <kbd>Enter</kbd> copies and closes so you can paste straight into the chat. **Ctrl + Enter** (Mac: **⌘ + Enter**) copies without closing, **Shift + Enter** adds a new line, and **↑ / ↓** recall previous replies.
 
-*In the screenshot: the translated chat selection sits above the streamlined v1.5.3 toolbar (with Reply active) and the reply composer showing tone pills, translated output, and back-translation. ([▶ 0:22 in the 60s demo](docs/media/watch-en.md))*
+*In the screenshot: the translated chat selection sits above the streamlined v1.5.3 toolbar (with Reply active) and the reply composer showing tone pills, translated output, and back-translation. ([▶ 0:24 in the 60s demo](docs/media/watch-en.md))*
 
 <br clear="right">
 
@@ -159,7 +159,7 @@ Press **F3** (Mac: **⌘ T**) to float any translated selection onto your deskto
   <img src="docs/images/pin.png" width="680" alt="Expanded translated desktop pin with hover toolbar and 110% zoom badge on the left, and its double-click collapsed 56x56 compact tile on the right">
 </p>
 <p align="center">
-  <sub><b>Desktop pinning &amp; collapsible tiles:</b> expanded pin (left) showing the hover toolbar (<b>Peek original</b>, <b>Copy text</b>, <b>Always on top</b>, <b>Close</b>) and <code>110%</code> zoom indicator; double-clicking collapses it into a draggable <code>56 × 56</code> tile (right) and double-clicking again restores it. · <a href="docs/media/watch-en.md">▶ 0:18 in the 60s demo</a></sub>
+  <sub><b>Desktop pinning &amp; collapsible tiles:</b> expanded pin (left) showing the hover toolbar (<b>Peek original</b>, <b>Copy text</b>, <b>Always on top</b>, <b>Close</b>) and <code>110%</code> zoom indicator; double-clicking collapses it into a draggable <code>56 × 56</code> tile (right) and double-clicking again restores it. · <a href="docs/media/watch-en.md">▶ 0:16 in the 60s demo</a></sub>
 </p>
 
 ### Streamlined toolbar, OCR-only mode & shortcut guide
@@ -188,7 +188,7 @@ Pick a model (sorted by estimated cost per 1,000 screenshots, with **Pick**, **F
   <img src="docs/images/settings-service.png" width="760" alt="LavaTranslate v1.5.3 Translation service settings page showing local offline toggle, ChatGPT sign-in, API key auto-detection, saved provider chips, and model pricing table">
 </p>
 <p align="center">
-  <sub><b>Translation service settings (v1.5.3):</b> test bar, one-switch local offline card, ChatGPT sign-in, auto-detect API key field with local import, saved provider chips, and model list ranked by estimated cost per 1,000 screenshots. · <a href="docs/media/watch-en.md">▶ 0:42 in the 60s demo</a></sub>
+  <sub><b>Translation service settings (v1.5.3):</b> test bar, one-switch local offline card, ChatGPT sign-in, auto-detect API key field with local import, saved provider chips, and model list ranked by estimated cost per 1,000 screenshots. · <a href="docs/media/watch-en.md">▶ 0:47 in the 60s demo</a></sub>
 </p>
 
 **Cloud & custom providers**
@@ -251,7 +251,7 @@ Use `npm run pack:mac` for a local `.app` or `npm run dist:mac` for a DMG and ZI
 
 ## Android
 
-Install the APK linked under [Download and install](#download-and-install), then follow the setup prompts for your Android version ([▶ 0:49 in the 60s demo](docs/media/watch-en.md)).
+Install the APK linked under [Download and install](#download-and-install), then follow the setup prompts for your Android version ([▶ 0:51 in the 60s demo](docs/media/watch-en.md)).
 
 - **Turn it on once (Android 11+, recommended).** Enable LavaTranslate under Accessibility — no overlay permission, no repeated screen-sharing prompt, no persistent notification, and ready again after reboot.
 - **Floating panel & Quick Settings.** Tap the LavaTranslate app icon to drop down a frosted-glass bar (Translate / Reply / Settings / Close), draggable up or down. The Quick Settings tiles "翻译屏幕 (Translate screen)" and "快捷回复 (Quick reply)" work too.

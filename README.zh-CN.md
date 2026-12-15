@@ -3,17 +3,17 @@
 <p align="center"><a href="README.md">English</a> · <b>简体中文</b></p>
 
 <p align="center">
-  <a href="docs/media/watch-zh.md"><img src="docs/media/preview-zh.webp" width="840" alt="观看 LavaTranslate 框选翻译 GitHub 问题、用母语回复的演示"></a>
+  <b>框选屏幕上的外语，译文直接出现在原处。</b><br>
+  图片、网页、聊天消息都能翻。用中文写回复，LavaTranslate 会翻成对方的语言。
 </p>
 
 <p align="center">
-  <a href="docs/media/watch-zh.md"><b>▶ 观看中文版 · 60 秒</b></a> · <a href="docs/media/watch-en.md">English</a> · <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-zh.mp4">下载有声 MP4</a><br>
-  <sub>动画演示使用示例译文和 Windows 快捷键（涵盖原位翻译、本地离线 <code>Hy-MT3-1.8B</code>、钉图、回复助手、悬浮输入翻译、竖排漫画气泡与安卓版）。</sub>
+  <a href="docs/media/watch-zh.md"><img src="docs/media/preview-zh.webp" width="840" alt="框选日文烟花节海报，标题、时间和地点原位变成中文。点击观看完整演示。"></a>
 </p>
 
 <p align="center">
-  <b>框选屏幕任意区域，译文按原来的排版直接盖在原文上。</b><br>
-  看懂外语聊天后用自己的语言直接回复；桌面端还内置本地离线翻译，无需联网与 API Key。
+  <a href="docs/media/watch-zh.md"><b>▶ 看完整演示 · 60 秒</b></a> · <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-zh.mp4">下载中文讲解版 MP4</a> · <a href="docs/media/watch-en.md">English</a><br>
+  <sub>动画使用示例译文和 Windows 快捷键。桌面端下载模型后也能离线翻译。</sub>
 </p>
 
 <p align="center">
@@ -95,7 +95,7 @@ LavaTranslate 支持识别中日直立竖排以及书脊、招牌等整行旋转
   <img src="docs/images/compare-vertical.png" alt="左：竖排日文漫画气泡原文；右：顺时针旋转 90° 且自动均衡列长的英文译文">
 </p>
 <p align="center">
-  <sub><b>竖排漫画气泡效果：</b>左为日文直立竖排对话，右为 LavaTranslate 实时排版输出——英文译文整行顺时针旋转 90°、从右向左均衡分列，完整保留单词并严格贴合气泡轮廓，不触碰中间插画。 · <a href="docs/media/watch-zh.md">▶ 60 秒演示 0:36</a></sub>
+  <sub><b>竖排漫画气泡效果：</b>左为日文直立竖排对话，右为 LavaTranslate 实时排版输出——英文译文整行顺时针旋转 90°、从右向左均衡分列，完整保留单词并严格贴合气泡轮廓，不触碰中间插画。 · <a href="docs/media/watch-zh.md">▶ 60 秒演示 0:35</a></sub>
 </p>
 
 ## 本地离线翻译（桌面端）
@@ -111,7 +111,7 @@ LavaTranslate 支持识别中日直立竖排以及书脊、招牌等整行旋转
   <img src="docs/images/local-offline.png" width="760" alt="LavaTranslate 概览页开启本地离线翻译及资源与占用说明 Tips 浮层">
 </p>
 <p align="center">
-  <sub><b>本地离线模式（「概览」页）：</b>状态磁贴实时显示「本地离线 · 已就绪」「Hy-MT3-1.8B」「目标语言」与「本地 OCR」；点击 ⓘ 展开的 <b>Tips</b> 浮层清晰列出约 12 MB 内置引擎、1.26 GB 断点续传模型以及闲置 5 分钟自动释放回 0 MB 显存的资源说明。 · <a href="docs/media/watch-zh.md">▶ 60 秒演示 0:12</a></sub>
+  <sub><b>本地离线模式（「概览」页）：</b>状态磁贴实时显示「本地离线 · 已就绪」「Hy-MT3-1.8B」「目标语言」与「本地 OCR」；点击 ⓘ 展开的 <b>Tips</b> 浮层清晰列出约 12 MB 内置引擎、1.26 GB 断点续传模型以及闲置 5 分钟自动释放回 0 MB 显存的资源说明。 · <a href="docs/media/watch-zh.md">▶ 60 秒演示 0:40</a></sub>
 </p>
 
 ## 回复助手
@@ -126,7 +126,7 @@ LavaTranslate 支持识别中日直立竖排以及书脊、招牌等整行旋转
 - 译文下方附**回译**：再翻回你的语言，不懂对方的语言也能确认意思没走样。
 - <kbd>Enter</kbd> 复制并关闭，回到聊天软件直接粘贴；**Ctrl + Enter**（Mac 上为 **⌘ + Enter**）只复制不关闭，**Shift + Enter** 换行，**↑ / ↓** 翻看发过的历史回复。
 
-*图示说明：上方为聊天窗口原位译文与橙色选区框，中间为新版精简工具条（「回复」处于激活态），下方为回复框，展示目标语言路由、语气切换、英文译文与中文回译。（[▶ 60 秒演示 0:22](docs/media/watch-zh.md)）*
+*图示说明：上方为聊天窗口原位译文与橙色选区框，中间为新版精简工具条（「回复」处于激活态），下方为回复框，展示目标语言路由、语气切换、英文译文与中文回译。（[▶ 60 秒演示 0:24](docs/media/watch-zh.md)）*
 
 <br clear="right">
 
@@ -159,7 +159,7 @@ LavaTranslate 支持识别中日直立竖排以及书脊、招牌等整行旋转
   <img src="docs/images/pin.png" width="680" alt="左侧为展开态桌面钉图（含悬停工具条与 110% 缩放提示），右侧为双击收起后的 56x56 缩略小方块">
 </p>
 <p align="center">
-  <sub><b>桌面钉图与双击收起：</b>左侧展示展开态钉图、悬停快捷栏（<b>看原文 / 复制文字 / 始终置顶 / 关闭</b>）与 <code>110%</code> 缩放角标；双击后即刻收起为右侧可拖动的 <code>56 × 56</code> 缩略方块，再次双击原样展开。 · <a href="docs/media/watch-zh.md">▶ 60 秒演示 0:18</a></sub>
+  <sub><b>桌面钉图与双击收起：</b>左侧展示展开态钉图、悬停快捷栏（<b>看原文 / 复制文字 / 始终置顶 / 关闭</b>）与 <code>110%</code> 缩放角标；双击后即刻收起为右侧可拖动的 <code>56 × 56</code> 缩略方块，再次双击原样展开。 · <a href="docs/media/watch-zh.md">▶ 60 秒演示 0:16</a></sub>
 </p>
 
 ### 精简工具条、仅识别模式与快捷操作提示
@@ -188,7 +188,7 @@ Windows 上双击托盘图标，Mac 上点菜单栏图标并选择「设置」�
   <img src="docs/images/settings-service.png" width="760" alt="LavaTranslate v1.5.3 翻译服务设置页，展示本地离线开关、ChatGPT 登录、API Key 自动识别、已保存服务标签与模型费用列表">
 </p>
 <p align="center">
-  <sub><b>翻译服务设置页（v1.5.3）：</b>从上到下依次为当前状态与测试按钮、一键本地离线开关卡片、ChatGPT 会员登录、自动识别 API Key（支持本机导入）、已保存服务快速切换标签，以及按每千次截图费用排序的模型列表。 · <a href="docs/media/watch-zh.md">▶ 60 秒演示 0:42</a></sub>
+  <sub><b>翻译服务设置页（v1.5.3）：</b>从上到下依次为当前状态与测试按钮、一键本地离线开关卡片、ChatGPT 会员登录、自动识别 API Key（支持本机导入）、已保存服务快速切换标签，以及按每千次截图费用排序的模型列表。 · <a href="docs/media/watch-zh.md">▶ 60 秒演示 0:47</a></sub>
 </p>
 
 **支持的云端与自定义服务商**
@@ -251,7 +251,7 @@ npm run dev
 
 ## 安卓版
 
-从[下载安装](#下载安装)获取 APK，打开应用后按对应安卓版本的提示完成设置（[▶ 60 秒演示 0:49](docs/media/watch-zh.md)）。
+从[下载安装](#下载安装)获取 APK，打开应用后按对应安卓版本的提示完成设置（[▶ 60 秒演示 0:51](docs/media/watch-zh.md)）。
 
 - **开一次，一直可用（Android 11 起，推荐）**：在系统「无障碍」里启用 LavaTranslate，无需悬浮窗权限、不用每次授权截屏、没有常驻通知，开机自动就绪。
 - **悬浮面板与下拉快捷开关**：点桌面图标滑出毛玻璃横条（翻译 / 回复 / 设置 / 关闭），可上下拖动；下拉快捷开关「翻译屏幕」「快捷回复」同样可用。
