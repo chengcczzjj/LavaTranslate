@@ -8,11 +8,16 @@
 </p>
 
 <p align="center">
-  <a href="docs/media/watch-en.md"><img src="docs/media/preview-en.webp" width="840" alt="Watch the title, time and location on a Japanese fireworks poster change to English in place. Click for the full tour."></a>
+  <a href="docs/media/watch-en.md">
+    <picture>
+      <source type="image/avif" srcset="https://raw.githubusercontent.com/chengcczzjj/LavaTranslate/main/docs/media/tour-en.avif">
+      <img src="docs/media/tour-en.webp" width="832" alt="Watch LavaTranslate translate a poster in place, pin a timetable, help write a reply, work offline and translate on Android.">
+    </picture>
+  </a>
 </p>
 
 <p align="center">
-  <a href="docs/media/watch-en.md"><b>▶ Watch the 60-second tour</b></a> · <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-en.mp4">Download MP4 with English narration</a> · <a href="docs/media/watch-zh.md">中文版</a><br>
+  60-second demo · Silent loop · <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-en.mp4"><b>Download with English narration · 1080p60</b></a> · <a href="docs/media/watch-en.md">Timeline and shortcuts</a> · <a href="docs/media/watch-zh.md">中文版</a><br>
   <sub>Animated examples use Windows shortcuts. On desktop, download the model once to translate offline.</sub>
 </p>
 

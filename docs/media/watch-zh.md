@@ -3,7 +3,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-zh.mp4"><img src="tour-zh.webp" alt="一分钟演示如何翻译日文海报、钉住列车时刻表、用中文回复外语消息，以及离线翻译和安卓整屏翻译。" width="832"></a>
+  <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-zh.mp4">
+    <picture>
+      <source type="image/avif" srcset="https://raw.githubusercontent.com/chengcczzjj/LavaTranslate/main/docs/media/tour-zh.avif">
+      <img src="tour-zh.webp" width="832" alt="60 秒看懂 LavaTranslate 如何框选翻译日文海报、钉住时刻表、回复外语消息，以及离线和安卓整屏翻译。">
+    </picture>
+  </a>
 </p>
 
 本页静音循环播放，动画使用示例译文和 Windows 快捷键。下载 MP4 可听 AI 中文讲解，在支持的播放器中还能开启字幕或按章节跳转。

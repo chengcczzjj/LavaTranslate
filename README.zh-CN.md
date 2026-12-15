@@ -8,11 +8,16 @@
 </p>
 
 <p align="center">
-  <a href="docs/media/watch-zh.md"><img src="docs/media/preview-zh.webp" width="840" alt="框选日文烟花节海报，标题、时间和地点原位变成中文。点击观看完整演示。"></a>
+  <a href="docs/media/watch-zh.md">
+    <picture>
+      <source type="image/avif" srcset="https://raw.githubusercontent.com/chengcczzjj/LavaTranslate/main/docs/media/tour-zh.avif">
+      <img src="docs/media/tour-zh.webp" width="832" alt="60 秒看懂 LavaTranslate 如何框选翻译日文海报、钉住时刻表、回复外语消息，以及离线和安卓整屏翻译。">
+    </picture>
+  </a>
 </p>
 
 <p align="center">
-  <a href="docs/media/watch-zh.md"><b>▶ 看完整演示 · 60 秒</b></a> · <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-zh.mp4">下载中文讲解版 MP4</a> · <a href="docs/media/watch-en.md">English</a><br>
+  60 秒完整演示 · 静音循环 · <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-zh.mp4"><b>下载中文讲解版 · 1080p60</b></a> · <a href="docs/media/watch-zh.md">时间表与快捷键</a> · <a href="docs/media/watch-en.md">English</a><br>
   <sub>动画使用示例译文和 Windows 快捷键。桌面端下载模型后也能离线翻译。</sub>
 </p>
 

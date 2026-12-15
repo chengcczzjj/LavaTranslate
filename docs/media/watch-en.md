@@ -3,7 +3,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-en.mp4"><img src="tour-en.webp" alt="See how to translate a poster, pin a timetable, reply in another language, work offline and translate on Android." width="832"></a>
+  <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-en.mp4">
+    <picture>
+      <source type="image/avif" srcset="https://raw.githubusercontent.com/chengcczzjj/LavaTranslate/main/docs/media/tour-en.avif">
+      <img src="tour-en.webp" width="832" alt="Watch LavaTranslate translate a poster in place, pin a timetable, help write a reply, work offline and translate on Android.">
+    </picture>
+  </a>
 </p>
 
 This silent loop shows LavaTranslate in action using sample translations and Windows shortcuts. Download the MP4 for AI narration in English, optional subtitles and chapters in compatible players.
