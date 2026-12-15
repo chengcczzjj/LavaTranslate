@@ -1,8 +1,15 @@
+<h1 align="center"><img src="docs/images/icon.png" width="42" alt=""> LavaTranslate</h1>
+
+<p align="center"><a href="README.md">English</a> · <b>简体中文</b></p>
+
 <p align="center">
-  <img src="docs/images/icon.png" width="112" alt="LavaTranslate">
+  <a href="docs/media/watch-zh.md"><img src="docs/media/preview-zh.webp" width="840" alt="观看 LavaTranslate 框选翻译 GitHub 问题、用母语回复的演示"></a>
 </p>
 
-<h1 align="center">LavaTranslate</h1>
+<p align="center">
+  <a href="docs/media/watch-zh.md"><b>▶ 观看中文版 · 60 秒</b></a> · <a href="docs/media/watch-en.md">English</a> · <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-zh.mp4">下载有声 MP4</a><br>
+  <sub>动画演示使用示例译文和 Windows 快捷键。</sub>
+</p>
 
 <p align="center">
   <b>框选屏幕任意区域，译文按原来的排版直接盖在原文上。</b><br>
@@ -14,13 +21,7 @@
   <a href="https://github.com/chengcczzjj/LavaTranslate/releases"><img src="https://img.shields.io/github/downloads/chengcczzjj/LavaTranslate/total?color=ff8c34&label=%E4%B8%8B%E8%BD%BD%E9%87%8F" alt="下载量"></a>
 </p>
 
-<p align="center"><a href="README.md">English</a> · <b>简体中文</b></p>
-
 <p align="center">Windows x64 · 安卓 arm64 · macOS（Apple Silicon）</p>
-
----
-
-![左：原网页；右：LavaTranslate 原位翻译](docs/images/compare-wiki.png)
 
 ## 下载安装
 
@@ -73,6 +74,8 @@ npm run dev
 在 Mac 上运行 `npm run pack:mac` 可生成本地 `.app`，运行 `npm run dist:mac` 可生成 DMG 和 ZIP。默认包采用本地临时签名，未经 Apple 公证；支持自动下载更新，安装通过 Finder 完成。[Mac 构建与排查指南](docs/MACOS.md)
 
 ## 有什么不一样
+
+![左：原网页；右：LavaTranslate 原位翻译](docs/images/compare-wiki.png)
 
 一般的截图翻译把结果列在另一个窗口里，你得一句句对回屏幕上去找。LavaTranslate 把每一行译文**放回原文所在的位置**：
 

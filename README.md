@@ -1,8 +1,15 @@
+<h1 align="center"><img src="docs/images/icon.png" width="42" alt=""> LavaTranslate</h1>
+
+<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
+
 <p align="center">
-  <img src="docs/images/icon.png" width="112" alt="LavaTranslate">
+  <a href="docs/media/watch-en.md"><img src="docs/media/preview-en.webp" width="840" alt="Watch LavaTranslate translate an issue in place and help write a reply"></a>
 </p>
 
-<h1 align="center">LavaTranslate</h1>
+<p align="center">
+  <a href="docs/media/watch-en.md"><b>▶ Watch in English · 60 sec</b></a> · <a href="docs/media/watch-zh.md">中文版</a> · <a href="https://github.com/chengcczzjj/LavaTranslate/raw/refs/heads/main/docs/media/demo-en.mp4">MP4 with sound</a><br>
+  <sub>Animated demo with sample translations and Windows shortcuts.</sub>
+</p>
 
 <p align="center">
   <b>Select any part of your screen — the translation appears right on top of it, in the same layout.</b><br>
@@ -14,13 +21,7 @@
   <a href="https://github.com/chengcczzjj/LavaTranslate/releases"><img src="https://img.shields.io/github/downloads/chengcczzjj/LavaTranslate/total?color=ff8c34" alt="Downloads"></a>
 </p>
 
-<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
-
 <p align="center">Windows x64 · Android arm64 · macOS for Apple Silicon</p>
-
----
-
-![Original page (left) and LavaTranslate's in-place translation (right)](docs/images/compare-wiki.png)
 
 ## Download and install
 
@@ -73,6 +74,8 @@ On first capture, allow **Screen & System Audio Recording** under **System Setti
 To build a local app, run `npm run pack:mac`. To build a DMG and ZIP, run `npm run dist:mac`. Default builds are ad-hoc signed and not notarized. Updates download in the app; installation uses Finder. [Mac setup and troubleshooting guide (Chinese)](docs/MACOS.md)
 
 ## Why LavaTranslate
+
+![Original page (left) and LavaTranslate's in-place translation (right)](docs/images/compare-wiki.png)
 
 Most screenshot translators show a list of sentences in a separate window, so you have to match each one back to the screen. LavaTranslate puts every translated line **exactly where the original was**:
 
