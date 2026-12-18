@@ -24,6 +24,7 @@ export async function checkSettingsHotkey(platform: 'Win32' | 'MacIntel') {
   let downloadCalls = 0
   let deleteCalls = 0
   let updateOpens = 0
+  const resetCalls: Array<'screen' | 'input'> = []
   const emitSettings = () => { for (const cb of listeners) cb(saved) }
   const emitLocal = () => { for (const cb of localListeners) cb(localSt) }
   Object.assign(window, { lens: {
@@ -77,7 +78,9 @@ export async function checkSettingsHotkey(platform: 'Win32' | 'MacIntel') {
     testEngine: async () => ({ ok: true, message: 'OK' }),
     ocrInfo: async () => 'CPU',
     suspendHotkey: async () => {}, onHotkeyRecorded: off,
-    macSettingsStatus: async () => ({}),
+    macSettingsStatus: async () => platform === 'MacIntel' ? ({ screen: false, input: true, launchAtLogin: false }) : null,
+    openMacSettings: async () => {},
+    resetMacPermission: async (kind: 'screen' | 'input') => { resetCalls.push(kind); return { ok: true } },
     setHotkey: async (hotkey: string) => {
       if (rejectNext) return { ok: false, message: 'hotkey.taken' }
       saved = { ...saved, hotkey }
@@ -129,6 +132,14 @@ export async function checkSettingsHotkey(platform: 'Win32' | 'MacIntel') {
     click('[data-page="general"]')
     await wait(() => !!host.querySelector('.hotkey'))
     assert(!host.querySelector('.offline-survey'), 'offline survey must be absent from general page')
+    if (platform === 'MacIntel') {
+      await wait(() => [...host.querySelectorAll('button')].some((b) => b.textContent?.includes('重置权限')))
+      const resetBtns = [...host.querySelectorAll('button')].filter((b) => b.textContent?.includes('重置权限'))
+      assert(resetBtns.length === 1, 'only inactive macOS permission should render a Reset button')
+      resetBtns[0].click()
+      await wait(() => resetCalls.length === 1 && !!host.textContent?.includes('已重置旧的录屏与系统录音记录'))
+      assert(resetCalls[0] === 'screen', 'reset button must reset screen recording permission')
+    }
     click('.hotkey')
     await wait(() => !!host.querySelector('.hotkey.rec'))
     await pause()

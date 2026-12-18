@@ -321,7 +321,7 @@ function overlayHarness(opts = {}) {
       },
       ensureTopmost: (hwnd, reset) => { winapiCalls.push(['ensureTopmost', hwnd, reset]); events.push(['ensureTopmost', hwnd, reset]) }
     },
-    './macos': { configureMacOverlay: noop, ensureKeyMonitoring: async () => true, ensureScreenCapture: async () => true, isMac: false, macSpaceDown: () => null, macSettingsStatus: () => null, openMacSettings: noop },
+    './macos': { configureMacOverlay: noop, ensureKeyMonitoring: async () => true, ensureScreenCapture: async () => true, isMac: false, macSpaceDown: () => null, macSettingsStatus: () => null, openMacSettings: noop, prepareMacPermissions: async () => {}, resetMacPermission: async () => ({ ok: false }) },
     '../shared/hotkeys': { acceleratorLabel: (v) => v },
     '../shared/pin': loadTs('src/shared/pin.ts'),
     '../shared/quick': loadTs('src/shared/quick.ts'),

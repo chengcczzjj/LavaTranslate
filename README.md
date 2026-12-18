@@ -32,22 +32,24 @@
 
 | Platform | Download | First translation |
 | --- | --- | --- |
-| Windows 10/11 · x64 | [Windows installer (.exe), v1.5.3](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.3/LavaTranslate-Setup-1.5.3.exe) | Double-click the tray icon to turn on **Local offline translation** (no API key required) or connect ChatGPT / an API key. Press **Win + Space** and drag over text to translate. |
-| macOS · Apple Silicon (M-series) | [Mac installer (.dmg), v1.5.3](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.3/LavaTranslate-Mac-1.5.3-arm64.dmg) | Open **Settings** from the menu bar to enable local offline translation or add a cloud service. Press **Option + Space**, grant Screen Recording permission, then drag over text. |
+| Windows 10/11 · x64 | [Windows installer (.exe), v1.5.4](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.4/LavaTranslate-Setup-1.5.4.exe) | Double-click the tray icon to turn on **Local offline translation** (no API key required) or connect ChatGPT / an API key. Press **Win + Space** and drag over text to translate. |
+| macOS · Apple Silicon (M-series) | [Mac installer (.dmg), v1.5.4](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.4/LavaTranslate-Mac-1.5.4-arm64.dmg) | Open **Settings** from the menu bar to enable local offline translation or add a cloud service. Press **Option + Space**, grant Screen Recording permission, then drag over text. |
 | Android 10+ · arm64 | [Android APK, v1.4.7](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.7/LavaTranslate-Android-1.4.7.apk) | Open the app and add an API key. On Android 11+, enable LavaTranslate under Accessibility, then tap the app icon → **Translate**. On Android 10, use screen sharing. |
 
 The Windows installer is unsigned. If SmartScreen shows **Unknown publisher**, verify the file comes from the release linked above and choose **More info → Run anyway**.
 
 ### Recent changes
 
+- **Windows and Mac 1.5.4** — Automatically resets stale macOS Screen Recording and Input Monitoring TCC grants on packaged build updates when ad-hoc signatures change (eliminating the "switch already ON yet stuck without permission" loop while automatically stepping aside once Developer ID signing is enabled), and adds a manual **Reset** button in Settings and the permission prompt. [Release notes](docs/releases/v1.5.4.md)
 - **Windows and Mac 1.5.3** — Unified local (`Hy-MT3-1.8B`) and cloud screenshot translation into a single smooth blur-to-sharp block-reveal animation, fixed `Alt` peek-restore transitions for local translations, and restored smooth capture mask, window-snap, and hint entrance animations alongside instant cold-start response. [Release notes](docs/releases/v1.5.3.md)
 - **Windows and Mac 1.5.2** — Eliminated cold-start first-capture UI lag by deferring OCR/model warm-up until after overlays appear and lazy-loading heavy modules while keeping idle memory and VRAM minimal. [Release notes](docs/releases/v1.5.2.md)
 - **Windows and Mac 1.5.1** — Accelerated local offline translation end-to-end with a direct `TCP_NODELAY` loopback transport, concurrent hotkey pre-warming, KV-cache prefix reuse, and fast-first micro-batching. [Release notes](docs/releases/v1.5.1.md)
 - **Windows and Mac 1.5.0** — Added built-in desktop **local offline translation** powered by Tencent Hunyuan `Hy-MT3-1.8B` (`1.26 GB` on-demand download or `.gguf` import) with Vulkan / Metal / CPU support and automatic 5-minute idle VRAM release to `0 MB`, and fixed `Space` page-turn recapturing. [Release notes](docs/releases/v1.5.0.md)
-- **Windows and Mac 1.4.15 – 1.4.16** — Moved double-press quick translation into a dedicated compact floating window (`quick.html`) with no full-screen mask (staying open while you scroll or click behind it), and fixed lingering transparent overlays after `Esc` dismiss on multi-monitor setups. [v1.4.16](docs/releases/v1.4.16.md) · [v1.4.15](docs/releases/v1.4.15.md)
 
 <details>
-<summary>Earlier releases (1.4.1 – 1.4.14)</summary>
+<summary>Earlier releases (1.4.1 – 1.4.16)</summary>
+
+- **1.4.15 – 1.4.16** — Moved double-press quick translation into a dedicated compact floating window (`quick.html`) with no full-screen mask (staying open while you scroll or click behind it), and fixed lingering transparent overlays after `Esc` dismiss on multi-monitor setups. [v1.4.16](docs/releases/v1.4.16.md) · [v1.4.15](docs/releases/v1.4.15.md)
 
 - **1.4.14** — Fixed macOS permission modal lockup on double-press after fresh install/update and hardened Windows multi-monitor Save dialogs. [Release notes](docs/releases/v1.4.14.md)
 - **1.4.13** — Redesigned quick-translate to float near the cursor with an opaque card, zero double-press flash, and smooth dragging. [Release notes](docs/releases/v1.4.13.md)

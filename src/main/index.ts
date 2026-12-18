@@ -82,7 +82,9 @@ import {
   macSpaceDown,
   macSettingsStatus,
   onBeforePermissionDialog,
-  openMacSettings
+  openMacSettings,
+  prepareMacPermissions,
+  resetMacPermission
 } from './macos'
 import { acceleratorLabel } from '../shared/hotkeys'
 import { PIN_COMPACT_SIZE, PIN_MARGIN } from '../shared/pin'
@@ -2182,6 +2184,7 @@ ipcMain.handle('local:import', async (): Promise<{ ok: boolean; canceled?: boole
 })
 ipcMain.handle('mac:settings-status', () => macSettingsStatus())
 ipcMain.handle('mac:open-settings', (_event, pane: string) => openMacSettings(pane))
+ipcMain.handle('mac:reset-permission', (_event, kind: string) => resetMacPermission(kind))
 /** 本机已有的 OpenAI 兼容凭据（Codex 配置、CC Switch），可一键导入 */
 ipcMain.handle('openai:sources', (): OpenAISource[] =>
   findOpenAISources().map((f) => ({ id: f.id, label: f.label, baseURL: f.baseURL, hasKey: !!f.apiKey, model: f.model }))
@@ -2478,6 +2481,7 @@ export const startup = app.whenReady().then(async () => {
     await winSpace.start(onWinSpacePress, requestScrollAtCursor, onWinSpaceExpired)
   }
   const hotkeyReady = registerHotkey(s.hotkey)
+  if (isMac) void prepareMacPermissions?.()
 
   loadModelCaps()
   sentLang = uiLang()

@@ -590,7 +590,9 @@ function macOverlayHarness({ granted = false } = {}) {
       onBeforePermissionDialog: (fn) => { beforeDialog = fn },
       macSpaceDown: () => null,
       macSettingsStatus: () => ({ screen: granted, input: false, launchAtLogin: false }),
-      openMacSettings: noop
+      openMacSettings: noop,
+      prepareMacPermissions: async () => {},
+      resetMacPermission: async () => ({ ok: true })
     },
     '../shared/hotkeys': { acceleratorLabel: (v) => v },
     '../shared/pin': loadTs('src/shared/pin.ts'),
@@ -737,4 +739,175 @@ test('Mac permission dialog hook hides capture overlays synchronously and blocks
   assert.equal(overlayWin.isVisible(), false)
   assert.equal(overlayWin.getOpacity(), 0)
 })
+
+function tccHarness({
+  userData,
+  execPath,
+  version = '1.5.4',
+  isPackaged = true,
+  platform = 'darwin',
+  status = 'denied',
+  canListen = false,
+  dialogResponse = 1,
+  tccFail = false,
+  tccDelayMs = 0
+} = {}) {
+  const calls = { execs: [], capture: 0, listen: 0, loads: 0, opened: [], dialogs: [], stateBeforeExec: [] }
+  const stateFile = resolve(userData, 'mac-tcc-state.json')
+  const mod = loadTs('src/main/macos.ts', {
+    electron: {
+      app: {
+        isPackaged,
+        getVersion: () => version,
+        getPath: () => userData,
+        getLoginItemSettings: () => ({ openAtLogin: false })
+      },
+      systemPreferences: { getMediaAccessStatus: () => status },
+      dialog: {
+        showMessageBox: async (opts) => {
+          calls.dialogs.push(opts)
+          return { response: dialogResponse }
+        }
+      },
+      shell: { openExternal: async (url) => { calls.opened.push(url) } }
+    },
+    'node:child_process': {
+      execFile: (file, args, _opts, cb) => {
+        const callback = typeof _opts === 'function' ? _opts : cb
+        calls.execs.push([file, [...args]])
+        try { calls.stateBeforeExec.push(JSON.parse(readFileSync(stateFile, 'utf8'))) }
+        catch { calls.stateBeforeExec.push(null) }
+        const finish = () => callback(tccFail ? new Error('tccutil failed') : null, '', '')
+        if (tccDelayMs > 0) setTimeout(finish, tccDelayMs)
+        else queueMicrotask(finish)
+      }
+    },
+    koffi: {
+      load: () => {
+        calls.loads++
+        return {
+          func: (signature) => {
+            if (signature.includes('CGRequestScreenCaptureAccess')) return () => { calls.capture++; return false }
+            if (signature.includes('CGPreflightListenEventAccess')) return () => canListen
+            if (signature.includes('CGRequestListenEventAccess')) return () => { calls.listen++; return false }
+            if (signature.includes('CGEventSourceKeyState')) return () => false
+            throw new Error(signature)
+          }
+        }
+      }
+    },
+    './i18n': { uiLang: () => 'zh-Hans' }
+  }, { process: { platform, execPath }, console: { error: noop }, setTimeout, clearTimeout })
+  return { mod, calls, stateFile }
+}
+
+test('packaged Mac build update auto-resets stale denied TCC grants once, skips same-build relaunches, and never resets granted Developer ID builds', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'lava-tcc-'))
+  const bundleContents = resolve(dir, 'LavaTranslate.app/Contents')
+  const macOsDir = resolve(bundleContents, 'MacOS')
+  const codeSigDir = resolve(bundleContents, '_CodeSignature')
+  const execPath = resolve(macOsDir, 'LavaTranslate')
+  const codeResPath = resolve(codeSigDir, 'CodeResources')
+  const userData = resolve(dir, 'userData')
+  const { mkdirSync } = require('node:fs')
+  mkdirSync(macOsDir, { recursive: true })
+  mkdirSync(codeSigDir, { recursive: true })
+  writeFileSync(resolve(bundleContents, 'Info.plist'), '<plist><dict><key>CFBundleIdentifier</key><string>com.lavatranslate.app</string></dict></plist>')
+  writeFileSync(execPath, 'binary-v154')
+  writeFileSync(codeResPath, 'sig-v154-a')
+
+  try {
+    // 1. First launch of newly installed ad-hoc 1.5.4 with stale denied grants -> persists state BEFORE tccutil and resets both services.
+    const first = tccHarness({ userData, execPath, version: '1.5.4', status: 'denied', canListen: false })
+    await first.mod.prepareMacPermissions()
+    assert.deepEqual(first.calls.execs, [
+      ['/usr/bin/tccutil', ['reset', 'ScreenCapture', 'com.lavatranslate.app']],
+      ['/usr/bin/tccutil', ['reset', 'ListenEvent', 'com.lavatranslate.app']]
+    ])
+    assert.ok(first.calls.stateBeforeExec[0]?.checkedBuild, 'checkedBuild must be persisted synchronously before spawning tccutil')
+    assert.equal(first.calls.stateBeforeExec[0]?.screenResetBuild, first.calls.stateBeforeExec[0]?.checkedBuild)
+
+    // Opening Settings after auto-reset requests capture access once so the app appears in the System Settings list.
+    await first.mod.openMacSettings('screen')
+    await first.mod.openMacSettings('screen')
+    assert.equal(first.calls.capture, 1)
+    assert.equal(first.calls.opened.length, 2)
+
+    // Dialog text reflects the automatic reset and includes the 3rd manual reset button.
+    assert.equal(await first.mod.ensureScreenCapture(), false)
+    assert.equal(first.calls.dialogs.length, 1)
+    assert.match(first.calls.dialogs[0].detail, /检测到版本更新，已自动清理旧版/)
+    assert.deepEqual(plain(first.calls.dialogs[0].buttons), ['打开系统设置', '稍后', '重置旧权限'])
+
+    // 2. Second launch of the exact same build -> fast path skips both tccutil and Quartz/koffi.
+    const second = tccHarness({ userData, execPath, version: '1.5.4', status: 'denied', canListen: false })
+    await second.mod.prepareMacPermissions()
+    assert.equal(second.calls.execs.length, 0)
+    assert.equal(second.calls.loads, 0)
+
+    // 3. Same-version ad-hoc rebuild (CodeResources signature changes) -> detects new build fingerprint and resets again.
+    writeFileSync(codeResPath, 'sig-v154-rebuilt-longer')
+    const rebuilt = tccHarness({ userData, execPath, version: '1.5.4', status: 'denied', canListen: true })
+    await rebuilt.mod.prepareMacPermissions()
+    assert.deepEqual(rebuilt.calls.execs, [
+      ['/usr/bin/tccutil', ['reset', 'ScreenCapture', 'com.lavatranslate.app']]
+    ])
+
+    // 4. Future Developer ID signed update (1.5.5 where grants survive as granted) -> updates checkedBuild and NEVER resets TCC.
+    const signedUpdate = tccHarness({ userData, execPath, version: '1.5.5', status: 'granted', canListen: true })
+    await signedUpdate.mod.prepareMacPermissions()
+    assert.equal(signedUpdate.calls.execs.length, 0)
+    const persisted = JSON.parse(readFileSync(signedUpdate.stateFile, 'utf8'))
+    assert.match(persisted.checkedBuild, /^1\.5\.5\|/)
+
+    // 5. Dev mode (isPackaged=false) and Windows never touch tccutil.
+    const devMode = tccHarness({ userData, execPath, version: '1.5.6', isPackaged: false, status: 'denied' })
+    await devMode.mod.prepareMacPermissions()
+    assert.equal(devMode.calls.execs.length, 0)
+    assert.deepEqual(plain(await devMode.mod.resetMacPermission('screen')), { ok: false, error: 'dev-mode' })
+
+    const winMode = tccHarness({ userData, execPath, version: '1.5.6', platform: 'win32', status: 'denied' })
+    await winMode.mod.prepareMacPermissions()
+    assert.equal(winMode.calls.execs.length, 0)
+    assert.deepEqual(plain(await winMode.mod.resetMacPermission('screen')), { ok: false, error: 'unsupported' })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('ensureScreenCapture awaits in-flight auto-reset before requesting access, and manual/dialog reset handles allowlist and fallback', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'lava-tcc-race-'))
+  const userData = resolve(dir, 'userData')
+  try {
+    // In-flight prepareMacPermissions must complete before CGRequestScreenCaptureAccess is invoked.
+    const race = tccHarness({ userData, execPath: '', version: '1.5.4', status: 'denied', canListen: true, tccDelayMs: 25 })
+    const prep = race.mod.prepareMacPermissions()
+    const allowed = await race.mod.ensureScreenCapture()
+    await prep
+    assert.equal(allowed, false)
+    assert.equal(race.calls.execs.length, 1)
+    assert.equal(race.calls.capture, 1)
+    assert.match(race.calls.dialogs[0].detail, /已自动清理旧版/)
+
+    // Clicking the 3rd dialog button ("重置旧权限") resets the permission, re-requests, and opens System Settings.
+    const manual = tccHarness({ userData: resolve(dir, 'u2'), execPath: '', version: '1.5.4', status: 'denied', dialogResponse: 2 })
+    assert.equal(await manual.mod.ensureScreenCapture(), false)
+    assert.deepEqual(manual.calls.execs, [['/usr/bin/tccutil', ['reset', 'ScreenCapture', 'com.lavatranslate.app']]])
+    assert.equal(manual.calls.capture, 2)
+    assert.deepEqual(manual.calls.opened, ['x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'])
+
+    // If tccutil fails from the dialog button, it still falls back to opening System Settings.
+    const failed = tccHarness({ userData: resolve(dir, 'u3'), execPath: '', version: '1.5.4', status: 'denied', dialogResponse: 2, tccFail: true })
+    assert.equal(await failed.mod.ensureScreenCapture(), false)
+    assert.equal(failed.calls.execs.length, 1)
+    assert.deepEqual(failed.calls.opened, ['x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'])
+
+    // Allowlist rejects arbitrary service names.
+    assert.deepEqual(plain(await manual.mod.resetMacPermission('All')), { ok: false, error: 'unsupported' })
+    assert.deepEqual(plain(await manual.mod.resetMacPermission('__proto__')), { ok: false, error: 'unsupported' })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 
