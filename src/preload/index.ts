@@ -143,6 +143,7 @@ const api = {
   localImport: (): Promise<{ ok: boolean; canceled?: boolean; message?: string }> => ipcRenderer.invoke('local:import'),
   macSettingsStatus: (): Promise<{ screen: boolean; input: boolean; launchAtLogin: boolean } | null> => ipcRenderer.invoke('mac:settings-status'),
   openMacSettings: (pane: 'screen' | 'input' | 'login' | 'keyboard'): Promise<void> => ipcRenderer.invoke('mac:open-settings', pane),
+  resetMacPermission: (kind: 'screen' | 'input'): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('mac:reset-permission', kind),
   testEngine: (): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke('engine:test'),
   openaiSources: (): Promise<OpenAISource[]> => ipcRenderer.invoke('openai:sources'),
   openaiImport: (id: string): Promise<Settings> => ipcRenderer.invoke('openai:import', id),

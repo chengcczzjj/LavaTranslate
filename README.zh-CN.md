@@ -32,22 +32,24 @@
 
 | 平台 | 下载入口 | 第一次翻译 |
 | --- | --- | --- |
-| Windows 10/11 · x64 | [Windows 安装程序（.exe），v1.5.3](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.3/LavaTranslate-Setup-1.5.3.exe) | 双击托盘图标打开设置：可直接打开「**开启本地翻译**」（免 API Key），或登录 ChatGPT / 粘贴任意 API Key。按 **Win + 空格** 框选屏幕即可翻译。 |
-| macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v1.5.3](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.3/LavaTranslate-Mac-1.5.3-arm64.dmg) | 从菜单栏图标打开「设置」，启用本地离线翻译或配置云端服务。按 **Option + 空格**，按提示授予录屏权限后即可框选。 |
+| Windows 10/11 · x64 | [Windows 安装程序（.exe），v1.5.4](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.4/LavaTranslate-Setup-1.5.4.exe) | 双击托盘图标打开设置：可直接打开「**开启本地翻译**」（免 API Key），或登录 ChatGPT / 粘贴任意 API Key。按 **Win + 空格** 框选屏幕即可翻译。 |
+| macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v1.5.4](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.4/LavaTranslate-Mac-1.5.4-arm64.dmg) | 从菜单栏图标打开「设置」，启用本地离线翻译或配置云端服务。按 **Option + 空格**，按提示授予录屏权限后即可框选。 |
 | 安卓 10 及以上 · arm64 | [安卓安装包（APK），v1.4.7](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.7/LavaTranslate-Android-1.4.7.apk) | 打开应用填写 API Key。安卓 11 及以上在「无障碍」中启用 LavaTranslate，再点应用图标 →「翻译」。安卓 10 使用「截屏授权」。 |
 
 Windows 安装程序尚未签名。如果 SmartScreen 显示「未知发布者」，确认文件来自上方发布链接后，点「更多信息 → 仍要运行」即可。
 
 ### 近期版本改动
 
+- **Windows 和 Mac 1.5.4** — 在打包后的 macOS 版更新构建后自动清理失效的录屏与输入监控 TCC 记录，消除“系统开关仍显示已开启却无法截屏”的卡死问题（未来切换 Developer ID 签名后自动退场），并在设置页与授权弹窗新增手动「重置权限」按钮。[版本说明](docs/releases/v1.5.4.md)
 - **Windows 和 Mac 1.5.3** — 将本地离线模型（`Hy-MT3-1.8B`）与云端模型的截图翻译动画统一为整段平滑高斯模糊渐显管线，修复本地翻译后松开 `Alt` 的恢复过渡，并在保持冷启动瞬开响应的前提下恢复暗色遮罩、窗口吸附与顶部提示条的入场动画。[版本说明](docs/releases/v1.5.3.md)
 - **Windows 和 Mac 1.5.2** — 消除冷启动后首次按快捷键截图的界面弹出延迟：将 OCR、本地引擎与云端预热全量后置到遮罩首帧显示之后，懒加载重型模块，同时维持极低后台内存与显存占用。[版本说明](docs/releases/v1.5.2.md)
 - **Windows 和 Mac 1.5.1** — 全链路降低本地离线翻译延迟，采用 `TCP_NODELAY` 本地回环直连、热键触发并发预热显存、KV 前缀复用与首屏极速微分批。[版本说明](docs/releases/v1.5.1.md)
 - **Windows 和 Mac 1.5.0** — 新增桌面端**本地离线翻译**（内置 `llama.cpp` + 按需下载 `1.26 GB` 腾讯混元 `Hy-MT3-1.8B` 或导入 `.gguf`，支持 Vulkan / Metal / CPU 自动回退，闲置 5 分钟显存自动归 `0 MB`），并修复按住空格翻页后偶发卡在上一帧的问题。[版本说明](docs/releases/v1.5.0.md)
-- **Windows 和 Mac 1.4.15 – 1.4.16** — 将双击呼出的快速输入翻译框重构为独立紧凑悬浮窗（`quick.html`），彻底移除全屏遮罩、点击框外不关闭且底层页面交互完全直达；修复多屏下按 `Esc` 取消后残留透明遮挡层的问题。[v1.4.16](docs/releases/v1.4.16.md) · [v1.4.15](docs/releases/v1.4.15.md)
 
 <details>
-<summary>更早版本改动（1.4.1 – 1.4.14）</summary>
+<summary>更早版本改动（1.4.1 – 1.4.16）</summary>
+
+- **1.4.15 – 1.4.16** — 将双击呼出的快速输入翻译框重构为独立紧凑悬浮窗（`quick.html`），彻底移除全屏遮罩、点击框外不关闭且底层页面交互完全直达；修复多屏下按 `Esc` 取消后残留透明遮挡层的问题。[v1.4.16](docs/releases/v1.4.16.md) · [v1.4.15](docs/releases/v1.4.15.md)
 
 - **1.4.14** — 修复 macOS 新安装/更新后双击快捷键触发录屏授权弹窗卡死的问题，加固 Windows 多屏保存截图防遮挡。[版本说明](docs/releases/v1.4.14.md)
 - **1.4.13** — 快速输入翻译框去全屏遮罩、消除双击闪烁、跟随鼠标光标定位并支持流畅拖动。[版本说明](docs/releases/v1.4.13.md)

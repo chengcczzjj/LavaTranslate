@@ -1270,6 +1270,8 @@ function GeneralPage({ s, update }: { s: S; update: Upd }) {
   const zh = lang.startsWith('zh')
   const [mac, setMac] = useState<Awaited<ReturnType<Window['lens']['macSettingsStatus']>>>(null)
   const [systemError, setSystemError] = useState('')
+  const [systemNote, setSystemNote] = useState('')
+  const [resetting, setResetting] = useState<'screen' | 'input' | null>(null)
   const refreshMac = useCallback(() => {
     if (isMac) void window.lens.macSettingsStatus().then(setMac).catch(() => setSystemError(zh ? '无法读取系统状态，请在系统设置中确认。' : 'Check the current status in System Settings.'))
   }, [zh])
@@ -1280,8 +1282,32 @@ function GeneralPage({ s, update }: { s: S; update: Upd }) {
   }, [refreshMac, s.launchAtLogin])
   const openSystem = async (pane: 'screen' | 'input' | 'login' | 'keyboard') => {
     setSystemError('')
+    setSystemNote('')
     try { await window.lens.openMacSettings(pane) }
     catch { setSystemError(zh ? '未能打开系统设置，请从苹果菜单手动打开。' : 'Open System Settings from the Apple menu.') }
+  }
+  const resetPermission = async (kind: 'screen' | 'input') => {
+    setSystemError('')
+    setSystemNote('')
+    setResetting(kind)
+    const label = kind === 'screen' ? (zh ? '录屏与系统录音' : 'Screen & System Audio Recording') : (zh ? '输入监控' : 'Input Monitoring')
+    try {
+      const res = await window.lens.resetMacPermission(kind)
+      refreshMac()
+      if (res.ok) {
+        setSystemNote(zh
+          ? `已重置旧的${label}记录并打开系统设置。请重新打开 LavaTranslate 开关，然后用 ⌘ Q 完全退出并重新打开应用。`
+          : `Cleared the stale ${label} entry and opened System Settings. Enable LavaTranslate again, then quit with ⌘ Q and reopen the app.`)
+      } else if (res.error === 'dev-mode') {
+        setSystemError(zh ? '开发模式共用终端 / Electron 权限，不能自动重置；请在系统设置中手动调整。' : 'Development mode shares Terminal / Electron permissions and cannot be auto-reset; adjust it manually in System Settings.')
+      } else {
+        setSystemError(zh ? `未能自动重置${label}。请在系统设置中选中 LavaTranslate，点击列表左下角「−」移除后重新允许。` : `Could not reset ${label} automatically. Select LavaTranslate in System Settings, click "−" to remove it, and grant access again.`)
+      }
+    } catch {
+      setSystemError(zh ? `未能自动重置${label}。请在系统设置中选中 LavaTranslate，点击列表左下角「−」移除后重新允许。` : `Could not reset ${label} automatically. Select LavaTranslate in System Settings, click "−" to remove it, and grant access again.`)
+    } finally {
+      setResetting(null)
+    }
   }
   const permission = (allowed?: boolean) => allowed === undefined ? (zh ? '正在读取…' : 'Checking…') : allowed ? (zh ? '已允许' : 'Allowed') : (zh ? '未生效' : 'Not active')
   const known = UI_LANGS.some((l) => l.code === s.uiLang)
@@ -1311,12 +1337,21 @@ function GeneralPage({ s, update }: { s: S; update: Upd }) {
       {isMac && <>
         <h3 className="h3">{zh ? '隐私与安全' : 'Privacy & Security'}</h3>
         <Card title={zh ? '录屏与系统录音' : 'Screen & System Audio Recording'} desc={zh ? '用于截取要翻译的屏幕区域，不采集音频。打开「隐私与安全 → 录屏与系统录音」，允许 LavaTranslate。' : 'Required to capture your selected area. No audio is recorded. Allow LavaTranslate in Privacy & Security → Screen & System Audio Recording.'}>
-          <div className="row-gap"><span className="muted">{permission(mac?.screen)}</span><button className="btn" onClick={() => void openSystem('screen')}>{zh ? '打开设置' : 'Open settings'}</button></div>
+          <div className="row-gap">
+            <span className="muted">{permission(mac?.screen)}</span>
+            {mac?.screen === false && <button className="btn" disabled={resetting !== null} onClick={() => void resetPermission('screen')}>{resetting === 'screen' ? (zh ? '重置中…' : 'Resetting…') : (zh ? '重置权限' : 'Reset')}</button>}
+            <button className="btn" onClick={() => void openSystem('screen')}>{zh ? '打开设置' : 'Open settings'}</button>
+          </div>
         </Card>
         <Card title={zh ? '输入监控' : 'Input Monitoring'} desc={zh ? '用于按住空格操作下层应用，只读取空格状态。普通截图不需要此权限。' : 'Enables holding Space to interact with the app underneath. Only the Space key state is read. Optional for normal capture.'}>
-          <div className="row-gap"><span className="muted">{permission(mac?.input)}</span><button className="btn" onClick={() => void openSystem('input')}>{zh ? '打开设置' : 'Open settings'}</button></div>
+          <div className="row-gap">
+            <span className="muted">{permission(mac?.input)}</span>
+            {mac?.input === false && <button className="btn" disabled={resetting !== null} onClick={() => void resetPermission('input')}>{resetting === 'input' ? (zh ? '重置中…' : 'Resetting…') : (zh ? '重置权限' : 'Reset')}</button>}
+            <button className="btn" onClick={() => void openSystem('input')}>{zh ? '打开设置' : 'Open settings'}</button>
+          </div>
         </Card>
-        <div className="note">{zh ? '状态以当前应用检测结果为准。若系统开关已打开但权限未生效，请按系统提示重新授权并用 ⌘ Q 退出后再打开。关闭设置窗口后，应用仍会在菜单栏运行。' : 'Status reflects access detected by this app. If a system switch is on but access is inactive, follow macOS prompts to authorize it again, then quit with ⌘ Q and reopen. Closing this window keeps the app running in the menu bar.'}</div>
+        <div className="note">{zh ? '状态以当前应用检测结果为准。更新版本后若旧授权失效，应用会自动清理旧记录；若系统开关仍显示已开启但权限未生效，可点击「重置权限」（或在系统设置中选中 LavaTranslate 点左下角「−」移除），重新开启并用 ⌘ Q 退出后再打开。关闭设置窗口后，应用仍会在菜单栏运行。' : 'Status reflects access detected by this app. Stale grants after an update are automatically cleared on launch; if a system switch still appears on while access is inactive, click "Reset" (or select LavaTranslate and click "−" in System Settings), enable it again, then quit with ⌘ Q and reopen. Closing this window keeps the app running in the menu bar.'}</div>
+        {systemNote && <div className="note">{systemNote}</div>}
         {systemError && <div className="note err">{systemError}</div>}
       </>}
     </>
