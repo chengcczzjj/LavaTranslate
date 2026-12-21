@@ -135,7 +135,9 @@ function canMergeHorizontal(a: OcrLine, b: OcrLine): boolean {
   const aligned = leftDiff <= avgH * 2.6 || centerDiff <= Math.max(a.box.w, b.box.w) * 0.22
   if (!aligned) return false
   // 上一行明显提前结束（句末独立短标题或列表项）且下一行明显更宽时，避免把标题并进正文
-  if (a.box.w < b.box.w * 0.52 && !/[,;:\u3001\uff0c—-]$/.test(a.text.trim()) && a.text.trim().length <= 16) {
+  const aTrim = a.text.trim()
+  const aUnits = [...aTrim].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e7f ? 1 : 0.5), 0)
+  if (a.box.w < b.box.w * 0.52 && !/[,;:\u3001\uff0c—-]$/.test(aTrim) && aUnits <= 16) {
     return false
   }
   return true

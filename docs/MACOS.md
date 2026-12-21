@@ -1,6 +1,6 @@
 # macOS 适配与调试（Apple Silicon）
 
-Apple Silicon（M 系列，arm64）与 Windows 共用最新桌面源码（当前版本 v1.5.4）。1.4.9 起通过 GitHub Actions（`mac-build.yml` + `publish-release.yml`）提供原生构建、DMG/ZIP 安装包与 `latest-mac.yml` 更新通道；1.5.0 起支持 Apple Silicon **Metal** 硬件加速的本地离线翻译（`Hy-MT3-1.8B`）。完整翻译流程、多显示器和混合缩放仍需在实际使用的 Mac 上验收。
+Apple Silicon（M 系列，arm64）与 Windows 共用最新桌面源码（当前版本 v1.5.5）。1.4.9 起通过 GitHub Actions（`mac-build.yml` + `publish-release.yml`）提供原生构建、DMG/ZIP 安装包与 `latest-mac.yml` 更新通道；1.5.0 起支持 Apple Silicon **Metal** 硬件加速的本地离线翻译（`Hy-MT3-1.8B`）。完整翻译流程、多显示器和混合缩放仍需在实际使用的 Mac 上验收。
 
 ## 三个平台的关系
 

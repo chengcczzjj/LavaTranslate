@@ -92,12 +92,10 @@ import { clampQuickDrag, initialQuickOrigin, QUICK_DEFAULT_H, resolveQuickWindow
 import { macUpdateText } from '../shared/mac-update'
 import { WinSpaceHotkey } from './win-space'
 import {
-  LiveCache,
   OpenAIEngine,
   TranslateError,
   exportModelCaps,
   importModelCaps,
-  type CachedLangMeta,
   type Engine
 } from '../core/translator'
 import { HY_MT3_TOTAL_BYTES, LocalModelManager } from './local-model'
@@ -1403,7 +1401,7 @@ async function doHide(immediate: boolean, restoreFocus: boolean, token: number) 
     if (token !== hideGeneration || overlayActive) return
   }
   hideOverlayList(all, restoreFocus)
-  // 关闭遮罩后立即释放主进程持有的多屏 RGBA 原始截图与选区 OCR 缓存（块级译文留在轻量的 LiveCache 中）
+  // 关闭遮罩后立即释放主进程持有的多屏 RGBA 原始截图与选区 OCR 缓存
   if (!overlayActive) {
     captures.clear()
     ocrCache.clear()
@@ -1600,7 +1598,6 @@ async function endPassthrough(p: NonNullable<typeof passthrough>) {
 // ------------------------------------------------------------------ 翻译流程
 const translations = new Map<number, AbortController>()
 const ocrCache = new Map<string, OcrLine[]>()
-let liveCache: LiveCache | null = null
 
 ipcMain.on('translate:start', async (e, msg: TranslateRequestMsg) => {
   const sender = e.sender
@@ -1658,43 +1655,14 @@ ipcMain.on('translate:start', async (e, msg: TranslateRequestMsg) => {
     const eng = engine ?? buildEngine(cur)
     if (!eng) return send({ type: 'error', message: engineStatus().detail, code: 'config' })
 
-    // 3. 块级译文缓存（滚动续读、微调选区、来回切换语言时 0ms 复用已译段落，仅把新增行发给模型）
-    const cache = typeof LiveCache === 'function' && !AUTOTEST && !mockEngine ? (liveCache ??= new LiveCache()) : null
-    cache?.useTarget(`${cur.localTranslate ? 'local' : cur.provider}|${eng.name}|${target.code}|${cur.styleHint}`)
-    const bypassRead = !!msg.manual && cur.autoTranslate
-    const matched = cache && !bypassRead ? cache.match(lines, msg.requestId) : { blocks: [], rest: lines, lang: undefined }
-    if (matched.blocks.length) {
-      send({ type: 'translating' })
-      if (matched.lang) send({ type: 'lang', ...matched.lang })
-      for (const block of matched.blocks) send({ type: 'block', block })
-      if (!matched.rest.length) {
-        const ms = Date.now() - t0
-        send({ type: 'done', ms, firstTokenMs: 0, engine: eng.name })
-        pipeline.emit('end', { ok: true, ms, ocrMs: ocr.timing, firstTokenMs: 0 })
-        return
-      }
-    } else {
-      send({ type: 'translating' })
-    }
-
-    const targetLines = matched.blocks.length ? matched.rest : lines
+    send({ type: 'translating' })
     const { image, factor } = cur.localTranslate
       ? { image: { base64: '', mediaType: 'image/png' as const, width: rect.w, height: rect.h }, factor: 1 }
       : encodeForModel(crop, rect.w, rect.h)
-    const promptLines = factor === 1 ? targetLines : targetLines.map((l) => ({ ...l, box: scaleRect(l.box, factor) }))
-    let seenLang: CachedLangMeta | undefined = matched.lang
-    const onEvent = (ev: TranslateEvent) => {
-      if (ev.type === 'lang') {
-        seenLang = { code: ev.code, name: ev.name, chat: ev.chat }
-        cache?.setLang(seenLang)
-      } else if (ev.type === 'block') {
-        cache?.add(lines!, ev.block, seenLang)
-      }
-      send(ev)
-    }
+    const promptLines = factor === 1 ? lines : lines.map((l) => ({ ...l, box: scaleRect(l.box, factor) }))
     const res = await eng.translate(
       { image, lines: promptLines, target, styleHint: cur.styleHint },
-      onEvent,
+      send,
       ctl.signal
     )
     scheduleSaveModelCaps()

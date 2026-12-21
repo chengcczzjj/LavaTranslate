@@ -166,7 +166,7 @@ export function sampleColors(px: Uint8Array, W: number, H: number, r: Rect, line
   }
   const { top: ib, total: innerTotal } = finishHist()
   let bgB = rb ?? ib!
-  if (rb && ib && ib.n / Math.max(1, innerTotal) > 0.45 && rb.n / Math.max(1, ringTotal) < 0.35) bgB = ib
+  if (rb && ib && (ib.n / Math.max(1, innerTotal) > 0.55 || (ib.n / Math.max(1, innerTotal) > 0.45 && rb.n / Math.max(1, ringTotal) < 0.35))) bgB = ib
   const bg0 = bgB.r / bgB.n
   const bg1 = bgB.g / bgB.n
   const bg2 = bgB.b / bgB.n
@@ -175,18 +175,23 @@ export function sampleColors(px: Uint8Array, W: number, H: number, r: Rect, line
   // ---- 文字色：按横向分段各自取色，再取墨迹最多的那一类（行内夹着彩色链接时以正文颜色为准）
   const segW = Math.max(24, Math.round(lineH * 2.5))
   const segs: { ink: number[]; color: number[] }[] = []
-  for (let sx = x0; sx <= x1; sx += segW) {
-    const ink: number[] = []
-    const sxEnd = Math.min(x1 + 1, sx + segW)
-    for (let y = y0; y <= y1; y++) {
-      let i = (y * W + sx) * 4
-      for (let x = sx; x < sxEnd; x++, i += 4) {
-        if (distSq(bg0, bg1, bg2, px[i], px[i + 1], px[i + 2]) > THR_60_SQ) ink.push(i)
+  const collectSegs = (thrSq: number) => {
+    for (let sx = x0; sx <= x1; sx += segW) {
+      const ink: number[] = []
+      const sxEnd = Math.min(x1 + 1, sx + segW)
+      for (let y = y0; y <= y1; y++) {
+        let i = (y * W + sx) * 4
+        for (let x = sx; x < sxEnd; x++, i += 4) {
+          if (distSq(bg0, bg1, bg2, px[i], px[i + 1], px[i + 2]) > thrSq) ink.push(i)
+        }
       }
+      if (ink.length >= 6) segs.push({ ink, color: inkColor(px, ink, bg) })
     }
-    if (ink.length >= 6) segs.push({ ink, color: inkColor(px, ink, bg) })
   }
+  collectSegs(THR_60_SQ)
+  if (!segs.length) collectSegs(THR_30_SQ)
   let fg: number[]
+  let sampledFg: number[] | null = null
   if (segs.length) {
     const groups: { segs: typeof segs; n: number }[] = []
     for (const s of segs) {
@@ -197,33 +202,73 @@ export function sampleColors(px: Uint8Array, W: number, H: number, r: Rect, line
       } else groups.push({ segs: [s], n: s.ink.length })
     }
     const best = groups.sort((a, b) => b.n - a.n)[0]
-    fg = inkColor(
+    sampledFg = inkColor(
       px,
       best.segs.flatMap((s) => s.ink),
       bg
     )
+    fg = [...sampledFg]
   } else fg = lum(bg) > 0.4 ? [24, 24, 28] : [240, 240, 244]
-  if (contrast(fg, bg) < 2.2) fg = lum(bg) > 0.4 ? [24, 24, 28] : [245, 245, 248]
 
-  // ---- 笔画：只认与背景差异足够大的"笔画中心"像素，避免 ClearType 彩边把细字算粗
-  const fgD = dist(bg, fg[0], fg[1], fg[2])
-  const thrCoreSq = sqThr(Math.max(40, fgD * 0.62))
-  const thrInkSq = sqThr(Math.max(36, fgD * 0.45))
+  // ---- 笔画：用真实采样到的文字色计算墨迹阈值（避免低对比度占位文字被提亮成纯黑后阈值飙升而漏检笔画）
+  const fgD = dist(bg, (sampledFg ?? fg)[0], (sampledFg ?? fg)[1], (sampledFg ?? fg)[2])
+  const thrCoreSq = sqThr(Math.max(sampledFg ? 28 : 40, fgD * 0.62))
+  const thrInkSq = sqThr(Math.max(sampledFg ? 24 : 36, fgD * 0.45))
+
+  if (contrast(fg, bg) < 2.2) {
+    const pole = lum(bg) > 0.4 ? [24, 24, 28] : [245, 245, 248]
+    if (!sampledFg) fg = pole
+    else {
+      for (const t of [0.35, 0.55, 0.75, 1]) {
+        const cand = sampledFg.map((v, idx) => v + (pole[idx] - v) * t)
+        if (contrast(cand, bg) >= 2.8 || t === 1) {
+          fg = cand
+          break
+        }
+      }
+    }
+  }
+
+  // 检测框外扩常把输入框、按钮的左右竖边框一并框入；剔除紧贴框两侧且贯通上下的边框列，防止它们把上下横边框连进文字行带
+  let borderCol: Uint8Array | null = null
+  if (bw >= bh && bh >= 10) {
+    const edgeW = Math.min(bw >> 2, Math.ceil(bh * 0.45))
+    const checkEdgeCol = (x: number) => {
+      let topY = -1
+      let botY = -1
+      let cnt = 0
+      for (let y = 0; y < bh; y++) {
+        const i = ((y0 + y) * W + x0 + x) * 4
+        if (distSq(bg0, bg1, bg2, px[i], px[i + 1], px[i + 2]) > thrInkSq) {
+          if (topY < 0) topY = y
+          botY = y
+          cnt++
+        }
+      }
+      if (topY >= 0 && topY <= 1 && botY >= bh - 2 && cnt >= Math.ceil(bh * 0.7)) {
+        borderCol ??= new Uint8Array(bw)
+        borderCol[x] = 1
+      }
+    }
+    for (let x = 0; x < edgeW; x++) checkEdgeCol(x)
+    for (let x = Math.max(edgeW, bw - edgeW); x < bw; x++) checkEdgeCol(x)
+  }
 
   // 笔画所在的连续行带：取墨迹总量最大的一段连续非空行（行距处为空行），
-  // 排除上下相邻行的笔画，也避免被下划线这类"单行很满"的元素带偏
+  // 排除上下相邻行的笔画，也避免被输入框上下边框或下划线带偏
   const rows = new Int32Array(bh)
   for (let y = 0; y < bh; y++) {
     let i = ((y0 + y) * W + x0) * 4
     let cnt = 0
-    for (let x = x0; x <= x1; x++, i += 4) {
-      if (distSq(bg0, bg1, bg2, px[i], px[i + 1], px[i + 2]) > thrInkSq) cnt++
+    for (let x = 0; x < bw; x++, i += 4) {
+      if (!borderCol?.[x] && distSq(bg0, bg1, bg2, px[i], px[i + 1], px[i + 2]) > thrInkSq) cnt++
     }
     rows[y] = cnt
   }
   let bandT = 0
   let bandB = -1
   let bestSum = 0
+  let bestInterior = false
   for (let y = 0; y < bh; ) {
     if (!rows[y]) {
       y++
@@ -232,7 +277,10 @@ export function sampleColors(px: Uint8Array, W: number, H: number, r: Rect, line
     let e = y
     let sum = 0
     while (e < bh && rows[e]) sum += rows[e++]
-    if (sum > bestSum) {
+    const edgeStrip = bw >= bh && bh >= 12 && e - y <= 3 && (y === 0 || e === bh)
+    const interior = !edgeStrip
+    if ((interior && !bestInterior) || (interior === bestInterior && sum > bestSum)) {
+      bestInterior = interior
       bestSum = sum
       bandT = y
       bandB = e - 1
@@ -255,7 +303,7 @@ export function sampleColors(px: Uint8Array, W: number, H: number, r: Rect, line
       let i = ((y0 + y) * W + x0) * 4
       let runStart = -1
       for (let x = 0; x < bw; x++, i += 4) {
-        const dSq = distSq(bg0, bg1, bg2, px[i], px[i + 1], px[i + 2])
+        const dSq = borderCol?.[x] ? 0 : distSq(bg0, bg1, bg2, px[i], px[i + 1], px[i + 2])
         if (dSq > thrInkSq) {
           if (inkTop[x] < 0) inkTop[x] = y
           inkBot[x] = y
