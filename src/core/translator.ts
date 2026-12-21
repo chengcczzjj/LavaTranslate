@@ -228,8 +228,6 @@ export class BlockParser {
   }
 }
 
-export { LiveCache, type CachedLangMeta } from './live-cache'
-
 // ------------------------------------------------------------------ OpenAI 兼容引擎（OpenAI 官方 / Codex 中转 / DeepSeek、通义等）
 /**
  * 推理强度依次尝试；模型不支持该档时退到下一档，最后不带 reasoning。

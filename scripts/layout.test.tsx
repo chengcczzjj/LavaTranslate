@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import type { BlockColors, OcrLine, TranslatedBlock } from '../src/shared/types'
+import { sampleColors } from '../src/renderer/src/lib/colors'
 import { layoutBlocks } from '../src/renderer/src/lib/layout'
 import { breakLines, fontOf, measure, tokenize, type Slot } from '../src/renderer/src/lib/fit'
 import { TranslationLayer } from '../src/renderer/src/components/TranslationLayer'
@@ -70,6 +71,168 @@ function check(c: Case, scale: number) {
   return layouts
 }
 
+function runCardAlignmentTests() {
+  let count = 0
+  // Defense Layer 2 (no pixel ink data): tight vertical neighbor must never push subtitle's first line to the middle of the card
+  for (const keepTitle of [false, true]) {
+    const tightLines = [
+      line(1, 'Your plan: Google AI Ultra', 30, 20, 138, 19),
+      line(2, "You're subscribed to Google AI's top plan.", 30, 40, 220, 18)
+    ]
+    const tightColors = { 1: style({ freeL: 16, freeR: 300 }), 2: style({ freeL: 16, freeR: 220 }) }
+    const tightBlocks = [
+      block('plan-title', [1], keepTitle ? 'Your plan: Google AI Ultra' : '您的方案：Google AI Ultra', 'ui', keepTitle),
+      block('plan-sub', [2], '您已订阅 Google AI 的顶级方案。', 'caption')
+    ]
+    const res = layoutBlocks(tightBlocks, tightLines, tightColors, 1, 520, 100, 'zh-Hans')
+    assert(res.length === (keepTitle ? 1 : 2), 'tight card title must not vanish above a wider subtitle')
+    const sub = res.find((l) => l.key === 'plan-sub')!
+    const subText = sub.pieces.filter((p) => p.text)
+    assert(subText.length >= 1 && Math.abs(subText[0].x - 30) < 1, `subtitle shifted horizontally to x=${subText[0]?.x}`)
+    count++
+  }
+
+  // Defense Layer 1 + 2 (real Chromium Canvas + sampleColors + DB-unclipped overlapping OCR boxes across 5 DPI scales)
+  const buildCardFixture = (scale: number) => {
+    const W = 520, H = 310
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(W * scale)
+    canvas.height = Math.round(H * scale)
+    const ctx = canvas.getContext('2d')!
+    ctx.scale(scale, scale)
+    ctx.fillStyle = '#f9f9f9'
+    ctx.fillRect(0, 0, W, H)
+
+    const drawCard = (y: number, h: number) => {
+      ctx.fillStyle = '#f9f9f9'
+      ctx.strokeStyle = '#e4e4e7'
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.roundRect(20, y, 480, h, 8)
+      ctx.fill()
+      ctx.stroke()
+    }
+    drawCard(28, 54)
+    drawCard(114, 78)
+    drawCard(224, 52)
+
+    // Toggle switch on right of Credits card
+    ctx.fillStyle = '#0b79d0'
+    ctx.beginPath()
+    ctx.roundRect(446, 132, 34, 18, 9)
+    ctx.fill()
+    ctx.fillStyle = '#ffffff'
+    ctx.beginPath()
+    ctx.arc(471, 141, 7, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Bordered input box on right of API Key card
+    ctx.fillStyle = '#ffffff'
+    ctx.strokeStyle = '#dcdce0'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.roundRect(310, 236, 172, 28, 5)
+    ctx.fill()
+    ctx.stroke()
+
+    type Spec = { id: number; text: string; x: number; y: number; font: string; color: string; dd?: number; dst: string; role: TranslatedBlock['role'] }
+    const specs: Spec[] = [
+      { id: 1, text: 'Plan', x: 20, y: 8, font: '500 13px sans-serif', color: '#20232b', dst: '方案', role: 'title' },
+      { id: 2, text: 'Your plan: Google AI Ultra', x: 31, y: 38, font: '600 13px sans-serif', color: '#18181c', dst: '您的方案：Google AI Ultra', role: 'ui' },
+      { id: 3, text: "You're subscribed to Google AI's top plan.", x: 31, y: 56, font: '400 12px sans-serif', color: '#71717a', dst: '您已订阅 Google AI 的顶级方案。', role: 'caption' },
+      { id: 4, text: 'Model Credits', x: 20, y: 94, font: '500 13px sans-serif', color: '#20232b', dst: '模型额度', role: 'title' },
+      { id: 5, text: 'Enable AI credit overages', x: 31, y: 124, font: '600 13px sans-serif', color: '#18181c', dst: '开启 AI 额度超额使用', role: 'ui' },
+      { id: 6, text: 'When enabled, Antigravity will use your AI credits to fulfill', x: 31, y: 143, font: '400 12px sans-serif', color: '#71717a', dst: '开启后，当您的模型配额用尽时，Antigravity 将使用您的 AI 额度来满足模型请求。Antigravity 会始终先使用您的模型配额，再使用 AI 额度。', role: 'paragraph' },
+      { id: 7, text: 'model requests. Antigravity always uses model quota first.', x: 31, y: 160, font: '400 12px sans-serif', color: '#71717a', dst: '', role: 'paragraph' },
+      { id: 8, text: 'API Key', x: 20, y: 204, font: '500 13px sans-serif', color: '#20232b', dst: 'API 密钥', role: 'title' },
+      { id: 9, text: 'Gemini API Key', x: 31, y: 243, font: '500 13px sans-serif', color: '#18181c', dst: 'Gemini API 密钥', role: 'ui' },
+      { id: 10, text: 'Enter API key', x: 320, y: 243, font: '400 13px sans-serif', color: '#b0b0b6', dd: 11, dst: '输入 API 密钥', role: 'ui' }
+    ]
+
+    ctx.textBaseline = 'top'
+    const ocrLines: OcrLine[] = specs.map((s) => {
+      ctx.font = s.font
+      ctx.fillStyle = s.color
+      ctx.fillText(s.text, s.x, s.y)
+      const tw = ctx.measureText(s.text).width
+      const th = 14
+      // Realistic DB unclip expansion: longer lines expand more than short words like "Plan"; input box clips its borders
+      const dd = s.dd ?? Math.min(7.5, (tw * th * 1.4) / (2 * (tw + th)))
+      const rx = Math.max(0, (s.x - dd) * scale)
+      const ry = Math.max(0, (s.y - dd * 0.85) * scale)
+      const rw = (tw + dd * 2) * scale
+      const rh = (th + dd * 1.75) * scale
+      const step = tw / Math.max(1, s.text.length)
+      const cx = [...s.text].map((_, idx) => (dd + (idx + 0.5) * step) * scale)
+      return { id: s.id, text: s.text, score: 0.98, box: { x: rx, y: ry, w: rw, h: rh }, cx }
+    })
+
+    const px = new Uint8Array(ctx.getImageData(0, 0, canvas.width, canvas.height).data)
+    const colors: Record<number, BlockColors> = Object.fromEntries(
+      ocrLines.map((l) => [l.id, sampleColors(px, canvas.width, canvas.height, l.box, l.box.h)])
+    )
+    const blocks: TranslatedBlock[] = [
+      { key: 'sec-plan', lineIds: [1], source: 'Plan', translation: '方案', role: 'title' },
+      { key: 'plan-title', lineIds: [2], source: 'Your plan: Google AI Ultra', translation: '您的方案：Google AI Ultra', role: 'ui' },
+      { key: 'plan-sub', lineIds: [3], source: "You're subscribed to Google AI's top plan.", translation: '您已订阅 Google AI 的顶级方案。', role: 'caption' },
+      { key: 'sec-credits', lineIds: [4], source: 'Model Credits', translation: '模型额度', role: 'title' },
+      { key: 'cred-title', lineIds: [5], source: 'Enable AI credit overages', translation: '开启 AI 额度超额使用', role: 'ui' },
+      { key: 'cred-body', lineIds: [6, 7], source: specs[5].text + ' ' + specs[6].text, translation: specs[5].dst, role: 'paragraph' },
+      { key: 'sec-api', lineIds: [8], source: 'API Key', translation: 'API 密钥', role: 'title' },
+      { key: 'api-label', lineIds: [9], source: 'Gemini API Key', translation: 'Gemini API 密钥', role: 'ui' },
+      { key: 'api-input', lineIds: [10], source: 'Enter API key', translation: '输入 API 密钥', role: 'ui' }
+    ]
+    return { canvas, W, H, ocrLines, colors, blocks }
+  }
+
+  for (const scale of [1, 1.25, 1.5, 2, 3]) {
+    const { W, H, ocrLines, colors, blocks } = buildCardFixture(scale)
+    // Confirm the fixture genuinely reproduces overlapping DB-unclipped OCR boxes between title and subtitle
+    assert(ocrLines[1].box.y + ocrLines[1].box.h > ocrLines[2].box.y, 'fixture must exercise overlapping vertical OCR boxes')
+    assert(ocrLines[4].box.y + ocrLines[4].box.h > ocrLines[5].box.y, 'credits fixture must exercise overlapping vertical OCR boxes')
+
+    const layouts = layoutBlocks(blocks, ocrLines, colors, scale, W, H, 'zh-Hans')
+    assert(layouts.length === blocks.length, `card block vanished at scale ${scale}: got ${layouts.length}/${blocks.length}`)
+    const byKey = new Map(layouts.map((l) => [l.key, l]))
+
+    const secXs = ['sec-plan', 'sec-credits', 'sec-api'].map((k) => byKey.get(k)!.pieces.find((p) => p.text)!.x)
+    assert(Math.max(...secXs) - Math.min(...secXs) <= 2, `section headings jittered horizontally at scale ${scale}: ${JSON.stringify(secXs)}`)
+
+    const planTitleX = byKey.get('plan-title')!.pieces.find((p) => p.text)!.x
+    const planSubX = byKey.get('plan-sub')!.pieces.find((p) => p.text)!.x
+    assert(Math.abs(planTitleX - planSubX) <= 2, `plan subtitle shifted away from left margin at scale ${scale}: title=${planTitleX}, sub=${planSubX}`)
+
+    const credTitleX = byKey.get('cred-title')!.pieces.find((p) => p.text)!.x
+    const credLines = byKey.get('cred-body')!.pieces.filter((p) => p.text)
+    assert(credLines.length >= 2, 'credits body should wrap across at least 2 lines')
+    for (const [idx, p] of credLines.entries()) {
+      assert(Math.abs(p.x - credTitleX) <= 2, `credits body line ${idx} indented/centered weirdly at scale ${scale}: x=${p.x}, title=${credTitleX}`)
+      assert(p.x + p.w <= 445, `credits body crossed into right toggle switch at scale ${scale}`)
+    }
+
+    const apiLabel = byKey.get('api-label')!
+    const apiInput = byKey.get('api-input')!
+    assert(Math.abs(apiInput.fontSize - apiLabel.fontSize) <= 2.5, `bordered placeholder font blew up at scale ${scale}: input=${apiInput.fontSize}, label=${apiLabel.fontSize}`)
+    const inputPiece = apiInput.pieces.find((p) => p.text)!
+    assert(inputPiece.x >= 314 && inputPiece.x <= 326, `input placeholder misaligned against input border at scale ${scale}: x=${inputPiece.x}`)
+    count++
+  }
+
+  const demo = buildCardFixture(2)
+  const host = document.createElement('section')
+  host.style.cssText = 'margin-top:20px'
+  document.body.append(host)
+  flushSync(() => createRoot(host).render(<>
+    <h3>卡片紧邻标题与正文左对齐 · 输入框低对比度占位符回归</h3>
+    <div style={{ position: 'relative', width: demo.W, height: demo.H }}>
+      <img src={demo.canvas.toDataURL()} width={demo.W} height={demo.H} />
+      <TranslationLayer lines={demo.ocrLines} blocks={demo.blocks} colors={demo.colors} scale={2} width={demo.W} height={demo.H} targetLang="zh-Hans" peek={false} pending={null} />
+    </div>
+  </>))
+
+  return { cases: count, passed: 'UI cards: overlapping DB-unclipped title/body boxes stay translated & left-aligned, section headings share exact left margin, and bordered placeholder keeps normal font size × 5 scales' }
+}
+
 Object.assign(window, { runLayoutTests() {
   const passed: string[] = []
   for (const c of cases) {
@@ -125,6 +288,8 @@ Object.assign(window, { runLayoutTests() {
   </>))
   const truncated = document.querySelector('[data-block="title"][title]')
   assert(truncated?.getAttribute('title') === cases[1].blocks[0].translation, 'truncated block exposes full translation on hover')
+  const card = runCardAlignmentTests()
+  passed.push(card.passed)
   const bubble = runBubbleLayoutTests()
   passed.push(bubble.passed)
   const multilingual = runMultilingualLayoutTests()
@@ -149,5 +314,5 @@ Object.assign(window, { runLayoutTests() {
     assert(element.scrollWidth <= element.clientWidth + 1, 'rendered vertical text is clipped across the column')
     assert(Math.abs(parseFloat(computed.lineHeight) - parseFloat(computed.width)) < 0.05, 'vertical line height must use column width')
   }
-  return { status: 'passed', layoutCases: cases.length * 5 + 2 + bubble.cases + multilingual.cases, regionSamplingMs: bubble.timing, multilingual: multilingual.metrics, passed }
+  return { status: 'passed', layoutCases: cases.length * 5 + 2 + card.cases + bubble.cases + multilingual.cases, regionSamplingMs: bubble.timing, multilingual: multilingual.metrics, passed }
 } })

@@ -170,6 +170,7 @@ export function layoutBlocksIncremental(
 
 const overlaps = (a: Slot, b: Slot) => a.x < b.x + b.w - 1e-6 && a.x + a.w > b.x + 1e-6 && a.y < b.y + b.h - 1e-6 && a.y + a.h > b.y + 1e-6
 const grow = (a: Slot, pad: number): Slot => ({ x: a.x - pad, y: a.y - pad, w: a.w + pad * 2, h: a.h + pad * 2 })
+const growXY = (a: Slot, px: number, py: number): Slot => ({ x: a.x - px, y: a.y - py, w: a.w + px * 2, h: a.h + py * 2 })
 
 /** 遮盖原文的补丁也必须避让邻居；OCR 框有少量重叠时，不能把小字一起涂掉。 */
 function subtract(rect: Slot, blocker: Slot): Slot[] {
@@ -189,7 +190,7 @@ function subtract(rect: Slot, blocker: Slot): Slot[] {
 // 仍放不下再借用段落下方到下一行文字之间的空白；都不行才继续缩小字号。译文行之间、与其它文字之间都不重叠。
 
 interface Row {
-  slots: { s: Slot; bg: string }[]
+  slots: { s: Slot; cover: Slot; bg: string; hasInk: boolean }[]
   x: number
   r: number
   y: number
@@ -244,19 +245,35 @@ function layoutBlock(
   const cjk = isCjk(targetLang)
   const srcCjk = mostlyCjk(block.source || ls.map((l) => l.text).join(''))
   const single = ls.length === 1
-  const geo = ls.map((l) => slotOf(l, single ? block.source : null, scale))
+  const isVertical = ls.every((l) => l.vertical)
+  const geo = ls.map((l, i) => slotOf(l, sts[i], single ? block.source : null, scale))
   const ownIds = new Set(ls.map((l) => l.id))
-  const blockers: Slot[] = allLines.filter((l) => !ownIds.has(l.id)).map((l) => ({
-    x: l.box.x / scale, y: l.box.y / scale, w: l.box.w / scale, h: l.box.h / scale
-  }))
-  blockers.push(...occupied)
+  const foreignBlockers: Slot[] = allLines.filter((l) => !ownIds.has(l.id)).map((l) => {
+    const st = colors[l.id]
+    const ib = !isVertical && st ? inkBounds(l, st, 0, l.box.w) : null
+    if (ib) {
+      return {
+        x: (l.box.x + ib.inkL) / scale,
+        y: (l.box.y + ib.inkT) / scale,
+        w: (ib.inkR - ib.inkL) / scale,
+        h: (ib.inkB - ib.inkT) / scale
+      }
+    }
+    return { x: l.box.x / scale, y: l.box.y / scale, w: l.box.w / scale, h: l.box.h / scale }
+  })
   // 保留 OCR 框中被裁掉的图标（如按钮左图标、右侧下拉箭头）。
   geo.forEach((g, i) => {
     const b = ls[i].box
-    if (g.cutL) blockers.push({ x: b.x / scale, y: b.y / scale, w: g.lx0 / scale, h: b.h / scale })
-    if (g.cutR) blockers.push({ x: (b.x + g.lx1) / scale, y: b.y / scale, w: (b.w - g.lx1) / scale, h: b.h / scale })
+    if (g.cutL) foreignBlockers.push({ x: b.x / scale, y: g.cover.y, w: g.lx0 / scale, h: g.cover.h })
+    if (g.cutR) foreignBlockers.push({ x: (b.x + g.lx1) / scale, y: g.cover.y, w: (b.w - g.lx1) / scale, h: g.cover.h })
   })
-  const guards = blockers.map((b) => grow(b, PATCH_PAD + 1))
+  const blockers: Slot[] = [...foreignBlockers, ...occupied]
+  const guards = isVertical
+    ? blockers.map((b) => grow(b, PATCH_PAD + 1))
+    : [
+        ...foreignBlockers.map((b) => growXY(b, PATCH_PAD + 1, 1)),
+        ...occupied.map((b) => growXY(b, PATCH_PAD + 1, 0.5))
+      ]
   const valid = (fit: Fit | null): Fit | null => {
     if (!fit) return null
     const ps = fit.pieces.filter((p) => p.text)
@@ -408,23 +425,8 @@ function layoutBlock(
     return null
   }
 
-  // 在整条行高内检查 OCR 框，不能只依赖几条水平像素探针（会漏掉旁边的小字）。
-  const safeRange = (lo: number, hi: number, top: number, h: number, anchor: Slot) => {
-    let spans = [{ lo: Math.max(0, lo), hi: Math.min(layerW, hi) }]
-    for (const b of guards) {
-      if (b.y >= top + h || b.y + b.h <= top) continue
-      spans = spans.flatMap((s) => b.x >= s.hi || b.x + b.w <= s.lo ? [s] : [
-        { lo: s.lo, hi: Math.min(s.hi, b.x) }, { lo: Math.max(s.lo, b.x + b.w), hi: s.hi }
-      ]).filter((s) => s.hi > s.lo)
-    }
-    // 保持原文所在的栏；不跳过障碍物跑到另一栏。
-    const ranked = spans.map((s) => ({ ...s, overlap: Math.min(s.hi, anchor.x + anchor.w) - Math.max(s.lo, anchor.x) }))
-      .filter((s) => s.overlap > 0).sort((a, b) => b.overlap - a.overlap)
-    return ranked[0] ?? { lo: Math.max(0, anchor.x), hi: Math.max(0, anchor.x) }
-  }
-
   // ---- 行：纵向重叠的槽位属于同一行（同一行里的多个框按从左到右的顺序排字）
-  const items = ls.map((l, i) => ({ s: geo[i].slot, g: geo[i], st: sts[i], box: l.box }))
+  const items = ls.map((l, i) => ({ s: geo[i].slot, cover: geo[i].cover, hasInk: geo[i].hasInk, g: geo[i], st: sts[i], box: l.box }))
   const groups: (typeof items)[] = []
   for (const it of [...items].sort((a, b) => a.s.y + a.s.h / 2 - (b.s.y + b.s.h / 2))) {
     const row = groups[groups.length - 1]
@@ -453,6 +455,56 @@ function layoutBlock(
     align = spread(centers) < 6 && spread(lefts) > 12 ? 'center' : spread(rights) < 4 && spread(lefts) > 12 ? 'right' : 'left'
   }
 
+  // 判断障碍物是否属于同栏上下相邻的另一行（而非同一行左右两侧的按钮/标签/侧栏）：
+  // 上下相邻行的检测框边缘擦碰时，绝不能把对方当成横向路障裁掉对齐起始边（否则窄标题下方正文的左边界会被挤到标题右侧、看起来像诡异居中；窄标题本身也会被下方更宽的正文整行吞成 0 宽而消失）。
+  const isVerticalNeighbor = (b: Slot, anchor: Slot) => {
+    const ovX = Math.min(b.x + b.w, anchor.x + anchor.w) - Math.max(b.x, anchor.x)
+    if (ovX < Math.min(anchor.w, b.w) * 0.35) return false
+    return Math.abs(b.y + b.h / 2 - (anchor.y + anchor.h / 2)) > Math.min(anchor.h, b.h) * 0.25
+  }
+
+  const blocksAlignedEdge = (b: Slot, anchor: Slot) => {
+    if (align === 'left') return b.x < anchor.x + Math.max(24, anchor.w * 0.45)
+    if (align === 'right') return b.x + b.w > anchor.x + anchor.w - Math.max(24, anchor.w * 0.45)
+    return true
+  }
+
+  const nudgeY = (top: number, h: number, anchor: Slot, maxShift: number) => {
+    const aCy = anchor.y + anchor.h / 2
+    let ceil = 0
+    let floor = layerH
+    for (const b of guards) {
+      if (!isVerticalNeighbor(b, anchor)) continue
+      if (b.y + b.h / 2 < aCy) ceil = Math.max(ceil, b.y + b.h)
+      else floor = Math.min(floor, b.y)
+    }
+    let y = top
+    if (ceil <= floor - h) {
+      if (y < ceil && ceil - y <= maxShift) y = ceil
+      else if (y + h > floor && y + h - floor <= maxShift) y = floor - h
+    }
+    return y
+  }
+
+  // 在整条行高内检查 OCR 框，不能只依赖几条水平像素探针（会漏掉旁边的小字）。
+  const safeRange = (lo: number, hi: number, top: number, h: number, anchor: Slot, columnProbe = false) => {
+    let spans = [{ lo: Math.max(0, lo), hi: Math.min(layerW, hi) }]
+    for (const b of guards) {
+      if (b.y >= top + h || b.y + b.h <= top) continue
+      if (isVerticalNeighbor(b, anchor)) {
+        if (columnProbe) continue
+        if (blocksAlignedEdge(b, anchor)) return { lo: Math.max(0, anchor.x), hi: Math.max(0, anchor.x) }
+      }
+      spans = spans.flatMap((s) => b.x >= s.hi || b.x + b.w <= s.lo ? [s] : [
+        { lo: s.lo, hi: Math.min(s.hi, b.x) }, { lo: Math.max(s.lo, b.x + b.w), hi: s.hi }
+      ]).filter((s) => s.hi > s.lo)
+    }
+    // 保持原文所在的栏；不跳过障碍物跑到另一栏。
+    const ranked = spans.map((s) => ({ ...s, overlap: Math.min(s.hi, anchor.x + anchor.w) - Math.max(s.lo, anchor.x) }))
+      .filter((s) => s.overlap > 0).sort((a, b) => b.overlap - a.overlap)
+    return ranked[0] ?? { lo: Math.max(0, anchor.x), hi: Math.max(0, anchor.x) }
+  }
+
   // ---- 每行可用的横向范围：可以向空白一侧扩展（被裁掉图标的一侧没有空白），并与相邻元素留出半个字的间距
   const gap = base * 0.5
   const rows: Row[] = groups.map((g) => {
@@ -462,8 +514,8 @@ function layoutBlock(
     const r = R.s.x + R.s.w
     const y = Math.min(...g.map((o) => o.s.y))
     const h = Math.max(...g.map((o) => o.s.y + o.s.h)) - y
-    const fl = L.g.cutL ? 0 : Math.max(0, L.st.freeL / scale - gap)
-    const fr = R.g.cutR ? 0 : Math.max(0, R.st.freeR / scale - gap)
+    const fl = L.g.cutL ? 0 : Math.max(0, (L.st.freeL + L.g.sx0) / scale - gap)
+    const fr = R.g.cutR ? 0 : Math.max(0, (R.st.freeR + (R.box.w - R.g.sx1)) / scale - gap)
     let lo = x
     let hi = r
     if (align === 'center') {
@@ -472,9 +524,9 @@ function layoutBlock(
       hi = r + e
     } else if (align === 'right') lo = x - Math.min(fl, x)
     else hi = r + Math.min(fr, Math.max(0, layerW - r))
-    ;({ lo, hi } = safeRange(lo, hi, y, h, { x, y, w: r - x, h }))
+    ;({ lo, hi } = safeRange(lo, hi, y, h, { x, y, w: r - x, h }, true))
     const bg = majority(g.map((o) => o.st.bg))
-    return { slots: g.map((o) => ({ s: o.s, bg: o.st.bg })), x, r, y, h, cy: y + h / 2, bg, lo, hi }
+    return { slots: g.map((o) => ({ s: o.s, cover: o.cover, bg: o.st.bg, hasInk: o.hasInk })), x, r, y, h, cy: y + h / 2, bg, lo, hi }
   })
   const flat = rows.flatMap((r) => r.slots)
   const units = tokenize(text.replace(/\s*\n\s*/g, ' '))
@@ -485,26 +537,31 @@ function layoutBlock(
     const font = fontOf(weight, fs, family)
     if (flat.length === 1) {
       const row = rows[0]
-      const sl = flat[0].s
-      const h = Math.max(sl.h, fs * 1.2)
-      const y = sl.y + (sl.h - h) / 2
+      const f0 = flat[0]
+      const sl = f0.s
+      const h = f0.hasInk ? fs * 1.2 : Math.max(sl.h, fs * 1.2)
+      const y = nudgeY(sl.y + (sl.h - h) / 2, h, sl, Math.max(sl.h * 0.45, fs * 0.45))
       const { lo, hi } = safeRange(row.lo, row.hi, y, h, sl)
       const lines = breakLines(units, font, () => hi - lo, 1, () => 'fail')
       if (!lines) return null
       const w = measure(font, lines[0])
       const x = align === 'center' ? sl.x + sl.w / 2 - w / 2 : align === 'right' ? sl.x + sl.w - w : sl.x
       return valid({ fontSize: fs, pieces: [
-        { ...sl, text: '', bg: flat[0].bg },
-        { x: Math.max(lo, Math.min(hi - w, x)), y, w, h, text: lines[0], bg: flat[0].bg }
+        { ...f0.cover, text: '', bg: f0.bg },
+        { x: Math.max(lo, Math.min(hi - w, x)), y, w, h, text: lines[0], bg: f0.bg }
       ] })
     }
     const maxW = Math.max(...flat.map((f) => f.s.w))
     const lines = breakLines(units, font, (k) => flat[k].s.w, flat.length, (u) => (measure(font, u.trimEnd()) > maxW ? 'break' : 'skip'))
     if (!lines) return null
-    return valid({ fontSize: fs, pieces: flat.map((f, k) => {
-      const h = Math.max(f.s.h, fs * 1.2)
-      return { ...f.s, y: f.s.y + (f.s.h - h) / 2, h, text: lines[k] ?? '', bg: f.bg }
-    }) })
+    const hasInk = flat.some((f) => f.hasInk)
+    const covers: Piece[] = hasInk ? flat.map((f) => ({ ...f.cover, text: '', bg: f.bg })) : []
+    const placed: Piece[] = flat.map((f, k) => {
+      const h = f.hasInk ? fs * 1.2 : Math.max(f.s.h, fs * 1.2)
+      const y = nudgeY(f.s.y + (f.s.h - h) / 2, h, f.s, Math.max(f.s.h * 0.45, fs * 0.45))
+      return { ...f.s, y, h, text: lines[k] ?? '', bg: f.bg }
+    })
+    return valid({ fontSize: fs, pieces: hasInk ? [...covers, ...placed.filter((q) => q.text)] : placed })
   }
 
   // ---- 方案二：在段落范围内重新折行
@@ -512,14 +569,14 @@ function layoutBlock(
   const deltas = rows.slice(1).map((r, i) => r.cy - rows[i].cy)
   const pitch = Math.max(h0, deltas.length ? median(deltas) : Math.max(h0 * 1.15, base * 1.35))
   const last = rows[rows.length - 1]
-  const ownBottom = last.y + last.h + h0 * 0.15
+  const ownBottom = Math.max(last.y + last.h, last.cy + base * 0.6) + h0 * 0.15
   // 段落下方的空白：直到下一行（横向有重叠的）文字为止
   const spanL = Math.min(...rows.map((r) => r.lo))
   const spanR = Math.max(...rows.map((r) => r.hi))
   let extBottom = layerH
   for (const b of guards) {
-    if (b.x >= spanR || b.x + b.w <= spanL || b.y < last.y + last.h) continue
-    extBottom = Math.min(extBottom, b.y)
+    if (b.x >= spanR || b.x + b.w <= spanL || b.y + b.h / 2 <= last.y + last.h) continue
+    extBottom = Math.min(extBottom, Math.max(last.cy, b.y))
   }
   // 各译文行的范围：对齐的那一侧跟随它压着的原文行（首行缩进），另一侧取所有行的交集，
   // 避免段落末行的大片空白把某一行拉得特别长；段落下方的行按除首行外的各行处理
@@ -545,7 +602,13 @@ function layoutBlock(
     const lh = Math.max(fs * 1.2, h0 * k)
     const lead = Math.max(lh, pitch * k)
     // 缩小字号后从原行顶部开始重排，利用原框内腾出的高度，避免把第一行仍居中而挤到下一段。
-    const top0 = Math.max(0, Math.min(rows[0].y, rows[0].cy - lh / 2))
+    const firstAnchor = { x: rows[0].x, y: rows[0].y, w: rows[0].r - rows[0].x, h: rows[0].h }
+    const top0 = nudgeY(
+      Math.max(0, Math.min(rows[0].y, rows[0].cy - lh / 2)),
+      lh,
+      firstAnchor,
+      Math.max(rows[0].h * 0.45, fs * 0.45)
+    )
     let maxLines = Math.floor((Math.min(layerH, bottom) - top0 - lh) / lead + 1e-6) + 1
     if (maxLines < 1) return null
     const ranges: ReturnType<typeof rangeAt>[] = []
@@ -559,7 +622,7 @@ function layoutBlock(
       longUnit(u) ? 'break' : emergency ? 'hyphen' : 'fail'
     )
     if (!lines) return null
-    const covers: Piece[] = flat.map((f) => ({ ...f.s, text: '', bg: f.bg }))
+    const covers: Piece[] = flat.map((f) => ({ ...f.cover, text: '', bg: f.bg }))
     const out: Piece[] = lines.map((t, i) => {
       const { lo, hi, bg } = range(i)
       const tw = measure(font, t)
@@ -624,9 +687,14 @@ function findMarkers(ls: OcrLine[]) {
 // ------------------------------------------------------------------ 槽位
 interface Geo {
   slot: Slot
-  /** 框内文字实际横向范围（物理像素，相对框左边） */
+  cover: Slot
+  hasInk: boolean
+  /** 扣除首尾图标后的文字横向范围（物理像素，相对框左边） */
   lx0: number
   lx1: number
+  /** 紧致笔画横向范围（物理像素，相对框左边；无笔画采样时等于 lx0/lx1） */
+  sx0: number
+  sx1: number
   /** 文字对应的 OCR 字符下标范围 */
   a: number
   b: number
@@ -634,13 +702,42 @@ interface Geo {
   cutR: boolean
 }
 
+function countInkCols(inkTop: number[], from: number, to: number) {
+  let n = 0
+  const lo = Math.max(0, from)
+  const hi = Math.min(inkTop.length, to)
+  for (let x = lo; x < hi; x++) if (inkTop[x] >= 0) n++
+  return n
+}
+
+function inkBounds(l: OcrLine, st: BlockColors, x0: number, x1: number) {
+  if (l.vertical || !st.inkTop.length || l.score < 0.5) return null
+  const from = Math.max(0, Math.floor(x0))
+  const to = Math.min(st.inkTop.length - 1, Math.ceil(x1) - 1)
+  let cols = 0
+  let inkL = Infinity
+  let inkR = -Infinity
+  let inkT = Infinity
+  let inkB = -Infinity
+  for (let x = from; x <= to; x++) {
+    if (st.inkTop[x] < 0) continue
+    cols++
+    if (x < inkL) inkL = x
+    if (x + 1 > inkR) inkR = x + 1
+    if (st.inkTop[x] < inkT) inkT = st.inkTop[x]
+    if (st.inkBot[x] + 1 > inkB) inkB = st.inkBot[x] + 1
+  }
+  if (cols < 3 || inkR <= inkL || inkB <= inkT) return null
+  return { inkL, inkR, inkT, inkB }
+}
+
 /**
- * 一行原文实际被文字占据的横向范围。OCR 框常把行首/行尾的图标也框进去：
+ * 一行原文实际被文字占据的横向与纵向范围。OCR 检测框（DB unclip）常向四周外扩十余像素，并可能框入首尾图标：
  *  1. 模型给出的原文（src）里没有、而 OCR 文本首尾多出的 1~4 个字符（▲ ☆ <> 等被认成文字的图标、列表序号）裁掉；
- *  2. 第一个/最后一个字符离框边很远（没被识别成字符的图标）也裁掉。
- * 这样补丁只盖住文字，图标保留可见。
+ *  2. 第一个/最后一个字符离框边很远且该空白外侧真有墨迹（没被识别成字符的图标）时才裁掉，避免把单纯的检测框外扩留白误判成图标；
+ *  3. 有像素笔画边界时，排字槽位紧贴真实笔画，消除不同行外扩量不同带来的左边界抖动与上下紧邻行误碰撞。
  */
-function slotOf(l: OcrLine, src: string | null, scale: number): Geo {
+function slotOf(l: OcrLine, st: BlockColors, src: string | null, scale: number): Geo {
   const { box, cx } = l
   let x0 = 0
   let x1 = box.w
@@ -661,13 +758,41 @@ function slotOf(l: OcrLine, src: string | null, scale: number): Geo {
     // 被裁掉的图标紧挨着文字时，只裁到两者中点，避免补丁盖住半个图标
     if (a > 0) left = Math.max(left, (cx[a - 1] + cx[a]) / 2)
     if (b < cx.length - 1) right = Math.min(right, (cx[b] + cx[b + 1]) / 2)
-    if (left > box.h * 0.3) x0 = left
-    if (box.w - right > box.h * 0.3) x1 = right
+    if (left > box.h * 0.3 && (a > 0 || !st.inkTop.length || countInkCols(st.inkTop, 0, Math.floor(left)) >= 2)) x0 = left
+    if (box.w - right > box.h * 0.3 && (b < cx.length - 1 || !st.inkTop.length || countInkCols(st.inkTop, Math.ceil(right) + 1, st.inkTop.length) >= 2)) x1 = right
   }
+  const ib = inkBounds(l, st, x0, x1)
+  if (ib) {
+    const sx0 = Math.max(x0, ib.inkL)
+    const sx1 = Math.max(sx0 + 1, Math.min(x1, ib.inkR))
+    const inkH = ib.inkB - ib.inkT
+    const cx0 = Math.max(x0, ib.inkL - scale * 1.5)
+    const cx1 = Math.min(x1, ib.inkR + scale * 1.5)
+    const cy0 = Math.max(0, ib.inkT - Math.max(2, inkH * 0.25))
+    const cy1 = Math.min(box.h, ib.inkB + Math.max(2, inkH * 0.15))
+    return {
+      slot: { x: (box.x + sx0) / scale, y: (box.y + ib.inkT) / scale, w: (sx1 - sx0) / scale, h: inkH / scale },
+      cover: { x: (box.x + cx0) / scale, y: (box.y + cy0) / scale, w: (cx1 - cx0) / scale, h: (cy1 - cy0) / scale },
+      hasInk: true,
+      lx0: x0,
+      lx1: x1,
+      sx0,
+      sx1,
+      a,
+      b,
+      cutL: x0 > 0,
+      cutR: x1 < box.w
+    }
+  }
+  const raw: Slot = { x: (box.x + x0) / scale, y: box.y / scale, w: (x1 - x0) / scale, h: box.h / scale }
   return {
-    slot: { x: (box.x + x0) / scale, y: box.y / scale, w: (x1 - x0) / scale, h: box.h / scale },
+    slot: raw,
+    cover: raw,
+    hasInk: false,
     lx0: x0,
     lx1: x1,
+    sx0: x0,
+    sx1: x1,
     a,
     b,
     cutL: x0 > 0,
@@ -679,21 +804,11 @@ function slotOf(l: OcrLine, src: string | null, scale: number): Geo {
 function lineFontSize(l: OcrLine, st: BlockColors, g: Geo, scale: number) {
   if (l.vertical) return Math.max(6, l.box.w * 0.72) / scale
   const boxFs = Math.max(6, (l.box.h - 3.5) / 1.03)
-  let top = Infinity
-  let bot = -Infinity
-  let cols = 0
-  const from = Math.max(0, Math.floor(g.lx0))
-  const to = Math.min(st.inkTop.length - 1, Math.ceil(g.lx1))
-  for (let x = from; x <= to; x++) {
-    if (st.inkTop[x] < 0) continue
-    cols++
-    if (st.inkTop[x] < top) top = st.inkTop[x]
-    if (st.inkBot[x] > bot) bot = st.inkBot[x]
-  }
-  if (cols < 3 || l.score < 0.5) return boxFs / scale
+  const ib = inkBounds(l, st, g.lx0, g.lx1)
+  if (!ib) return boxFs / scale
   const text = [...l.text].slice(g.a, g.b + 1).join('') || l.text
-  const inkFs = (bot - top + 1) / inkFactor(text)
-  return Math.min(boxFs * 1.2, Math.max(boxFs * 0.6, inkFs)) / scale
+  const inkFs = (ib.inkB - ib.inkT) / inkFactor(text)
+  return Math.min(boxFs * 1.2, Math.max(boxFs * 0.42, inkFs)) / scale
 }
 
 /** 返回 OCR 文本中真正属于原文的字符下标范围 [a, b] */

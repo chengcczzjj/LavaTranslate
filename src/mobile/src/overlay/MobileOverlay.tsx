@@ -10,7 +10,6 @@ import { call, notify, on } from '../bridge'
 import { engineFor, engineProblem, type MobileSettings } from '../engine'
 import { Orb, type OrbItem } from './Orb'
 import { installReplyHost } from './replyHost'
-import { LiveCache } from './liveCache'
 
 // 手机版全屏翻译：原生截一帧 → 这里画出截图（与屏幕一模一样）→ 取 OCR 结果 → 调模型流式翻译，译文按原排版就地浮现。
 // 悬浮球：单击退出翻译，长按打开菜单（看原文 / 语言 / 复制 / 回复 / 重译 / 关闭）；返回键也直接退出（先收起打开的面板）。
@@ -40,9 +39,6 @@ interface OcrResult {
 }
 
 type Stage = 'hidden' | 'translate' | 'quick' | 'menu'
-
-/** 译文缓存（无障碍模式应用滚动后重新翻译时，翻过的内容立刻出现，只把新的行发给模型）；网页释放时清空 */
-const cache = new LiveCache()
 type Sheet = 'lang' | null
 
 const raf = () => new Promise<void>((r) => requestAnimationFrame(() => r()))
@@ -193,31 +189,17 @@ export function MobileOverlay() {
       return
     }
     const tgt = LANGUAGES.find((l) => l.code === (opts.lang ?? st.targetLang)) ?? LANGUAGES[0]
-    // 翻过的块直接用；重译（retry）时不用缓存
-    cache.useTarget(tgt.code)
     const lines = ocr.lines
-    const { blocks: hit, rest } = opts.reuseOcr ? { blocks: [], rest: lines } : cache.match(lines, s.frame.id)
-    setBlocks(hit)
-    if (!rest.length) {
-      setPhase('done')
-      setStats({ ms: performance.now() - t0, engine: '缓存' })
-      notify('translated')
-      window.setTimeout(() => setPillOpen(false), 1600)
-      return
-    }
     setPhase('translating')
     const { factor, ...image } = ocr.image
-    const promptLines = factor === 1 ? rest : rest.map((l) => ({ ...l, box: { x: l.box.x * factor, y: l.box.y * factor, w: l.box.w * factor, h: l.box.h * factor } }))
+    const promptLines = factor === 1 ? lines : lines.map((l) => ({ ...l, box: { x: l.box.x * factor, y: l.box.y * factor, w: l.box.w * factor, h: l.box.h * factor } }))
     try {
       const res = await eng.translate(
         { image, lines: promptLines, target: tgt, styleHint: st.styleHint },
         (ev) => {
           if (id !== reqId.current) return
           if (ev.type === 'lang') setLang({ code: ev.code, name: ev.name, chat: ev.chat })
-          else if (ev.type === 'block') {
-            cache.add(lines, ev.block)
-            setBlocks((bs) => [...bs, ev.block])
-          }
+          else if (ev.type === 'block') setBlocks((bs) => [...bs, ev.block])
         },
         ctl.signal
       )
