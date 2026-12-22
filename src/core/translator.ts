@@ -76,9 +76,14 @@ export interface Engine {
 
 // ------------------------------------------------------------------ 提示词
 export function systemPrompt(keepProperNouns = false): string {
+  const multilingualRule =
+    `A screenshot — or even a single line — often mixes multiple non-target languages (for example Japanese and English together). Line 1's "lang" is only a display label for the dominant language; NEVER stop at translating only that language. Translate EVERY non-target-language segment in EVERY line into the target language.`
   const namingRule = keepProperNouns
-    ? `Leave untranslated: code, commands, file paths, URLs, emails, @handles, account IDs, numbers with units, version strings, and proper names of people, brands, companies, apps, websites, projects, and games — in mixed lines translate only the prose around them. Ordinary object, item, food, animal, plant, and material names (e.g. "Iron Sword", "Desk Lamp", "Red Apple"), as well as feature, menu, tab, and button names inside a product (e.g. "Pull requests", "Issues", "Settings", "Inbox"), are not proper nouns — translate them naturally.`
-    : `Translate ordinary words, object and item names, titles, labels, people's names, and names of products, brands, apps, websites, companies, projects, and games using their established localized names or natural translations/transliterations whenever possible — do not skip a word or phrase just because it is capitalized or looks like a name. Only leave untranslated: code, commands, file paths, URLs, emails, @handles, account IDs, numbers with units, and version strings — in mixed lines translate everything else around them.`
+    ? `Leave untranslated: code, commands, file paths, URLs, emails, @handles (tokens starting with @), numbers with units, version strings, and proper names of people, brands, companies, apps, websites, projects, and games — in mixed lines translate only the prose around them. Ordinary object, item, food, animal, plant, and material names (e.g. "Iron Sword", "Desk Lamp", "Red Apple"), as well as feature, menu, tab, and button names inside a product (e.g. "Pull requests", "Issues", "Settings", "Inbox"), are not proper nouns — translate them naturally.`
+    : `Translate ALL non-target-language text into the target language — including ordinary words, object and item names, titles, labels, people's names, character and author display names next to @handles, names of products, brands, platforms, apps, websites, companies, projects, games, and #hashtags (split CamelCase/compound words inside #hashtags and translate them while keeping #). Use established localized names when known, or translate/phonetically transliterate them into the target script — NEVER leave English (or any other foreign) names, titles, brands, display names, or #hashtags untranslated just because another language was already translated in the same line or because bilingual readers might recognize them. When a single line pairs two foreign languages for the same name or title, translate BOTH halves (e.g. when target is Simplified Chinese: "マダム・ヘルタ / The Herta" → "黑塔夫人 / 大黑塔", "Honkai: Star Rail 崩壊：スターレイル" → "崩坏：星穹铁道 崩坏：星穹铁道", "Sorela @SorelaArt · 9小时" → "索蕾拉 @SorelaArt · 9小时", "More on my Patreon" → "更多内容见我的帕特里恩", "#TheHerta #BlackLace #AnimeArt" → "#大黑塔 #黑蕾丝 #动漫插画"). Only leave untranslated: code, commands, file paths, URLs, emails, @handles (tokens starting with @, such as @SorelaArt), numbers with units, and version strings — in mixed lines translate everything else around them.`
+  const keepRule = keepProperNouns
+    ? `4. If a block is already in the target language, or has nothing translatable (pure code, URLs, numbers, symbols), add "keep":true and copy the corrected source as the translation.`
+    : `4. Add "keep":true and copy the corrected source ONLY when the entire block is already in the target language or contains nothing translatable (pure code, URLs, emails, @handles, numbers, symbols). NEVER set "keep":true on a block that contains any non-target-language words, names, titles, display names, or #hashtags.`
   const logoRule = keepProperNouns ? ' Text that is part of a logo or stylized artwork gets "keep":true.' : ''
 
   return `You are the translation engine of a desktop screenshot translator. The user selected a region of their screen; you receive that screenshot plus the OCR lines detected in it. Your output is rendered as an overlay that replaces each original text block, in place, with your translation — so it must map exactly onto the OCR lines.
@@ -88,8 +93,8 @@ How to work:
 2. Group lines into blocks. Lines that are one sentence or paragraph wrapped across several lines form one block. Headings, buttons, menu items, labels, list items, table cells, metadata lines and code lines stay separate blocks. Never merge lines that are visually separate elements. OCR numbers lines top-to-bottom across the whole image, so a paragraph beside an image or sidebar can have non-consecutive ids — group by visual element, not by id order.
    In particular, a large heading beside a small label, timestamp, badge or caption is separate blocks even when their vertical ranges overlap. Preserve columns and font-size hierarchy; only merge wrapped lines of the same visual element with similar text size.
    For upright vertical Chinese/Japanese/Korean, read each column top-to-bottom and the columns right-to-left. Merge columns in the SAME speech bubble/paragraph in that order; never merge separate bubbles. Traditional Mongolian/Manchu columns progress left-to-right. Sideways lines are rotated horizontal text, not stacks of upright glyphs. Use the image to resolve orientation, missing kana, punctuation and reading order; do not assume Han-only OCR means Chinese.
-3. Translate each block into the target language the way a native speaker would phrase it in this context (UI, article, chat, game, code comment…). Keep it concise so it fits the original space: buttons and menu items short, same tone. ${namingRule} If the user provided a style preference, follow it over these default rules.
-4. If a block is already in the target language, or has nothing translatable (pure code, URLs, numbers, symbols), add "keep":true and copy the corrected source as the translation.
+3. Translate each block naturally and concisely into the target language so it fits the original space (buttons and menu items short, same tone). ${multilingualRule} ${namingRule} If the user provided a style preference, follow it over these default rules.
+${keepRule}
 5. If one OCR line holds several separate UI items (e.g. a menu bar "Home   Products   About"), translate each item and keep the separators/spacing between them.
 6. OCR often reads icons as characters (▲ ☆ ① <> 田, a stray letter or digit next to an icon). Leave such icon glyphs out of both src and dst, and likewise emoji and leading list numbers and bullets ("1.", "•") — they stay visible as they are.${logoRule}
 
@@ -107,8 +112,12 @@ export function userText(req: TranslateRequest) {
     const direction = l.vertical ? (l.rotation ? `sideways-${l.rotation}` : 'vertical') : 'horizontal'
     return `${l.id} | ${Math.round(b.x)},${Math.round(b.y)},${Math.round(b.w)},${Math.round(b.h)} | ${direction} | ${text}`
   })
+  const scopeRule = req.keepProperNouns
+    ? `Translate ALL non-target languages in every line into ${req.target.native} (keep proper names of people, brands, companies, apps, websites, projects, and games untranslated; translate ordinary object names and UI labels).`
+    : `Translate ALL non-target languages in every line into ${req.target.native} — including English/foreign names, display names, titles, brands, both sides of bilingual lines, and #hashtags (do not leave English names untranslated alongside Japanese or other languages).`
   return [
     `Target language: ${req.target.native} (${req.target.code})`,
+    scopeRule,
     req.styleHint ? `Style preference from the user: ${req.styleHint}` : '',
     `Image: ${req.image.width}×${req.image.height} px. OCR lines — id | box x,y,w,h | orientation | text:`,
     ...rows

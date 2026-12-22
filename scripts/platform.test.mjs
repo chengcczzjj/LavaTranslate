@@ -88,7 +88,7 @@ const localBundle = await esbuild({
     contents: `
       export { setPlatform } from './src/core/platform.ts'
       export { DEFAULT_SETTINGS } from './src/shared/types.ts'
-      export { systemPrompt } from './src/core/translator.ts'
+      export { systemPrompt, userText } from './src/core/translator.ts'
       export {
         LocalHyMtEngine,
         buildBatchPrompt,
@@ -113,6 +113,7 @@ const {
   setPlatform,
   DEFAULT_SETTINGS,
   systemPrompt,
+  userText,
   LocalHyMtEngine,
   buildBatchPrompt,
   buildSinglePrompt,
@@ -468,37 +469,57 @@ test('isValidGgufFile caches valid header checks and invalidates on file mutatio
   }
 })
 
-test('default prompt translates names and object names while optional keepProperNouns preserves proper names only', () => {
+test('default prompt translates multilingual lines, names, hashtags, and object names while optional keepProperNouns preserves proper names only', () => {
   assert.equal(DEFAULT_SETTINGS.keepProperNouns, false)
 
   const defaultPrompt = systemPrompt()
   assert.equal(defaultPrompt, systemPrompt(false))
-  assert.match(defaultPrompt, /Translate ordinary words, object and item names, titles, labels, people's names/)
-  assert.match(defaultPrompt, /do not skip a word or phrase just because it is capitalized or looks like a name/)
+  assert.match(defaultPrompt, /Line 1's "lang" is only a display label for the dominant language; NEVER stop at translating only that language/)
+  assert.match(defaultPrompt, /Translate ALL non-target-language text into the target language/)
+  assert.match(defaultPrompt, /character and author display names next to @handles/)
+  assert.match(defaultPrompt, /#hashtags/)
+  assert.match(defaultPrompt, /translate BOTH halves/)
+  assert.match(defaultPrompt, /NEVER set "keep":true on a block that contains any non-target-language words/)
   assert.match(defaultPrompt, /If the user provided a style preference, follow it over these default rules/)
   assert.equal(/Apple Pass Designer/.test(defaultPrompt), false)
+  assert.equal(/account IDs/.test(defaultPrompt), false)
   assert.equal(/logo or stylized artwork/.test(defaultPrompt), false)
 
   const keepPrompt = systemPrompt(true)
+  assert.match(keepPrompt, /Line 1's "lang" is only a display label for the dominant language/)
   assert.match(keepPrompt, /proper names of people, brands, companies, apps, websites, projects, and games/)
   assert.match(keepPrompt, /Ordinary object, item, food, animal, plant, and material names/)
   assert.match(keepPrompt, /If the user provided a style preference, follow it over these default rules/)
   assert.equal(/Apple Pass Designer/.test(keepPrompt), false)
 
+  const zh = { code: 'zh-Hans', name: '简体中文', native: '简体中文' }
+  const en = { code: 'en', name: '英语', native: 'English' }
+  const sampleReq = {
+    image: { base64: '', mediaType: 'image/png', width: 670, height: 266 },
+    lines: [{ id: 1, text: 'マダム・ヘルタ / The Herta', score: 0.99, box: { x: 97, y: 105, w: 275, h: 24 } }],
+    target: zh,
+    styleHint: ''
+  }
+  const defaultUser = userText(sampleReq)
+  assert.match(defaultUser, /both sides of bilingual lines, and #hashtags/)
+  assert.match(defaultUser, /do not leave English names untranslated alongside Japanese/)
+  const keepUser = userText({ ...sampleReq, keepProperNouns: true })
+  assert.match(keepUser, /keep proper names of people, brands/)
+  assert.equal(/#hashtags/.test(keepUser), false)
+
   // LocalHyMt shouldKeepText must not treat ordinary slash-separated words or names as code
-  for (const translatable of ['Sword/Shield', 'Apple/Orange', 'Yes/No', 'Emma Clarke', 'Desk Lamp', 'Iron Sword']) {
+  for (const translatable of ['Sword/Shield', 'Apple/Orange', 'Yes/No', 'Emma Clarke', 'Desk Lamp', 'Iron Sword', '#TheHerta #BlackLace']) {
     assert.equal(shouldKeepText(translatable), false, `must translate: ${translatable}`)
   }
-  for (const keepable of ['2026-12-11 10:30', 'https://example.com/docs', '@octocat', 'v1.5.5', '0x1a2b', 'HTTP/2', 'X86_64/ARM64']) {
+  for (const keepable of ['2026-12-11 10:30', 'https://example.com/docs', '@octocat', '@SorelaArt', 'v1.5.5', '0x1a2b', 'HTTP/2', 'X86_64/ARM64']) {
     assert.equal(shouldKeepText(keepable), true, `must keep verbatim: ${keepable}`)
   }
 
-  const zh = { code: 'zh-Hans', name: '简体中文', native: '简体中文' }
-  const en = { code: 'en', name: '英语', native: 'English' }
   assert.equal(buildSinglePrompt('Iron Sword', zh).includes('专有名词保留原文'), false)
+  assert.equal(buildSinglePrompt('マダム・ヘルタ / The Herta', zh, { keepProperNouns: false }).includes('不要略过英文部分'), true)
   assert.equal(buildSinglePrompt('Iron Sword', zh, { keepProperNouns: true }).includes('专有名词保留原文'), true)
-  assert.equal(buildSinglePrompt('アイアンソード', en, { srcCode: 'ja', keepProperNouns: true }).includes('Keep proper names'), true)
-  assert.equal(buildBatchPrompt([{ index: 1, source: 'Emma Clarke' }], zh).includes('专有名词保留原文'), false)
+  assert.equal(buildSinglePrompt('アイアンソード', en, { srcCode: 'ja', keepProperNouns: true }).includes('keep proper names'), true)
+  assert.equal(buildBatchPrompt([{ index: 1, source: 'Emma Clarke' }], zh, { keepProperNouns: false }).includes('不要略过英文部分'), true)
   assert.equal(buildBatchPrompt([{ index: 1, source: 'Emma Clarke' }], zh, { keepProperNouns: true }).includes('专有名词保留原文'), true)
 
   // Verify desktop and Android settings/pipelines wire keepProperNouns consistently
