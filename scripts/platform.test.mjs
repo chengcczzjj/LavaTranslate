@@ -87,8 +87,12 @@ const localBundle = await esbuild({
   stdin: {
     contents: `
       export { setPlatform } from './src/core/platform.ts'
+      export { DEFAULT_SETTINGS } from './src/shared/types.ts'
+      export { systemPrompt } from './src/core/translator.ts'
       export {
         LocalHyMtEngine,
+        buildBatchPrompt,
+        buildSinglePrompt,
         cleanHyMtOutput,
         extractTaggedSegments,
         groupOcrLines,
@@ -107,7 +111,11 @@ const localBundle = await esbuild({
 })
 const {
   setPlatform,
+  DEFAULT_SETTINGS,
+  systemPrompt,
   LocalHyMtEngine,
+  buildBatchPrompt,
+  buildSinglePrompt,
   cleanHyMtOutput,
   extractTaggedSegments,
   groupOcrLines,
@@ -458,6 +466,44 @@ test('isValidGgufFile caches valid header checks and invalidates on file mutatio
       assert.equal(head.includes(`require("${heavy}")`), false, `main bundle top-level header must not eagerly require("${heavy}")`)
     }
   }
+})
+
+test('default prompt translates names and object names while optional keepProperNouns preserves proper names only', () => {
+  assert.equal(DEFAULT_SETTINGS.keepProperNouns, false)
+
+  const defaultPrompt = systemPrompt()
+  assert.equal(defaultPrompt, systemPrompt(false))
+  assert.match(defaultPrompt, /Translate ordinary words, object and item names, titles, labels, people's names/)
+  assert.match(defaultPrompt, /do not skip a word or phrase just because it is capitalized or looks like a name/)
+  assert.match(defaultPrompt, /If the user provided a style preference, follow it over these default rules/)
+  assert.equal(/Apple Pass Designer/.test(defaultPrompt), false)
+  assert.equal(/logo or stylized artwork/.test(defaultPrompt), false)
+
+  const keepPrompt = systemPrompt(true)
+  assert.match(keepPrompt, /proper names of people, brands, companies, apps, websites, projects, and games/)
+  assert.match(keepPrompt, /Ordinary object, item, food, animal, plant, and material names/)
+  assert.match(keepPrompt, /If the user provided a style preference, follow it over these default rules/)
+  assert.equal(/Apple Pass Designer/.test(keepPrompt), false)
+
+  // LocalHyMt shouldKeepText must not treat ordinary slash-separated words or names as code
+  for (const translatable of ['Sword/Shield', 'Apple/Orange', 'Yes/No', 'Emma Clarke', 'Desk Lamp', 'Iron Sword']) {
+    assert.equal(shouldKeepText(translatable), false, `must translate: ${translatable}`)
+  }
+  for (const keepable of ['2026-12-11 10:30', 'https://example.com/docs', '@octocat', 'v1.5.5', '0x1a2b', 'HTTP/2', 'X86_64/ARM64']) {
+    assert.equal(shouldKeepText(keepable), true, `must keep verbatim: ${keepable}`)
+  }
+
+  const zh = { code: 'zh-Hans', name: '简体中文', native: '简体中文' }
+  const en = { code: 'en', name: '英语', native: 'English' }
+  assert.equal(buildSinglePrompt('Iron Sword', zh).includes('专有名词保留原文'), false)
+  assert.equal(buildSinglePrompt('Iron Sword', zh, { keepProperNouns: true }).includes('专有名词保留原文'), true)
+  assert.equal(buildSinglePrompt('アイアンソード', en, { srcCode: 'ja', keepProperNouns: true }).includes('Keep proper names'), true)
+  assert.equal(buildBatchPrompt([{ index: 1, source: 'Emma Clarke' }], zh).includes('专有名词保留原文'), false)
+  assert.equal(buildBatchPrompt([{ index: 1, source: 'Emma Clarke' }], zh, { keepProperNouns: true }).includes('专有名词保留原文'), true)
+
+  // Verify desktop and Android settings/pipelines wire keepProperNouns consistently
+  const androidStore = readFileSync(join(repoRoot, 'android/app/src/main/java/com/lavatranslate/app/SettingsStore.kt'), 'utf8')
+  assert.match(androidStore, /\.put\("keepProperNouns", false\)/)
 })
 
 

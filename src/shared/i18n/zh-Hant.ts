@@ -150,6 +150,8 @@ const zhHant: Messages = {
   'tr.sideDesc': '原圖旁邊顯示譯文',
   'tr.reply': '回覆助手',
   'tr.replyDesc': '用你的語言寫回覆，自動譯成對方的語言。截到聊天、郵件時自動開啟，也可以按 R 開啟。',
+  'tr.keepProperNouns': '保留專有名詞與人名原文',
+  'tr.keepProperNounsDesc': '開啟後，人名、品牌、軟體、網站、公司和遊戲名稱保持原文；關閉時盡量全部翻譯（一般物體名稱始終翻譯）',
   'tr.hint': '翻譯偏好',
   'tr.hintDesc': '附加到每次翻譯，例如術語、語氣、領域',
   'tr.hintPlaceholder': '例如：技能名稱保留英文；語氣口語化；IT 術語用常見譯法',

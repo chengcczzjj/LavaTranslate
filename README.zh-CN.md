@@ -32,14 +32,15 @@
 
 | 平台 | 下载入口 | 第一次翻译 |
 | --- | --- | --- |
-| Windows 10/11 · x64 | [Windows 安装程序（.exe），v1.5.5](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.5/LavaTranslate-Setup-1.5.5.exe) | 双击托盘图标打开设置：可直接打开「**开启本地翻译**」（免 API Key），或登录 ChatGPT / 粘贴任意 API Key。按 **Win + 空格** 框选屏幕即可翻译。 |
-| macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v1.5.5](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.5/LavaTranslate-Mac-1.5.5-arm64.dmg) | 从菜单栏图标打开「设置」，启用本地离线翻译或配置云端服务。按 **Option + 空格**，按提示授予录屏权限后即可框选。 |
+| Windows 10/11 · x64 | [Windows 安装程序（.exe），v1.5.6](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.6/LavaTranslate-Setup-1.5.6.exe) | 双击托盘图标打开设置：可直接打开「**开启本地翻译**」（免 API Key），或登录 ChatGPT / 粘贴任意 API Key。按 **Win + 空格** 框选屏幕即可翻译。 |
+| macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v1.5.6](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.6/LavaTranslate-Mac-1.5.6-arm64.dmg) | 从菜单栏图标打开「设置」，启用本地离线翻译或配置云端服务。按 **Option + 空格**，按提示授予录屏权限后即可框选。 |
 | 安卓 10 及以上 · arm64 | [安卓安装包（APK），v1.4.7](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.7/LavaTranslate-Android-1.4.7.apk) | 打开应用填写 API Key。安卓 11 及以上在「无障碍」中启用 LavaTranslate，再点应用图标 →「翻译」。安卓 10 使用「截屏授权」。 |
 
 Windows 安装程序尚未签名。如果 SmartScreen 显示「未知发布者」，确认文件来自上方发布链接后，点「更多信息 → 仍要运行」即可。
 
 ### 近期版本改动
 
+- **Windows 和 Mac 1.5.6** — 默认尽量翻译人名、物体名与品牌/软件/游戏名（仅跳过纯代码、命令、路径、链接、邮箱、`@账号`、版本号与带单位数字），在设置页新增可选的「保留专有名词与人名原文」开关（覆盖 12 国界面语言与安卓端），并修复本地离线引擎 `Hy-MT3-1.8B` 误跳过 `Sword/Shield`、`Yes/No` 等斜杠英文词的问题。[版本说明](docs/releases/v1.5.6.md)
 - **Windows 和 Mac 1.5.5** — 修复紧凑卡片与表单界面的原位排版错位（消除窄标题与下方宽正文交叠导致的标题漏显与正文首行居中偏移、统一各行左对齐基线、修复带边框输入框浅色占位符字号放大与底色偏差），并彻底移除块级译文缓存 `LiveCache`，根治二次框选与滚动续翻后的串段、重影与复制语序错乱。[版本说明](docs/releases/v1.5.5.md)
 - **Windows 和 Mac 1.5.4** — 在打包后的 macOS 版更新构建后自动清理失效的录屏与输入监控 TCC 记录，消除“系统开关仍显示已开启却无法截屏”的卡死问题（未来切换 Developer ID 签名后自动退场），并在设置页与授权弹窗新增手动「重置权限」按钮。[版本说明](docs/releases/v1.5.4.md)
 - **Windows 和 Mac 1.5.3** — 将本地离线模型（`Hy-MT3-1.8B`）与云端模型的截图翻译动画统一为整段平滑高斯模糊渐显管线，修复本地翻译后松开 `Alt` 的恢复过渡，并在保持冷启动瞬开响应的前提下恢复暗色遮罩、窗口吸附与顶部提示条的入场动画。[版本说明](docs/releases/v1.5.3.md)

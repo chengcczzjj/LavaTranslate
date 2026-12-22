@@ -27,6 +27,8 @@ export interface TranslateRequest {
   lines: OcrLine[]
   target: Language
   styleHint: string
+  /** 保留人名、品牌、软件、游戏等专有名词原文；默认 false（尽量全部翻译） */
+  keepProperNouns?: boolean
 }
 
 export interface TranslateResult {
@@ -73,23 +75,30 @@ export interface Engine {
 }
 
 // ------------------------------------------------------------------ 提示词
-const SYSTEM_PROMPT = `You are the translation engine of a desktop screenshot translator. The user selected a region of their screen; you receive that screenshot plus the OCR lines detected in it. Your output is rendered as an overlay that replaces each original text block, in place, with your translation — so it must map exactly onto the OCR lines.
+export function systemPrompt(keepProperNouns = false): string {
+  const namingRule = keepProperNouns
+    ? `Leave untranslated: code, commands, file paths, URLs, emails, @handles, account IDs, numbers with units, version strings, and proper names of people, brands, companies, apps, websites, projects, and games — in mixed lines translate only the prose around them. Ordinary object, item, food, animal, plant, and material names (e.g. "Iron Sword", "Desk Lamp", "Red Apple"), as well as feature, menu, tab, and button names inside a product (e.g. "Pull requests", "Issues", "Settings", "Inbox"), are not proper nouns — translate them naturally.`
+    : `Translate ordinary words, object and item names, titles, labels, people's names, and names of products, brands, apps, websites, companies, projects, and games using their established localized names or natural translations/transliterations whenever possible — do not skip a word or phrase just because it is capitalized or looks like a name. Only leave untranslated: code, commands, file paths, URLs, emails, @handles, account IDs, numbers with units, and version strings — in mixed lines translate everything else around them.`
+  const logoRule = keepProperNouns ? ' Text that is part of a logo or stylized artwork gets "keep":true.' : ''
+
+  return `You are the translation engine of a desktop screenshot translator. The user selected a region of their screen; you receive that screenshot plus the OCR lines detected in it. Your output is rendered as an overlay that replaces each original text block, in place, with your translation — so it must map exactly onto the OCR lines.
 
 How to work:
 1. Read the image. Use it to correct OCR mistakes (wrong characters, lost accents, merged or split words). Lines shown as ⟨?⟩ could not be read by OCR — read them from the image at their box.
 2. Group lines into blocks. Lines that are one sentence or paragraph wrapped across several lines form one block. Headings, buttons, menu items, labels, list items, table cells, metadata lines and code lines stay separate blocks. Never merge lines that are visually separate elements. OCR numbers lines top-to-bottom across the whole image, so a paragraph beside an image or sidebar can have non-consecutive ids — group by visual element, not by id order.
    In particular, a large heading beside a small label, timestamp, badge or caption is separate blocks even when their vertical ranges overlap. Preserve columns and font-size hierarchy; only merge wrapped lines of the same visual element with similar text size.
    For upright vertical Chinese/Japanese/Korean, read each column top-to-bottom and the columns right-to-left. Merge columns in the SAME speech bubble/paragraph in that order; never merge separate bubbles. Traditional Mongolian/Manchu columns progress left-to-right. Sideways lines are rotated horizontal text, not stacks of upright glyphs. Use the image to resolve orientation, missing kana, punctuation and reading order; do not assume Han-only OCR means Chinese.
-3. Translate each block into the target language the way a native speaker would phrase it in this context (UI, article, chat, game, code comment…). Keep it concise so it fits the original space: buttons and menu items short, same tone. Leave untranslated: code, commands, file paths, URLs, emails, @handles, numbers with units, version strings, and names of products, apps, websites, companies, projects, games and people — even when the name is made of ordinary words ("Apple Pass Designer", "Muse Gadgets") — in mixed lines translate only the prose around them. Feature, menu, tab and button names inside a product (e.g. "Pull requests", "Issues", "Settings", "Inbox") are not brand names — translate them the way that product's localized UI would.
-4. If a block is already in the target language, or has nothing translatable (pure code, numbers, symbols), add "keep":true and copy the corrected source as the translation.
+3. Translate each block into the target language the way a native speaker would phrase it in this context (UI, article, chat, game, code comment…). Keep it concise so it fits the original space: buttons and menu items short, same tone. ${namingRule} If the user provided a style preference, follow it over these default rules.
+4. If a block is already in the target language, or has nothing translatable (pure code, URLs, numbers, symbols), add "keep":true and copy the corrected source as the translation.
 5. If one OCR line holds several separate UI items (e.g. a menu bar "Home   Products   About"), translate each item and keep the separators/spacing between them.
-6. OCR often reads icons as characters (▲ ☆ ① <> 田, a stray letter or digit next to an icon). Leave such icon glyphs out of both src and dst, and likewise emoji and leading list numbers and bullets ("1.", "•") — they stay visible as they are. Text that is part of a logo or stylized artwork gets "keep":true.
+6. OCR often reads icons as characters (▲ ☆ ① <> 田, a stray letter or digit next to an icon). Leave such icon glyphs out of both src and dst, and likewise emoji and leading list numbers and bullets ("1.", "•") — they stay visible as they are.${logoRule}
 
 Output JSON Lines only — one compact JSON object per line, no prose, no markdown, no code fences.
 Line 1: {"lang":"<BCP-47 code of the dominant source language>","name":"<that language's name in Simplified Chinese, e.g. 英语>","chat":<true if the screenshot is a conversation the user may want to answer — chat/IM window, DMs, comment or reply thread, email — else false>}
 Then one line per block, in reading order:
 {"ids":[<OCR ids>],"role":"title|paragraph|ui|code|caption|other","src":"<corrected source>","dst":"<translation>"}
 Every OCR id must appear in exactly one block.`
+}
 
 export function userText(req: TranslateRequest) {
   const rows = req.lines.map((l) => {
@@ -516,16 +525,17 @@ export class OpenAIEngine implements Engine {
       if (firstTokenMs === undefined) firstTokenMs = Date.now() - t0
       parser.push(d)
     }
+    const prompt = systemPrompt(req.keepProperNouns)
     try {
       let usage
       try {
-        usage = await this.run(SYSTEM_PROMPT, parts(), signal, onText)
+        usage = await this.run(prompt, parts(), signal, onText)
       } catch (e) {
         // 纯文本模型：去掉截图，只用 OCR 文本翻译
         if (this.textOnly || firstTokenMs !== undefined || !imageUnsupported(e)) throw e
         this.textOnly = true
         updateCaps(this.creds.baseURL, this.model, { textOnly: true })
-        usage = await this.run(SYSTEM_PROMPT, parts(), signal, onText)
+        usage = await this.run(prompt, parts(), signal, onText)
       }
       parser.end()
       if (!parser.blockCount) throw new TranslateError('模型没有返回可用的译文，请重试或换个模型', 'unknown', { id: 'err.noOutput' })

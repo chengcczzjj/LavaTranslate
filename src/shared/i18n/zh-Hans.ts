@@ -156,6 +156,8 @@ const zhHans = {
   'tr.sideDesc': '原图旁边显示译文',
   'tr.reply': '回复助手',
   'tr.replyDesc': '用你的语言写回复，自动译成对方的语言。截到聊天、邮件时自动打开，也可以按 R 打开。',
+  'tr.keepProperNouns': '保留专有名词与人名原文',
+  'tr.keepProperNounsDesc': '开启后，人名、品牌、软件、网站、公司和游戏名保持原文；关闭时尽量全部翻译（普通物体名始终翻译）',
   'tr.hint': '翻译偏好',
   'tr.hintDesc': '附加到每次翻译，例如术语、语气、领域',
   'tr.hintPlaceholder': '例如：技能名保留英文；语气口语化；IT 术语用常见译法',

@@ -1661,7 +1661,7 @@ ipcMain.on('translate:start', async (e, msg: TranslateRequestMsg) => {
       : encodeForModel(crop, rect.w, rect.h)
     const promptLines = factor === 1 ? lines : lines.map((l) => ({ ...l, box: scaleRect(l.box, factor) }))
     const res = await eng.translate(
-      { image, lines: promptLines, target, styleHint: cur.styleHint },
+      { image, lines: promptLines, target, styleHint: cur.styleHint, keepProperNouns: cur.keepProperNouns },
       send,
       ctl.signal
     )

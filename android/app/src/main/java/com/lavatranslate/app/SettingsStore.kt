@@ -106,6 +106,7 @@ class SettingsStore(ctx: Context) {
             .put("replyAssist", true)
             .put("replyTone", "auto")
             .put("styleHint", "")
+            .put("keepProperNouns", false)
             // accessibility：无障碍模式（推荐，Android 11+），开一次一直有效、不常驻后台；projection：悬浮窗 + 系统截屏授权
             .put("captureMode", if (android.os.Build.VERSION.SDK_INT >= 30) "accessibility" else "projection")
             .put("bubbleEnabled", false)

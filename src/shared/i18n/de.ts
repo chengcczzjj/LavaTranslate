@@ -150,6 +150,8 @@ const de: Messages = {
   'tr.sideDesc': 'Übersetzung neben dem Original',
   'tr.reply': 'Antwort-Assistent',
   'tr.replyDesc': 'Schreib in deiner Sprache, er übersetzt in ihre. Öffnet sich bei Chats und E-Mails von selbst; mit R jederzeit.',
+  'tr.keepProperNouns': 'Eigennamen und Personennamen im Original belassen',
+  'tr.keepProperNounsDesc': 'Ist die Option an, bleiben Namen von Personen, Marken, Apps, Websites, Firmen und Spielen unübersetzt; ist sie aus, werden sie möglichst mitübersetzt (normale Gegenstände werden immer übersetzt).',
   'tr.hint': 'Vorlieben',
   'tr.hintDesc': 'Wird jeder Übersetzung mitgegeben: Begriffe, Tonfall, Fachgebiet',
   'tr.hintPlaceholder': 'z. B. Fertigkeitsnamen auf Englisch lassen; lockerer Ton; übliche IT-Begriffe',
