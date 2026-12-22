@@ -446,8 +446,16 @@ function layoutBlock(
   // ---- 对齐方式
   let align: Layout['align'] = 'left'
   if (groups.length === 1 && groups[0].length === 1) {
-    const { g, st } = groups[0][0]
-    align = st.center ? 'center' : st.right && !g.cutR ? 'right' : 'left'
+    const { s, g, st } = groups[0][0]
+    // 行尾紧跟 emoji/图标时会把 freeR 压到接近 0，容易把正文首行误判为右对齐；
+    // 若附近同栏有共享左边界且右边界不同的邻行，说明本行属于左对齐正文而非右对齐列。
+    const sharesLeftColumn = foreignBlockers.some(
+      (b) =>
+        Math.abs(b.y - s.y) <= Math.max(160, s.h * 8) &&
+        Math.abs(b.x - s.x) <= Math.max(4, s.h * 0.25) &&
+        Math.abs(b.x + b.w - (s.x + s.w)) > Math.max(8, s.h * 0.4)
+    )
+    align = st.center ? 'center' : st.right && !g.cutR && !sharesLeftColumn ? 'right' : 'left'
   } else if (groups.length > 1) {
     const lefts = groups.map((g) => g[0].s.x)
     const rights = groups.map((g) => g[g.length - 1].s.x + g[g.length - 1].s.w)

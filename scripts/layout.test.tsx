@@ -268,6 +268,13 @@ Object.assign(window, { runLayoutTests() {
   assert(english.pieces.filter((p) => p.text).every((p) => p.sideways === 'sideways-rl'), 'English must stay rotated even without bubble geometry')
   const ordinary = check({ name: 'ordinary horizontal English', lines: [line(1, '原来横排的文字', 20, 20, 250, 24)], blocks: [block('horizontal-en', [1], 'Ordinary horizontal text')], lang: 'en' }, 1)
   assert(ordinary[0].pieces.every((p) => !p.sideways && !p.vertical), 'horizontal source text must remain horizontal')
+  const trailingEmoji = check({
+    name: 'left-column line with trailing emoji keeps left alignment',
+    lines: [line(1, 'マダム・ヘルタ / The Herta', 97, 40, 275, 24), line(2, 'Honkai: Star Rail 崩壊：スターレイル', 97, 72, 374, 22)],
+    blocks: [block('herta', [1], '黑塔夫人 / 大黑塔', 'paragraph'), block('hsr', [2], '崩坏：星穹铁道 崩坏：星穹铁道', 'paragraph')],
+    colors: { 1: style({ right: true, freeL: 97, freeR: 3 }), 2: style({ freeL: 97, freeR: 160 }) }
+  }, 1)
+  assert(trailingEmoji.find((l) => l.key === 'herta')?.align === 'left', 'left-column line with trailing emoji must stay left-aligned')
 
   const container = document.createElement('div')
   document.body.style.cssText = 'margin:20px;background:#eef0f4;font:14px sans-serif;color:#252a35'

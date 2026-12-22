@@ -249,11 +249,17 @@ export function buildSinglePrompt(
 ): string {
   const useZh = involvesChinese(opts.srcCode, target.code)
   const notes: string[] = []
-  if (opts.keepProperNouns) {
+  if (opts.keepProperNouns === true) {
     notes.push(
       useZh
-        ? '人名、品牌、软件、网站、公司和游戏等专有名词保留原文，普通物体名和界面词正常翻译'
-        : 'Keep proper names of people, brands, companies, apps, websites, and games untranslated; translate ordinary object names and UI labels.'
+        ? '翻译文中所有非目标语言；人名、品牌、软件、网站、公司和游戏等专有名词保留原文，普通物体名和界面词正常翻译'
+        : 'Translate all non-target languages; keep proper names of people, brands, companies, apps, websites, and games untranslated, while translating ordinary object names and UI labels.'
+    )
+  } else if (opts.keepProperNouns === false) {
+    notes.push(
+      useZh
+        ? '若包含多种外语（如日英混排）、英文人名、作品/品牌名或 #标签，请全部译为目标语言，不要略过英文部分'
+        : 'Translate every non-target language in the text (including English names, titles, brands, both halves of bilingual names, and #hashtags); do not leave English segments untranslated.'
     )
   }
   if (opts.styleHint?.trim()) notes.push(opts.styleHint.trim())
@@ -292,11 +298,17 @@ export function buildBatchPrompt(
   const body = items.map((it) => `⟦${it.index}⟧ ${it.source.replace(/\r?\n/g, ' ')}`).join('\n')
   const useZh = involvesChinese(opts.srcCode, target.code)
   const notes: string[] = []
-  if (opts.keepProperNouns) {
+  if (opts.keepProperNouns === true) {
     notes.push(
       useZh
-        ? '人名、品牌、软件、网站、公司和游戏等专有名词保留原文，普通物体名和界面词正常翻译'
-        : 'keep proper names of people, brands, companies, apps, websites, and games untranslated; translate ordinary object names and UI labels'
+        ? '翻译文中所有非目标语言；人名、品牌、软件、网站、公司和游戏等专有名词保留原文，普通物体名和界面词正常翻译'
+        : 'translate all non-target languages; keep proper names of people, brands, companies, apps, websites, and games untranslated, while translating ordinary object names and UI labels'
+    )
+  } else if (opts.keepProperNouns === false) {
+    notes.push(
+      useZh
+        ? '若包含多种外语（如日英混排）、英文人名、作品/品牌名或 #标签，请全部译为目标语言，不要略过英文部分'
+        : 'translate every non-target language in each item (including English names, titles, brands, both halves of bilingual names, and #hashtags); do not leave English segments untranslated'
     )
   }
   if (opts.styleHint?.trim()) notes.push(opts.styleHint.trim())
@@ -591,7 +603,7 @@ export class LocalHyMtEngine implements Engine {
       const prompt = buildSinglePrompt(g.source, req.target, {
         srcCode: detectedBox.value?.code,
         styleHint: req.styleHint,
-        keepProperNouns: req.keepProperNouns
+        keepProperNouns: req.keepProperNouns ?? false
       })
       const res = await this.streamCompletion(prompt, this.estimateMaxTokens(g.source.length), sig, () => {
         markFirstToken()
@@ -639,7 +651,7 @@ export class LocalHyMtEngine implements Engine {
       const prompt = buildBatchPrompt(indexed, req.target, {
         srcCode: detectedBox.value?.code,
         styleHint: req.styleHint,
-        keepProperNouns: req.keepProperNouns
+        keepProperNouns: req.keepProperNouns ?? false
       })
       const batchChars = batch.reduce((s, it) => s + it.group.source.length, 0)
       const emitted = new Set<number>()
