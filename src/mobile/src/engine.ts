@@ -9,6 +9,7 @@ export interface MobileSettings {
   replyAssist: boolean
   replyTone: 'auto' | 'formal' | 'casual'
   styleHint: string
+  keepProperNouns: boolean
   /** projection：系统截屏授权（每次会话授权一次）；accessibility：无障碍免授权 */
   captureMode: 'projection' | 'accessibility'
   bubbleEnabled: boolean

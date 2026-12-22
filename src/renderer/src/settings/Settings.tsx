@@ -351,6 +351,9 @@ function TranslatePage({ s, update }: { s: S; update: (p: SettingsPatch) => void
       <Card title={t('tr.reply')} desc={t('tr.replyDesc')} icon={<MessageSquareReply size={18} />}>
         <Toggle on={s.replyAssist} onChange={(v) => update({ replyAssist: v })} />
       </Card>
+      <Card title={t('tr.keepProperNouns')} desc={t('tr.keepProperNounsDesc')}>
+        <Toggle on={s.keepProperNouns} onChange={(v) => update({ keepProperNouns: v })} />
+      </Card>
       <Card stack title={t('tr.hint')} desc={t('tr.hintDesc')}>
         <textarea
           className="input area"

@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Sparkles,
   Timer,
+  Type,
   X,
   Zap
 } from 'lucide-react'
@@ -737,6 +738,14 @@ function PrefsCard({ s, update }: { s: S; update: (p: Patch) => Promise<void> })
           <div className="s-small">模型判断是聊天、私信、评论时，底部出现「回复」按钮：用你的语言写，自动译成对方的语言，附回译确认意思</div>
         </div>
         <Switch on={s.replyAssist} onClick={() => void update({ replyAssist: !s.replyAssist })} />
+      </div>
+      <div className="s-toggle-row">
+        <Type size={16} />
+        <div>
+          <div className="s-toggle-title">保留专有名词与人名原文</div>
+          <div className="s-small">开启后，人名、品牌、软件、网站、公司和游戏名保持原文；关闭时尽量全部翻译（普通物体名始终翻译）</div>
+        </div>
+        <Switch on={!!s.keepProperNouns} onClick={() => void update({ keepProperNouns: !s.keepProperNouns })} />
       </div>
       <div className="s-field">
         <div className="s-field-head">

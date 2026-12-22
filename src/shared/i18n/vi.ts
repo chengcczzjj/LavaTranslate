@@ -150,6 +150,8 @@ const vi: Messages = {
   'tr.sideDesc': 'Bản dịch bên cạnh bản gốc',
   'tr.reply': 'Trợ lý trả lời',
   'tr.replyDesc': 'Viết bằng ngôn ngữ của bạn, tự dịch sang ngôn ngữ của người kia. Tự mở với chat và email; nhấn R để mở bất cứ lúc nào.',
+  'tr.keepProperNouns': 'Giữ nguyên tên riêng và tên người',
+  'tr.keepProperNounsDesc': 'Khi bật, tên người, thương hiệu, ứng dụng, trang web, công ty và trò chơi được giữ nguyên gốc; khi tắt, cố gắng dịch tất cả (tên đồ vật thông thường luôn được dịch).',
   'tr.hint': 'Tùy chọn dịch',
   'tr.hintDesc': 'Thêm vào mỗi lần dịch: thuật ngữ, giọng văn, lĩnh vực',
   'tr.hintPlaceholder': 'vd: giữ nguyên tên kỹ năng tiếng Anh; giọng thân mật; thuật ngữ IT thông dụng',

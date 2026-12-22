@@ -150,6 +150,8 @@ const fr: Messages = {
   'tr.sideDesc': 'Traduction à côté de l’original',
   'tr.reply': 'Assistant de réponse',
   'tr.replyDesc': 'Écrivez dans votre langue, il traduit dans la leur. S’ouvre tout seul pour les discussions et e-mails ; R pour l’ouvrir à tout moment.',
+  'tr.keepProperNouns': 'Conserver les noms propres et prénoms tels quels',
+  'tr.keepProperNounsDesc': 'Activé, les noms de personnes, marques, applications, sites, entreprises et jeux restent dans leur langue d’origine ; désactivé, ils sont aussi traduits (les noms d’objets courants sont toujours traduits).',
   'tr.hint': 'Préférences',
   'tr.hintDesc': 'Ajoutées à chaque traduction : termes, ton, domaine',
   'tr.hintPlaceholder': 'ex. Garder les noms de compétences en anglais ; ton familier ; termes informatiques usuels',

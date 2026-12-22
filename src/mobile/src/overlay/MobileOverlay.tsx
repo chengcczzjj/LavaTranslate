@@ -195,7 +195,7 @@ export function MobileOverlay() {
     const promptLines = factor === 1 ? lines : lines.map((l) => ({ ...l, box: { x: l.box.x * factor, y: l.box.y * factor, w: l.box.w * factor, h: l.box.h * factor } }))
     try {
       const res = await eng.translate(
-        { image, lines: promptLines, target: tgt, styleHint: st.styleHint },
+        { image, lines: promptLines, target: tgt, styleHint: st.styleHint, keepProperNouns: st.keepProperNouns },
         (ev) => {
           if (id !== reqId.current) return
           if (ev.type === 'lang') setLang({ code: ev.code, name: ev.name, chat: ev.chat })

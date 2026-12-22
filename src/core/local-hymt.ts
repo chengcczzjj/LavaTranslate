@@ -76,10 +76,11 @@ function baseCode(code: string): string {
 const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
 const HAS_TRANSLATABLE_LETTER = /[\p{L}]/u
 const URL_OR_EMAIL_OR_PATH =
-  /^(?:https?:\/\/\S+|www\.\S+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|[A-Za-z]:\\[^\s]+|\/(?:usr|etc|var|opt|home|Users|Applications)\/[^\s]+)$/i
-const CODE_OR_VERSION = /^(?:v?\d+(?:\.\d+){1,4}(?:-[0-9A-Za-z.-]+)?|0x[0-9a-f]+|#[0-9a-f]{3,8}|[A-Z0-9_]{2,}(?:\/[A-Z0-9_]+)+)$/i
+  /^(?:https?:\/\/\S+|www\.\S+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|@[A-Za-z0-9._-]+|[A-Za-z]:\\[^\s]+|\/(?:usr|etc|var|opt|home|Users|Applications)\/[^\s]+)$/i
+const CODE_OR_VERSION =
+  /^(?:[vV]?\d+(?:\.\d+){1,4}(?:-[0-9A-Za-z.-]+)?|0[xX][0-9a-fA-F]+|#[0-9a-fA-F]{3,8}|(?=[A-Z0-9_/]*[\d_])[A-Z0-9_]{2,}(?:\/[A-Z0-9_]+)+)$/
 
-/** 判断单行是否无需送入大模型（纯数字、金额、时间戳、URL、邮箱、纯符号等） */
+/** 判断单行是否无需送入大模型（纯数字、金额、时间戳、URL、邮箱、@账号、纯符号等） */
 export function shouldKeepText(raw: string): boolean {
   const t = raw.trim()
   if (!t) return true
@@ -244,10 +245,17 @@ function enTargetLabel(target: Language): string {
 export function buildSinglePrompt(
   source: string,
   target: Language,
-  opts: { srcCode?: string | null; styleHint?: string; context?: string; tone?: 'auto' | 'formal' | 'casual' } = {}
+  opts: { srcCode?: string | null; styleHint?: string; keepProperNouns?: boolean; context?: string; tone?: 'auto' | 'formal' | 'casual' } = {}
 ): string {
   const useZh = involvesChinese(opts.srcCode, target.code)
   const notes: string[] = []
+  if (opts.keepProperNouns) {
+    notes.push(
+      useZh
+        ? '人名、品牌、软件、网站、公司和游戏等专有名词保留原文，普通物体名和界面词正常翻译'
+        : 'Keep proper names of people, brands, companies, apps, websites, and games untranslated; translate ordinary object names and UI labels.'
+    )
+  }
   if (opts.styleHint?.trim()) notes.push(opts.styleHint.trim())
   if (opts.tone === 'formal') notes.push(useZh ? '语气正式、礼貌' : 'Use a polite and formal register.')
   else if (opts.tone === 'casual') notes.push(useZh ? '语气自然、口语化' : 'Use a natural, casual register.')
@@ -279,16 +287,24 @@ export function buildSinglePrompt(
 export function buildBatchPrompt(
   items: { index: number; source: string }[],
   target: Language,
-  opts: { srcCode?: string | null; styleHint?: string } = {}
+  opts: { srcCode?: string | null; styleHint?: string; keepProperNouns?: boolean } = {}
 ): string {
   const body = items.map((it) => `⟦${it.index}⟧ ${it.source.replace(/\r?\n/g, ' ')}`).join('\n')
   const useZh = involvesChinese(opts.srcCode, target.code)
-  const hint = opts.styleHint?.trim()
+  const notes: string[] = []
+  if (opts.keepProperNouns) {
+    notes.push(
+      useZh
+        ? '人名、品牌、软件、网站、公司和游戏等专有名词保留原文，普通物体名和界面词正常翻译'
+        : 'keep proper names of people, brands, companies, apps, websites, and games untranslated; translate ordinary object names and UI labels'
+    )
+  }
+  if (opts.styleHint?.trim()) notes.push(opts.styleHint.trim())
   if (useZh) {
-    const extra = hint ? `（要求：${hint}）` : ''
+    const extra = notes.length ? `（要求：${notes.join('；')}）` : ''
     return `将以下每条带 ⟦序号⟧ 的文本分别翻译为${zhTargetLabel(target)}${extra}。严格保留每条开头的 ⟦序号⟧，按原顺序每行输出一条译文，不要合并条目，不要输出任何额外解释：\n\n${body}`
   }
-  const extra = hint ? ` (${hint})` : ''
+  const extra = notes.length ? ` (${notes.join('; ')})` : ''
   return `Translate each numbered ⟦N⟧ item below into ${enTargetLabel(target)}${extra}. Keep every leading ⟦N⟧ tag unchanged on its own line in the exact same order, without merging items or adding explanations:\n\n${body}`
 }
 
@@ -574,7 +590,8 @@ export class LocalHyMtEngine implements Engine {
       const { group: g } = item
       const prompt = buildSinglePrompt(g.source, req.target, {
         srcCode: detectedBox.value?.code,
-        styleHint: req.styleHint
+        styleHint: req.styleHint,
+        keepProperNouns: req.keepProperNouns
       })
       const res = await this.streamCompletion(prompt, this.estimateMaxTokens(g.source.length), sig, () => {
         markFirstToken()
@@ -621,7 +638,8 @@ export class LocalHyMtEngine implements Engine {
       const indexed = batch.map((it, idx) => ({ index: idx + 1, source: it.group.source, group: it.group, key: it.key }))
       const prompt = buildBatchPrompt(indexed, req.target, {
         srcCode: detectedBox.value?.code,
-        styleHint: req.styleHint
+        styleHint: req.styleHint,
+        keepProperNouns: req.keepProperNouns
       })
       const batchChars = batch.reduce((s, it) => s + it.group.source.length, 0)
       const emitted = new Set<number>()

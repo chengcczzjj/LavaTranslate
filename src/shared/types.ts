@@ -110,6 +110,8 @@ export interface Settings {
   displayMode: 'overlay' | 'side'
   /** 翻译风格补充说明 */
   styleHint: string
+  /** 保留人名、品牌、软件、游戏等专有名词原文（关闭时尽量全部翻译） */
+  keepProperNouns: boolean
   firstRunDone: boolean
   /** 本机安装的标识（ChatGPT 登录要求每台设备一个固定的 ext_agent_host_id） */
   installId: string
@@ -138,6 +140,7 @@ export const DEFAULT_SETTINGS: Settings = {
   offlineSurveyId: '',
   displayMode: 'overlay',
   styleHint: '',
+  keepProperNouns: false,
   firstRunDone: false,
   installId: '',
   uiLang: 'auto'

@@ -150,6 +150,8 @@ const en: Messages = {
   'tr.sideDesc': 'Translation next to the original',
   'tr.reply': 'Reply assistant',
   'tr.replyDesc': "Write in your language and get it in theirs. Opens by itself for chats and emails; press R to open it anytime.",
+  'tr.keepProperNouns': 'Keep proper nouns and names untranslated',
+  'tr.keepProperNounsDesc': 'When on, names of people, brands, apps, websites, companies, and games stay as-is; when off, translate them too (ordinary object names are always translated).',
   'tr.hint': 'Preferences',
   'tr.hintDesc': 'Added to every translation: terms, tone, subject',
   'tr.hintPlaceholder': 'e.g. Keep skill names in English; casual tone; standard IT terms',

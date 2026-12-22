@@ -150,6 +150,8 @@ const ko: Messages = {
   'tr.sideDesc': '원문 옆에 번역 표시',
   'tr.reply': '답장 도우미',
   'tr.replyDesc': '내 언어로 쓰면 상대방 언어로 번역합니다. 채팅·메일에서는 자동으로 열리고, R 키로 언제든 열 수 있습니다.',
+  'tr.keepProperNouns': '고유명사 및 인명 원문 유지',
+  'tr.keepProperNounsDesc': '켜면 인명·브랜드·앱·웹사이트·회사·게임 이름을 원문 그대로 유지합니다. 끄면 가능한 한 모두 번역합니다(일반 사물 이름은 항상 번역).',
   'tr.hint': '번역 선호',
   'tr.hintDesc': '용어, 어조, 분야 등을 매번 번역에 추가합니다',
   'tr.hintPlaceholder': '예: 스킬 이름은 영어 그대로; 편한 말투; IT 용어는 흔히 쓰는 번역으로',
