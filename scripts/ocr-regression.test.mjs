@@ -7,11 +7,12 @@ import { transformSync } from 'esbuild'
 import { unfoldVertical } from '../src/main/ocr-vertical.ts'
 
 const require = createRequire(import.meta.url)
-function harness(platform) {
+function harness(platform, { dmlFails = false } = {}) {
   const calls = { create: [], det: [], rec: [], released: 0 }
   class Tensor { constructor(type, data, dims) { Object.assign(this, { type, data, dims }) } }
   const ort = { Tensor, InferenceSession: { create: async (file, options) => {
     calls.create.push(options)
+    if (dmlFails && options.executionProviders[0] === 'dml') throw new Error('DirectML unavailable')
     const det = file.endsWith('det.onnx')
     return {
       outputNames: det ? ['prob'] : ['best_idx'],
@@ -61,6 +62,23 @@ test('Windows GPU path retains high resolution and GPU warm-up', async () => {
   const width = 2000, height = 500
   await ocr.recognize({ data: new Uint8Array(width * height * 4).fill(255), width, height })
   assert(calls.det.at(-1)[3] >= width)
+})
+
+test('Mac CPU sessions do not keep the ONNX memory arena between captures', async () => {
+  const { ocr, calls } = harness('darwin')
+  await ocr.init()
+  assert.equal(calls.create.length, 2)
+  assert(calls.create.every((c) => c.enableCpuMemArena === false))
+})
+
+test('Windows without DirectML falls back to CPU and keeps the arena for speed', async () => {
+  const { ocr, calls } = harness('win32', { dmlFails: true })
+  await ocr.recognize({ data: new Uint8Array(480 * 160 * 4).fill(255), width: 480, height: 160 })
+  assert.equal(ocr.provider, 'cpu')
+  const cpu = calls.create.filter((c) => c.executionProviders[0] === 'cpu')
+  assert.equal(cpu.length, 2)
+  assert(cpu.every((c) => c.enableCpuMemArena === true))
+  assert.equal(calls.det.length, 1, 'CPU fallback must not run synthetic warm-up passes')
 })
 
 test('upright columns preserve glyph orientation and top-to-bottom order', () => {

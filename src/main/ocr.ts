@@ -123,7 +123,10 @@ export class PaddleOcr {
             ...(ep === 'cpu'
               ? {
                   intraOpNumThreads: 4,
-                  extra: { session: { intra_op: { allow_spinning: '0' }, memory: { enable_memory_arena_shrinkage: 'cpu:0' } } }
+                  // 内存池会按最大输入尺寸一直占着（真实截图约 1 GB），直到闲置释放。Mac 实测关掉只多约 2% 指令数；
+                  // Windows 的 CPU 后备路径未实测（安卓上关掉会慢约 1.7 倍，而识别期间主进程是同步等待的），保持开启。
+                  enableCpuMemArena: process.platform !== 'darwin',
+                  extra: { session: { intra_op: { allow_spinning: '0' } } }
                 }
               : {})
           }

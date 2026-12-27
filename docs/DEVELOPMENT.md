@@ -108,6 +108,7 @@ Mac 1.4.9 起启用检查与 ZIP 自动下载。默认 ad-hoc 构建的 `autoIns
 
 - `openai`、`electron-updater`、`koffi`、`node-screenshots`、`eld/small` 与 `opencc-js` 均按需懒加载，不阻塞主进程启动与首次快捷键弹窗；
 - 隐藏遮罩不常驻整屏 RGBA 像素缓冲（仅按住空格穿透前保留选区小图），OCR 会话与本地 `llama-server` 分别在闲置后自动卸载释放内存/显存；
+- Mac 的 OCR 关闭 ORT 内存池（`enableCpuMemArena: false`）：5 张真实截图连续识别后，进程占用由约 1170 MB 降到约 140 MB，识别结果一致，每次识别多约 2% 指令数（M2 实测）；Windows 的 CPU 后备路径未实测，仍开启；
 - 模型能力缓存持久化减少重复探测请求。
 
 **排版还原**（`src/renderer/src/lib/colors.ts`、`fit.ts`、`layout.ts`、`components/TranslationLayer.tsx`）
