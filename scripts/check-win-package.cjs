@@ -6,10 +6,16 @@ const { createRequire } = require('node:module')
 const { join, resolve, toNamespacedPath } = require('node:path')
 const { Worker } = require('node:worker_threads')
 
-/** The app only runs OCR on this packaged thread; loading it in the main thread proves nothing about it. */
+/** The app only runs OCR on this packaged thread; run in a clean process where the main thread never loaded ORT. */
 async function probeOcrWorker(root) {
+  assert.equal(
+    Object.keys(require.cache).some((file) => /onnxruntime/i.test(file)),
+    false,
+    'probeOcrWorker must run before onnxruntime-node is loaded on the main thread'
+  )
+  const state = new Int32Array(new SharedArrayBuffer(8))
   const worker = new Worker(join(root, 'resources/app.asar/out/main/ocr-worker.js'), {
-    workerData: { modelDir: join(root, 'resources/models'), state: new Int32Array(new SharedArrayBuffer(8)) }
+    workerData: { modelDir: join(root, 'resources/models'), state }
   })
   const [width, height] = [320, 120]
   const reply = await new Promise((done, fail) => {
@@ -20,6 +26,8 @@ async function probeOcrWorker(root) {
   })
   assert.equal(reply.error, undefined, `OCR worker failed: ${reply.error}`)
   assert.ok(Array.isArray(reply.lines))
+  Atomics.store(state, 0, 1)
+  Atomics.wait(state, 1, 1, 10_000)
   worker.unref() // leave it loaded: quitting the app must be clean too
   console.log(`[package] OCR worker thread OK (${reply.provider})`)
 }
@@ -52,7 +60,6 @@ async function probe(root) {
       console.log(`[package] ${name}: CPU inference OK`)
     } finally { await session.release() }
   }
-  await probeOcrWorker(root)
   const llamaExe = join(root, 'resources/llama/llama-server.exe')
   const llamaRes = spawnSync(llamaExe, ['--version'], { cwd: join(root, 'resources/llama'), encoding: 'utf8', timeout: 15_000, windowsHide: true })
   assert.equal(llamaRes.status, 0, `llama-server.exe --version failed: ${llamaRes.stderr || llamaRes.error}`)
@@ -60,17 +67,22 @@ async function probe(root) {
   console.log('[package] Native modules and app-local VC++ runtime OK')
 }
 
-module.exports = { probe, probeOcrWorker }
-if (require.main === module) {
-  assert.equal(process.platform, 'win32', 'This check requires Windows.')
-  const root = resolve(process.argv[2] ?? 'dist/win-unpacked')
-  require('./windows-runtime.cjs').verifyRuntime(root)
-  const code = `require(${JSON.stringify(__filename)}).probe(${JSON.stringify(root)}).catch(e => { console.error(e); process.exitCode = 1 })`
+function runAsNode(root, fn) {
+  const code = `require(${JSON.stringify(__filename)}).${fn}(${JSON.stringify(root)}).catch(e => { console.error(e); process.exitCode = 1 })`
   const result = spawnSync(join(root, 'LavaTranslate.exe'), ['-e', code], {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', timeout: 60_000, windowsHide: true
   })
   if (result.stdout) process.stdout.write(result.stdout)
   if (result.stderr) process.stderr.write(result.stderr)
   if (result.error) console.error(result.error)
-  process.exitCode = result.status ?? 1
+  return result.status ?? 1
+}
+
+module.exports = { probe, probeOcrWorker }
+if (require.main === module) {
+  assert.equal(process.platform, 'win32', 'This check requires Windows.')
+  const root = resolve(process.argv[2] ?? 'dist/win-unpacked')
+  require('./windows-runtime.cjs').verifyRuntime(root)
+  const status = runAsNode(root, 'probe') || runAsNode(root, 'probeOcrWorker')
+  process.exitCode = status
 }

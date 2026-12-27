@@ -25,6 +25,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.Callable
+import java.util.concurrent.CancellationException
 import java.util.concurrent.Future
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -175,6 +176,7 @@ class LiveHost(
     private fun reset(to: State) {
         gen++
         state = to
+        shifted = false
         main.removeCallbacks(settle)
         main.removeCallbacks(unfollow)
         main.removeCallbacks(confirmShift)
@@ -559,6 +561,7 @@ class LiveHost(
                         if (r.optInt("frame") != a.optInt("frame")) return@Thread reply.err("stale")
                         reply.ok(JSONObject(r.toString()).put("image", image.get()))
                     } catch (e: Exception) {
+                        if (e is CancellationException || e.cause is CancellationException) return@Thread reply.err("stale")
                         reply.err("文字识别失败：${e.cause?.message ?: e.message}")
                     }
                 }.start()

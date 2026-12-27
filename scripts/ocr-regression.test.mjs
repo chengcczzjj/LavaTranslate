@@ -228,3 +228,99 @@ test('quitting waits for the running native call and starts no new one', async (
   assert.equal(await op, 'ok')
   assert.equal(Atomics.load(state, 1), 0)
 })
+
+test('idle release() and concurrent init() serialize native calls, and partial DML create cleans up det', async () => {
+  const events = []
+  let inNative = 0
+  let overlapNative = 0
+  let finishRelease
+  let failDmlRec = false
+  let released = 0
+  class Tensor { constructor(type, data, dims) { Object.assign(this, { type, data, dims }) } }
+  const ort = {
+    Tensor,
+    InferenceSession: {
+      create: async (file, options) => {
+        const name = file.endsWith('det.onnx') ? 'det' : 'rec'
+        const ep = options.executionProviders[0]
+        events.push(`create:${ep}:${name}`)
+        if (failDmlRec && ep === 'dml' && name === 'rec') throw new Error('DirectML rec failed')
+        return {
+          outputNames: name === 'det' ? ['prob'] : ['best_idx'],
+          release: async () => {
+            released++
+            events.push(`release:${ep}:${name}`)
+            if (finishRelease) {
+              const wait = finishRelease
+              finishRelease = null
+              await wait
+            }
+          },
+          run: async ({ x }) => name === 'det'
+            ? { prob: { data: new Float32Array(x.dims[2] * x.dims[3]) } }
+            : { best_idx: { dims: [x.dims[0], 1], data: new BigInt64Array(x.dims[0]) }, best_prob: { data: new Float32Array(x.dims[0]) } }
+        }
+      }
+    }
+  }
+  const { code } = transformSync(readFileSync(new URL('../src/main/ocr.ts', import.meta.url), 'utf8'), { loader: 'ts', format: 'cjs' })
+  const module = { exports: {} }
+  runInNewContext(code, { module, exports: module.exports, process: { platform: 'win32' }, performance,
+    require: (id) => id === 'onnxruntime-node' ? ort : id === 'node:fs' ? { readFileSync: () => '中\n文\n' } : id === './ocr-vertical' ? { unfoldVertical } : require(id)
+  })
+  const guard = async (op) => {
+    if (inNative++) overlapNative++
+    try { return await op() } finally { inNative-- }
+  }
+
+  // 1. Concurrent release() + init() must not overlap native calls
+  const ocr = new module.exports.PaddleOcr('models', guard)
+  await ocr.recognize(blank(320, 120))
+  let unblockRelease
+  finishRelease = new Promise((resolve) => { unblockRelease = resolve })
+  const rel = ocr.release()
+  const reinit = ocr.init()
+  await new Promise(setImmediate)
+  assert.equal(events.filter((e) => e.startsWith('create:')).length, 2, 'init() must wait for in-flight release() before creating sessions')
+  unblockRelease()
+  await Promise.all([rel, reinit])
+  assert.equal(overlapNative, 0, 'native release() and init() must never overlap')
+  assert.equal(events.filter((e) => e.startsWith('create:')).length, 4)
+
+  // 2. If rec.onnx fails on DirectML after det.onnx succeeded, det must be released before CPU fallback
+  events.length = 0
+  released = 0
+  failDmlRec = true
+  const fallbackOcr = new module.exports.PaddleOcr('models', guard)
+  await fallbackOcr.recognize(blank(320, 120))
+  assert.equal(fallbackOcr.provider, 'cpu')
+  assert.equal(released, 1, 'partial DirectML det session must be released on rec failure')
+  assert.deepEqual(events, ['create:dml:det', 'create:dml:rec', 'release:dml:det', 'create:cpu:det', 'create:cpu:rec'])
+
+  // 3. Quitting right after det.onnx loads must park before creating rec.onnx
+  const state = new Int32Array(new SharedArrayBuffer(8))
+  const workerCode = transformSync(readFileSync(new URL('../src/main/ocr-worker.ts', import.meta.url), 'utf8'), { loader: 'ts', format: 'cjs' }).code
+  let workerGuard
+  runInNewContext(workerCode, { module: { exports: {} }, exports: {}, Atomics, Promise,
+    require: (id) => id === 'node:worker_threads' ? { parentPort: new EventEmitter(), workerData: { modelDir: 'models', state } }
+      : id === './ocr' ? { PaddleOcr: class { constructor(_dir, g) { workerGuard = g } } } : { OCR_STATE: { stop: 0, busy: 1 } }
+  })
+  events.length = 0
+  failDmlRec = false
+  const stoppingOcr = new module.exports.PaddleOcr('models', async (op) => {
+    const out = await workerGuard(op)
+    if (events.includes('create:dml:det')) Atomics.store(state, 0, 1)
+    return out
+  })
+  void stoppingOcr.init()
+  await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual(events, ['create:dml:det'], 'quitting after det loads must not start creating rec')
+  assert.equal(Atomics.load(state, 1), 0)
+})
+
+test('check-win-package isolates probeOcrWorker in a process without main-thread onnxruntime-node', () => {
+  const pkg = readFileSync(new URL('../scripts/check-win-package.cjs', import.meta.url), 'utf8')
+  assert.match(pkg, /runAsNode\(root,\s*'probe'\)\s*\|\|\s*runAsNode\(root,\s*'probeOcrWorker'\)/)
+  assert.match(pkg, /require\.cache[\s\S]*onnxruntime/)
+})
+

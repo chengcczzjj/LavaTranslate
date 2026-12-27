@@ -62,7 +62,7 @@ export function MobileSettings() {
     <div className="s-wrap" style={{ paddingTop: insets.top + 14, paddingBottom: Math.max(insets.bottom, insets.ime) + 24 }}>
       <motion.div key={page} className="s-page" initial={moved.current ? { opacity: 0, x: page === 'home' ? -18 : 18 } : false} animate={{ opacity: 1, x: 0, transitionEnd: { transform: 'none' } }} transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}>
         {page === 'home' && <Home s={s} st={st} upd={upd} go={go} openLangs={() => setSheet(true)} />}
-        {page === 'service' && <ServicePage s={s} update={update} sheet={sheet} setSheet={setSheet} bottom={insets.bottom} onBack={() => go('home')} />}
+        {page === 'service' && <ServicePage s={s} update={update} sheet={sheet} setSheet={setSheet} insets={insets} onBack={() => go('home')} />}
         {page === 'more' && <MorePage s={s} st={st} u={upd} update={update} onBack={() => go('home')} />}
       </motion.div>
       <AnimatePresence>

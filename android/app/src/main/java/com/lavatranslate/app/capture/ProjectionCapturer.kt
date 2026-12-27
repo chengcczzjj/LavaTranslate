@@ -76,6 +76,11 @@ class ProjectionCapturer(private val ctx: Context, private val onStopped: () -> 
             throw e
         }
         handler.post {
+            if (projection !== mp) {
+                vd?.release()
+                r.close()
+                return@post
+            }
             reader = r
             display = vd
         }

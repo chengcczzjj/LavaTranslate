@@ -55,6 +55,7 @@ export class PaddleOcr {
   private rec!: ortTypes.InferenceSession
   private dict: string[] = []
   private ready: Promise<void> | null = null
+  private releasing: Promise<void> | null = null
   private initialized = false
   private activeCount = 0
   private idleTimer: ReturnType<typeof setTimeout> | null = null
@@ -102,6 +103,7 @@ export class PaddleOcr {
   async release(): Promise<void> {
     this.clearIdleTimer()
     if (this.activeCount > 0) return
+    if (this.releasing) return this.releasing
     this.detBuf = null
     this.seenBuf = null
     this.stackBuf = null
@@ -111,13 +113,21 @@ export class PaddleOcr {
     this.ready = null
     const det = this.det as Partial<ortTypes.InferenceSession> | undefined
     const rec = this.rec as Partial<ortTypes.InferenceSession> | undefined
-    await this.native(() => Promise.allSettled([det?.release?.(), rec?.release?.()]))
+    const job = this.native(() => Promise.allSettled([det?.release?.(), rec?.release?.()]))
+      .then(() => {})
+      .finally(() => {
+        if (this.releasing === job) this.releasing = null
+      })
+    this.releasing = job
+    await job
   }
 
   init(): Promise<void> {
     this.clearIdleTimer()
     if (!this.ready) {
       this.ready = (async () => {
+        // 等上一次闲置释放结束再加载，避免原生释放与新建并发导致 S.busy 被提前清零
+        if (this.releasing) await this.releasing
         const ort = await this.native(async () => getOrt())
         // Windows 优先 DirectML（GPU）；macOS 用 ONNX Runtime CPU 后端。
         const create = async (ep: 'dml' | 'cpu') => {
@@ -137,12 +147,14 @@ export class PaddleOcr {
                 }
               : {})
           }
-          return this.native(() =>
-            Promise.all([
-              ort.InferenceSession.create(join(this.modelDir, 'det.onnx'), opts),
-              ort.InferenceSession.create(join(this.modelDir, 'rec.onnx'), opts)
-            ])
-          )
+          const det = await this.native(() => ort.InferenceSession.create(join(this.modelDir, 'det.onnx'), opts))
+          try {
+            const rec = await this.native(() => ort.InferenceSession.create(join(this.modelDir, 'rec.onnx'), opts))
+            return [det, rec] as const
+          } catch (err) {
+            await this.native(() => Promise.allSettled([det.release?.()]))
+            throw err
+          }
         }
         if (process.platform === 'win32') {
           try {

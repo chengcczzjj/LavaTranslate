@@ -20,7 +20,7 @@ const NON_CHAT = /(embed|tts|whisper|dall-?e|imagen|image-gen|-image|audio|realt
 // 先选服务商，再填它的 Key：官方渠道只填 Key（接口地址固定），自定义才填接口地址。
 // 保存时直接存到所选服务商（不再挨家试探，国内网络下试探 OpenAI 会卡很久）；
 // Key 的格式明显属于另一家（AIza → Gemini、sk-ant- → Claude…）时自动切过去。保存后拉一次模型列表验证 Key，并选好推荐模型
-export function ServicePage({ s, update, sheet, setSheet, bottom, onBack }: { s: S; update: Update; sheet: boolean; setSheet: (open: boolean) => void; bottom: number; onBack: () => void }) {
+export function ServicePage({ s, update, sheet, setSheet, insets, onBack }: { s: S; update: Update; sheet: boolean; setSheet: (open: boolean) => void; insets: { top: number; bottom: number; ime: number }; onBack: () => void }) {
   const info = providerInfo(s.provider)
   return (
     <>
@@ -49,7 +49,7 @@ export function ServicePage({ s, update, sheet, setSheet, bottom, onBack }: { s:
           <Check size={16} strokeWidth={3} /> 设置好了，返回
         </button>
       )}
-      <AnimatePresence>{sheet && <ModelSheet s={s} update={update} onClose={() => setSheet(false)} bottom={bottom} />}</AnimatePresence>
+      <AnimatePresence>{sheet && <ModelSheet s={s} update={update} onClose={() => setSheet(false)} insets={insets} />}</AnimatePresence>
     </>
   )
 }
@@ -101,19 +101,23 @@ function ProviderSetup({ s, update, openModels }: { s: S; update: Update; openMo
     if (custom && !url.trim()) return setVerify({ state: 'err', text: '请先填写接口地址' })
     if (!k && !urlChanged) return
     setBusy(true)
+    // 格式能确定是别家的 Key：自动切换过去
+    const byFormat = k && !custom ? providerByKeyFormat(k) : null
+    const id = byFormat && byFormat !== info.id ? byFormat : info.id
+    const note = id !== info.id ? `这是 ${providerInfo(id).name} 的 Key，已切换过去。` : ''
+    const switched = id !== info.id
+    // 切到别家时本组件会在 update 后立刻重建，先记下 pendingCheck，避免新组件挂载时漏掉验证
+    if (switched) pendingCheck = { id, note }
     try {
-      // 格式能确定是别家的 Key：自动切换过去
-      const byFormat = k && !custom ? providerByKeyFormat(k) : null
-      const id = byFormat && byFormat !== info.id ? byFormat : info.id
-      const note = id !== info.id ? `这是 ${providerInfo(id).name} 的 Key，已切换过去。` : ''
       const baseUrl = url.trim().replace(/^https?:\/\//i, (m) => m.toLowerCase())
       if (custom && baseUrl !== url) setUrl(baseUrl)
       await update({ provider: id, providers: { [id]: { ...(k ? { key: k } : {}), ...(custom ? { baseUrl } : {}) } } })
       setKey('')
       if (!k && !conf?.key) setVerify({ state: 'ok', text: '接口地址已保存，再填上 API Key' })
-      else if (id === info.id) await check(id, note)
-      // 切到别家时本组件会重建，由新服务商那边自己验证
-      else pendingCheck = { id, note }
+      else if (!switched) await check(id, note)
+    } catch (e) {
+      if (switched && pendingCheck?.id === id) pendingCheck = null
+      throw e
     } finally {
       setBusy(false)
     }
@@ -306,7 +310,7 @@ function explain(e: unknown, needsProxy: boolean) {
   return `验证失败：${msg}`
 }
 
-function ModelSheet({ s, update, onClose, bottom }: { s: S; update: Update; onClose: () => void; bottom: number }) {
+function ModelSheet({ s, update, onClose, insets }: { s: S; update: Update; onClose: () => void; insets: { top: number; bottom: number; ime: number } }) {
   const info = providerInfo(s.provider)
   const [state, setState] = useState<{ load: boolean; list: ModelPrice[]; err?: string }>({ load: true, list: [] })
   const [q, setQ] = useState('')
@@ -336,7 +340,7 @@ function ModelSheet({ s, update, onClose, bottom }: { s: S; update: Update; onCl
   const current = s.providers[info.id]?.model
 
   return (
-    <Sheet bottom={bottom} onClose={onClose}>
+    <Sheet bottom={insets.bottom} ime={insets.ime} top={insets.top} onClose={onClose}>
       <div className="s-sheet-head">
         <span>选择模型 · {info.name}</span>
         <button className="s-icon-btn" onClick={() => void load()} disabled={state.load}>

@@ -1,6 +1,7 @@
 package com.lavatranslate.app
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -101,6 +102,8 @@ class SettingsActivity : Activity() {
         super.onDestroy()
     }
 
+    // Android 13 起走上面的 onBackInvokedDispatcher，这里只保留给 Android 10-12 兜底
+    @SuppressLint("GestureBackNavigation")
     @Deprecated("onBackPressed")
     override fun onBackPressed() {
         bridge.emit("back")

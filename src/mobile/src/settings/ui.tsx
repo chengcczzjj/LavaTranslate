@@ -68,13 +68,17 @@ export function PageHead({ title, onBack }: { title: string; onBack: () => void 
 }
 
 /** 从底部升起的面板 */
-export function Sheet({ bottom, onClose, children }: { bottom: number; onClose: () => void; children: React.ReactNode }) {
+export function Sheet({ bottom, ime = 0, top = 0, onClose, children }: { bottom: number; ime?: number; top?: number; onClose: () => void; children: React.ReactNode }) {
   return (
     <>
       <motion.div className="s-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
       <motion.div
         className="s-sheet"
-        style={{ paddingBottom: bottom + 12 }}
+        style={{
+          bottom: ime,
+          paddingBottom: (ime > 0 ? 0 : bottom) + 12,
+          ...(ime > 0 ? { maxHeight: `calc(100vh - ${ime + top + 12}px)` } : {})
+        }}
         initial={{ y: '100%' }}
         animate={{ y: 0 }}
         exit={{ y: '100%', transition: { duration: 0.2 } }}

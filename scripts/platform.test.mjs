@@ -133,6 +133,25 @@ test('Android has a single way to start: screen-recording consent, no accessibil
   assert.match(manifest, /android:foregroundServiceType="mediaProjection\|specialUse"/)
 })
 
+test('Android LiveHost resets shift state cleanly and handles canceled OCR and early projection stop', () => {
+  const liveHost = readFileSync(new URL('../android/app/src/main/java/com/lavatranslate/app/LiveHost.kt', import.meta.url), 'utf8')
+  const resetBody = liveHost.match(/private fun reset\(to: State\)\s*\{([\s\S]*?)\n    \}/)?.[1] ?? ''
+  assert.match(resetBody, /\bshifted\s*=\s*false\b/, 'LiveHost.reset() must clear shifted so subsequent page changes still trigger redo')
+  assert.match(liveHost, /CancellationException[\s\S]*reply\.err\("stale"\)/, 'canceled OCR future must return stale instead of an error message')
+
+  const capturer = readFileSync(new URL('../android/app/src/main/java/com/lavatranslate/app/capture/ProjectionCapturer.kt', import.meta.url), 'utf8')
+  assert.match(capturer, /if\s*\(projection !== mp\)\s*\{\s*vd\?\.release\(\)\s*r\.close\(\)\s*return@post\s*\}/)
+
+  const servicePage = readFileSync(new URL('../src/mobile/src/settings/ServicePage.tsx', import.meta.url), 'utf8')
+  const saveBody = servicePage.match(/const save = async \(\) => \{([\s\S]*?)\n  \}/)?.[1] ?? ''
+  const pendingPos = saveBody.indexOf('pendingCheck = { id, note }')
+  const updatePos = saveBody.indexOf('await update(')
+  assert.ok(pendingPos >= 0 && updatePos > pendingPos, 'pendingCheck must be set before await update() when switching providers')
+
+  const mobileSettings = readFileSync(new URL('../src/mobile/src/settings/MobileSettings.tsx', import.meta.url), 'utf8')
+  assert.match(mobileSettings, /<ServicePage[^>]*insets=\{insets\}/, 'ServicePage must receive full insets including IME height')
+})
+
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
