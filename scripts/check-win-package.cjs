@@ -4,6 +4,25 @@ const { spawnSync } = require('node:child_process')
 const { readdirSync } = require('node:fs')
 const { createRequire } = require('node:module')
 const { join, resolve, toNamespacedPath } = require('node:path')
+const { Worker } = require('node:worker_threads')
+
+/** The app only runs OCR on this packaged thread; loading it in the main thread proves nothing about it. */
+async function probeOcrWorker(root) {
+  const worker = new Worker(join(root, 'resources/app.asar/out/main/ocr-worker.js'), {
+    workerData: { modelDir: join(root, 'resources/models'), state: new Int32Array(new SharedArrayBuffer(8)) }
+  })
+  const [width, height] = [320, 120]
+  const reply = await new Promise((done, fail) => {
+    worker.once('message', done)
+    worker.once('error', fail)
+    worker.once('exit', (code) => fail(new Error(`OCR worker exited (${code})`)))
+    worker.postMessage({ id: 1, img: { data: new Uint8Array(width * height * 4).fill(255), width, height } })
+  })
+  assert.equal(reply.error, undefined, `OCR worker failed: ${reply.error}`)
+  assert.ok(Array.isArray(reply.lines))
+  worker.unref() // leave it loaded: quitting the app must be clean too
+  console.log(`[package] OCR worker thread OK (${reply.provider})`)
+}
 
 async function probe(root) {
   const r = createRequire(join(root, 'resources/app.asar/package.json'))
@@ -33,6 +52,7 @@ async function probe(root) {
       console.log(`[package] ${name}: CPU inference OK`)
     } finally { await session.release() }
   }
+  await probeOcrWorker(root)
   const llamaExe = join(root, 'resources/llama/llama-server.exe')
   const llamaRes = spawnSync(llamaExe, ['--version'], { cwd: join(root, 'resources/llama'), encoding: 'utf8', timeout: 15_000, windowsHide: true })
   assert.equal(llamaRes.status, 0, `llama-server.exe --version failed: ${llamaRes.stderr || llamaRes.error}`)
@@ -40,7 +60,7 @@ async function probe(root) {
   console.log('[package] Native modules and app-local VC++ runtime OK')
 }
 
-module.exports = { probe }
+module.exports = { probe, probeOcrWorker }
 if (require.main === module) {
   assert.equal(process.platform, 'win32', 'This check requires Windows.')
   const root = resolve(process.argv[2] ?? 'dist/win-unpacked')

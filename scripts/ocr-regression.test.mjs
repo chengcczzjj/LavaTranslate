@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
@@ -8,7 +9,8 @@ import { unfoldVertical } from '../src/main/ocr-vertical.ts'
 
 const require = createRequire(import.meta.url)
 function harness(platform, { dmlFails = false } = {}) {
-  const calls = { create: [], det: [], rec: [], released: 0 }
+  const calls = { create: [], det: [], rec: [], released: 0, overlap: 0 }
+  let running = 0
   class Tensor { constructor(type, data, dims) { Object.assign(this, { type, data, dims }) } }
   const ort = { Tensor, InferenceSession: { create: async (file, options) => {
     calls.create.push(options)
@@ -18,6 +20,9 @@ function harness(platform, { dmlFails = false } = {}) {
       outputNames: det ? ['prob'] : ['best_idx'],
       release: async () => { calls.released++ },
       run: async ({ x }) => {
+        if (running++) calls.overlap++
+        await new Promise(setImmediate)
+        running--
         if (det) { calls.det.push(x.dims); return { prob: { data: new Float32Array(x.dims[2] * x.dims[3]) } } }
         calls.rec.push(x.dims)
         return { best_idx: { dims: [x.dims[0], 1], data: new BigInt64Array(x.dims[0]) }, best_prob: { data: new Float32Array(x.dims[0]) } }
@@ -110,3 +115,116 @@ test('real recognize() skips synthetic DirectML warm-up passes instead of queuei
   assert.equal(calls.det.length, 1, 'real recognize() on cold start must run only the user image without synthetic dummy passes')
 })
 
+const blank = (width, height) => ({ data: new Uint8Array(width * height * 4).fill(255), width, height })
+
+test('recognitions share buffers, so they run one at a time and stale ones are skipped after loading', async () => {
+  const { ocr, calls } = harness('win32')
+  let stale = false
+  const first = ocr.recognize(blank(480, 160), () => stale)
+  const second = ocr.recognize(blank(480, 160), () => stale)
+  const latest = ocr.recognize(blank(960, 320))
+  stale = true // the user re-selected while the model was still loading
+  assert.equal((await first).length, 0)
+  assert.equal((await second).length, 0)
+  await latest
+  assert.equal(calls.det.length, 1, 'only the latest selection is recognized')
+
+  await Promise.all([ocr.recognize(blank(480, 160)), ocr.recognize(blank(480, 160)), ocr.recognize(blank(480, 160))])
+  assert.equal(calls.det.length, 4)
+  assert.equal(calls.overlap, 0, 'inference must never overlap on the shared input buffers')
+})
+
+function clientHarness() {
+  const workers = []
+  class Worker extends EventEmitter {
+    constructor(file, options) { super(); Object.assign(this, { file, options, sent: [] }); workers.push(this) }
+    unref() {}
+    postMessage(msg) { this.sent.push(msg) }
+    reply(msg) { this.emit('message', { provider: 'cpu', timing: {}, ...msg }) }
+  }
+  const { code } = transformSync(readFileSync(new URL('../src/main/ocr-client.ts', import.meta.url), 'utf8'), { loader: 'ts', format: 'cjs' })
+  const module = { exports: {} }
+  runInNewContext(code, { module, exports: module.exports, process: { platform: 'win32' }, __dirname: '/app/out/main', Atomics, Int32Array, SharedArrayBuffer, Error,
+    require: (id) => id === 'node:worker_threads' ? { Worker } : id === './ocr-protocol' ? { OCR_STATE: { stop: 0, busy: 1 } } : require(id)
+  })
+  return { ocr: new module.exports.OcrClient('models'), workers }
+}
+
+test('the main process never loads ONNX Runtime: OCR runs in a lazily started worker', async () => {
+  const { ocr, workers } = clientHarness()
+  assert.equal(ocr.expectedProvider(), 'dml')
+  assert.equal(workers.length, 0, 'startup must not spawn the OCR thread')
+  const loading = ocr.init()
+  const lines = ocr.recognize(blank(8, 8))
+  assert.equal(workers.length, 1)
+  assert.match(workers[0].file, /ocr-worker\.js$/)
+  assert.equal(workers[0].options.workerData.modelDir, 'models')
+  assert.equal(workers[0].sent.length, 2, 'a selection made while loading is queued in the worker immediately')
+  workers[0].reply({ id: workers[0].sent[0].id })
+  await loading
+  workers[0].reply({ id: workers[0].sent[1].id, lines: [{ id: 1, text: 'hi' }], timing: { det: 3 } })
+  assert.equal((await lines)[0].text, 'hi')
+  assert.equal(ocr.provider, 'cpu')
+  assert.equal(ocr.timing.det, 3)
+  for (const file of ['index.ts', 'ocr-client.ts']) {
+    const source = readFileSync(new URL(`../src/main/${file}`, import.meta.url), 'utf8')
+    assert.doesNotMatch(source, /import (?!type)[^\n]*from '\.\/ocr(-worker)?'/, `${file} must not run OCR on the main thread`)
+  }
+})
+
+test('aborting a selection is visible to a busy OCR thread, and a crashed thread is replaced', async () => {
+  const { ocr, workers } = clientHarness()
+  const ctl = new AbortController()
+  const stale = ocr.recognize(blank(8, 8), ctl.signal)
+  const { id, cancel } = workers[0].sent[0]
+  assert.equal(Atomics.load(cancel, 0), 0)
+  ctl.abort()
+  assert.equal(Atomics.load(cancel, 0), 1)
+  workers[0].reply({ id, lines: [] })
+  assert.equal((await stale).length, 0)
+  assert.equal((await ocr.recognize(blank(8, 8), ctl.signal)).length, 0)
+  assert.equal(workers[0].sent.length, 1, 'an already aborted selection is never sent')
+
+  const failed = ocr.recognize(blank(8, 8))
+  workers[0].reply({ id: workers[0].sent[1].id, error: 'bad model' })
+  await assert.rejects(failed, /bad model/)
+
+  const waiting = ocr.recognize(blank(8, 8))
+  const { state } = workers[0].options.workerData
+  Atomics.store(state, 1, 1)
+  workers[0].emit('exit', 1)
+  assert.equal(Atomics.load(state, 1), 0, 'a dead thread must not delay quitting')
+  await assert.rejects(waiting, /exited/)
+  const retry = ocr.init()
+  assert.equal(workers.length, 2)
+  workers[1].reply({ id: workers[1].sent[0].id })
+  await retry
+})
+
+test('quitting waits for the running native call and starts no new one', async () => {
+  const { ocr, workers } = clientHarness()
+  ocr.stop() // never loaded: returns immediately
+  void ocr.init()
+  const { state } = workers[0].options.workerData
+  assert.equal(Atomics.load(state, 0), 1, 'the OCR thread sees the shutdown')
+
+  const { code } = transformSync(readFileSync(new URL('../src/main/ocr-worker.ts', import.meta.url), 'utf8'), { loader: 'ts', format: 'cjs' })
+  let native
+  runInNewContext(code, { module: { exports: {} }, exports: {}, Atomics, Promise,
+    require: (id) => id === 'node:worker_threads' ? { parentPort: new EventEmitter(), workerData: { modelDir: 'models', state } }
+      : id === './ocr' ? { PaddleOcr: class { constructor(_dir, guard) { native = guard } } } : { OCR_STATE: { stop: 0, busy: 1 } }
+  })
+  let ran = 0
+  void native(async () => { ran++ })
+  await new Promise(setImmediate)
+  assert.equal(ran, 0, 'no native call may start while quitting')
+  assert.equal(Atomics.load(state, 1), 0, 'a parked thread must not hold up quitting')
+
+  Atomics.store(state, 0, 0)
+  let finish
+  const op = native(() => new Promise((resolve) => { finish = resolve }))
+  assert.equal(Atomics.load(state, 1), 1)
+  finish('ok')
+  assert.equal(await op, 'ok')
+  assert.equal(Atomics.load(state, 1), 0)
+})

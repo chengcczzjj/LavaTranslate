@@ -291,7 +291,7 @@ function overlayHarness(opts = {}) {
     '../core/detect': { detectProvider: noop },
     '../core/lang': { langFor: noop },
     '../core/platform': { setPlatform: noop },
-    './ocr': { PaddleOcr: class { async init() { ocrInits++ } async recognize() { ocrCalls++; return [] } } },
+    './ocr-client': { OcrClient: class { async init() { ocrInits++ } async recognize() { ocrCalls++; return [] } } },
     './ocr-language': { matchesTargetLanguage: async () => false },
     './pricing': { refreshPrices: noop, sortByPrice: () => [] },
     './updater': { check: noop, initUpdater: noop, installNow: noop, setAutoUpdate: noop, updateState: () => ({ state: 'idle', version: '1.4.11' }) },

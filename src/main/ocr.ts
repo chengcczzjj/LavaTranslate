@@ -1,5 +1,6 @@
 // PP-OCRv6 (small) 文字检测 + 识别，基于 onnxruntime-node（优先 DirectML GPU）
 // 只做屏幕截图场景需要的部分：水平/竖排文字行，不做透视矫正
+// 加载与推理会同步占住所在线程，应用里只在 ocr-worker 线程使用；主进程走 ocr-client
 import type * as ortTypes from 'onnxruntime-node'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -64,12 +65,18 @@ export class PaddleOcr {
   private recBuf: ArrayBuffer | null = null
   /** 识别模型是否已在图里做了 ArgMax（scripts/patch-rec.py） */
   private recArgmax = false
+  /** 排在最后的一次识别；上面的缓冲区是共用的，必须逐个执行 */
+  private tail: Promise<unknown> = Promise.resolve()
   /** 实际使用的推理后端 */
   provider: 'dml' | 'cpu' = process.platform === 'win32' ? 'dml' : 'cpu'
   /** 最近一次识别各阶段耗时（ms） */
   timing: Record<string, number> = {}
 
-  constructor(private modelDir: string) {}
+  /** native：包住每一次 ONNX Runtime 原生调用，供工作线程在退出时安全停下 */
+  constructor(
+    private modelDir: string,
+    private native: <T>(op: () => Promise<T>) => Promise<T> = (op) => op()
+  ) {}
 
   /** 不触发模型加载与 GPU 预热的后端查询，供设置页展示 */
   expectedProvider(): 'dml' | 'cpu' {
@@ -104,14 +111,14 @@ export class PaddleOcr {
     this.ready = null
     const det = this.det as Partial<ortTypes.InferenceSession> | undefined
     const rec = this.rec as Partial<ortTypes.InferenceSession> | undefined
-    await Promise.allSettled([det?.release?.(), rec?.release?.()])
+    await this.native(() => Promise.allSettled([det?.release?.(), rec?.release?.()]))
   }
 
   init(): Promise<void> {
     this.clearIdleTimer()
     if (!this.ready) {
       this.ready = (async () => {
-        const ort = getOrt()
+        const ort = await this.native(async () => getOrt())
         // Windows 优先 DirectML（GPU）；macOS 用 ONNX Runtime CPU 后端。
         const create = async (ep: 'dml' | 'cpu') => {
           const opts: ortTypes.InferenceSession.SessionOptions = {
@@ -124,16 +131,18 @@ export class PaddleOcr {
               ? {
                   intraOpNumThreads: 4,
                   // 内存池会按最大输入尺寸一直占着（真实截图约 1 GB），直到闲置释放。Mac 实测关掉只多约 2% 指令数；
-                  // Windows 的 CPU 后备路径未实测（安卓上关掉会慢约 1.7 倍，而识别期间主进程是同步等待的），保持开启。
+                  // Windows 的 CPU 后备路径未实测（安卓上关掉会慢约 1.7 倍，而用户在等识别结果），保持开启。
                   enableCpuMemArena: process.platform !== 'darwin',
                   extra: { session: { intra_op: { allow_spinning: '0' } } }
                 }
               : {})
           }
-          return Promise.all([
-            ort.InferenceSession.create(join(this.modelDir, 'det.onnx'), opts),
-            ort.InferenceSession.create(join(this.modelDir, 'rec.onnx'), opts)
-          ])
+          return this.native(() =>
+            Promise.all([
+              ort.InferenceSession.create(join(this.modelDir, 'det.onnx'), opts),
+              ort.InferenceSession.create(join(this.modelDir, 'rec.onnx'), opts)
+            ])
+          )
         }
         if (process.platform === 'win32') {
           try {
@@ -184,12 +193,15 @@ export class PaddleOcr {
     return this.ready
   }
 
-  async recognize(img: RgbaImage): Promise<OcrLine[]> {
+  /** canceled：加载或排队期间选区已改变 / 遮罩已关闭的请求不再识别，返回空结果 */
+  async recognize(img: RgbaImage, canceled: () => boolean = () => false): Promise<OcrLine[]> {
     this.clearIdleTimer()
     this.activeCount++
     try {
       await this.init()
-      return await this.run(img)
+      const job = this.tail.then(() => (canceled() ? [] : this.run(img, canceled)))
+      this.tail = job.catch(() => {})
+      return await job
     } finally {
       if (--this.activeCount === 0 && this.initialized) this.scheduleIdleRelease()
     }
@@ -214,14 +226,15 @@ export class PaddleOcr {
     return new Int32Array(this.stackBuf, 0, len)
   }
 
-  private async run(img: RgbaImage): Promise<OcrLine[]> {
+  private async run(img: RgbaImage, canceled: () => boolean = () => false): Promise<OcrLine[]> {
     const t0 = performance.now()
     const boxes = await this.detect(img)
     this.timing = { det: performance.now() - t0 }
-    if (!boxes.length) return []
+    if (!boxes.length || canceled()) return []
     const t1 = performance.now()
-    const texts = await this.recognizeBoxes(img, boxes)
+    const texts = await this.recognizeBoxes(img, boxes, canceled)
     this.timing.rec = performance.now() - t1
+    if (canceled()) return []
     // 低置信度的行也保留位置，由模型看图补全（例如 OCR 不支持的韩文）
     return boxes.map((b, i) => ({
       id: i + 1,
@@ -304,7 +317,7 @@ export class PaddleOcr {
       }
     }
 
-    const res = await this.det.run({ x: new ort.Tensor('float32', input, [1, 3, dh, dw]) })
+    const res = await this.native(() => this.det.run({ x: new ort.Tensor('float32', input, [1, 3, dh, dw]) }))
     const prob = res[this.det.outputNames[0]].data as Float32Array
 
     // 8 邻域连通域（先判 prob 阈值再读 seen；坐标打包为 (py << 16) | px 省去内层除法取模；直接对候选框求和省去 47MB Float64 积分图）
@@ -370,7 +383,7 @@ export class PaddleOcr {
   }
 
   // ---------------------------------------------------------------- 识别
-  private async recognizeBoxes(img: RgbaImage, boxes: Box[]) {
+  private async recognizeBoxes(img: RgbaImage, boxes: Box[], canceled: () => boolean) {
     const ort = getOrt()
     type Candidate = { i: number; img: RgbaImage; box: Box; rotation: 90 | 270 | undefined; glyphs: number; ratio: number }
     const makeItem = (c: Omit<Candidate, 'ratio'>): Candidate => {
@@ -437,12 +450,13 @@ export class PaddleOcr {
       }
 
       for (const { batch, imgW } of batches) {
+        if (canceled()) return
         const plane = REC_H * imgW
         const len = batch.length * 3 * plane
         const input = this.allocF32('recBuf', len)
         input.fill(0) // 0 即灰色补齐
         batch.forEach((it, bi) => this.fillRec(it.img, it.box, it.ratio, imgW, input, bi * 3 * plane, it.rotation))
-        const res = await this.rec.run({ x: new ort.Tensor('float32', input, [batch.length, 3, REC_H, imgW]) })
+        const res = await this.native(() => this.rec.run({ x: new ort.Tensor('float32', input, [batch.length, 3, REC_H, imgW]) }))
         if (this.recArgmax) {
           const idx = res.best_idx
           const T = idx.dims[1] as number

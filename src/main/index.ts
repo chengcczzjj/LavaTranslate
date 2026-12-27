@@ -49,7 +49,7 @@ import { chatgptSession, findOpenAISources, resolveProvider } from './credential
 import { detectProvider } from '../core/detect'
 import { langFor } from '../core/lang'
 import { setPlatform } from '../core/platform'
-import { PaddleOcr } from './ocr'
+import { OcrClient } from './ocr-client'
 import { matchesTargetLanguage } from './ocr-language'
 import { refreshPrices, sortByPrice } from './pricing'
 import { check as checkUpdate, initUpdater, installNow, setAutoUpdate, updateState } from './updater'
@@ -136,7 +136,7 @@ if (process.platform === 'win32') app.commandLine.appendSwitch('disable-features
 let tray: Tray | null = null
 let settingsWin: BrowserWindow | null = null
 let quitting = false
-const ocr = new PaddleOcr(join(resources, 'models'))
+const ocr = new OcrClient(join(resources, 'models'))
 let engine: Engine | null = null
 const localModel =
   typeof LocalModelManager === 'function'
@@ -964,7 +964,7 @@ function clearCaptureWarmTimer() {
 
 /**
  * 截屏遮罩已上屏显示后，利用用户移动鼠标与拖拽框选的时间窗口后台预热翻译引擎与 OCR 会话，
- * 彻底消除首次启动截图时加载 ONNX Runtime / DirectML / 本地模型对抓屏与首帧显示的阻塞。
+ * 不与抓屏、首帧显示和入场动画争抢 CPU / GPU。OCR 在独立线程里加载，期间框选照常响应，加载好后再识别。
  */
 function scheduleCaptureBackendWarm(generation = captureGeneration, delayMs = 16) {
   clearCaptureWarmTimer()
@@ -1625,7 +1625,7 @@ ipcMain.on('translate:start', async (e, msg: TranslateRequestMsg) => {
     let lines = msg.reuseOcr ? ocrCache.get(key) : undefined
     if (!lines) {
       try {
-        lines = await ocr.recognize({ data: crop, width: rect.w, height: rect.h })
+        lines = await ocr.recognize({ data: crop, width: rect.w, height: rect.h }, ctl.signal)
       } catch (err) {
         return send({ type: 'error', message: t('err.ocr', { msg: String(err) }), code: 'unknown' })
       }
@@ -2736,5 +2736,6 @@ app.on('before-quit', () => {
   localModel?.dispose()
   globalShortcut.unregisterAll()
   winSpace.stop()
+  ocr.stop()
 })
 
