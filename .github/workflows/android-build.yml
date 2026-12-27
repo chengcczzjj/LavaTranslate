@@ -1,0 +1,75 @@
+name: Build Android arm64 (Test APK)
+on:
+  workflow_dispatch:
+    inputs:
+      upload_release_tag:
+        description: Optional existing release tag to attach the debug-signed test APK to (e.g. v2.0.0)
+        required: false
+        default: ''
+        type: string
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Configure Java 21 and Android SDK
+        run: |
+          if [ -n "${JAVA_HOME_21_X64:-}" ] && [ -d "$JAVA_HOME_21_X64" ]; then
+            echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+            echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          fi
+          java -version
+          test -n "${ANDROID_HOME:-}" && test -d "$ANDROID_HOME"
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          fi
+      - run: npm ci
+      - run: python3 -m pip install --user --break-system-packages onnx
+      - run: node scripts/fetch-models.mjs --ocr-only
+      - run: npm run typecheck
+      - name: Build and lint Android arm64 test APK (debug-signed)
+        run: |
+          chmod +x android/gradlew
+          ./android/gradlew -p android assembleRelease lintDebug lintVitalRelease --no-daemon
+      - name: Package and verify APK
+        run: |
+          set -euo pipefail
+          VER="$(node -p "require('./package.json').version")"
+          SRC="android/app/build/outputs/apk/release/app-arm64-v8a-release.apk"
+          test -f "$SRC"
+          mkdir -p dist-android
+          OUT="dist-android/LavaTranslate-Android-${VER}-arm64-test.apk"
+          cp "$SRC" "$OUT"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --print-certs "$OUT"
+          (cd dist-android && sha256sum "$(basename "$OUT")" > SHA256SUMS-Android-test.txt)
+          cat dist-android/SHA256SUMS-Android-test.txt
+          ls -lh dist-android
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-arm64-test
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            dist-android/LavaTranslate-Android-*-arm64-test.apk
+            dist-android/SHA256SUMS-Android-test.txt
+      - name: Upload test APK to existing GitHub Release
+        if: ${{ inputs.upload_release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.upload_release_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
+          VER="$(node -p "require('./package.json').version")"
+          test "$TAG" = "v${VER}"
+          gh release upload "$TAG" \
+            "dist-android/LavaTranslate-Android-${VER}-arm64-test.apk" \
+            --clobber
