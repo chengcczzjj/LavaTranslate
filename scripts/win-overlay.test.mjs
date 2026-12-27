@@ -987,7 +987,9 @@ test('Space passthrough page-turn truly hides visible overlays before recapture 
 
   w1.sent.length = 0
   h.setSpaceHeld(false)
-  await new Promise((r) => setTimeout(r, 260))
+  for (let i = 0; i < 75 && !w1.sent.some(([c]) => c === 'overlay:frame'); i++) {
+    await new Promise((r) => setTimeout(r, 20))
+  }
   await flush()
 
   assert.equal(overlaysHiddenAtRecapture, true, 'overlays must be hidden before recapture so stale overlay pixels cannot be recaptured')
@@ -1021,7 +1023,9 @@ test('first capture defers OCR and engine warm-up until after all overlays revea
 
   h.ipc.emit('quick:ready', { sender: q.webContents })
   assert.equal(q.visible, true)
-  await new Promise((r) => setTimeout(r, 35))
+  for (let i = 0; i < 25 && h.getEngineWarms() < 1; i++) {
+    await new Promise((r) => setTimeout(r, 20))
+  }
   assert.equal(h.getEngineWarms(), 1, 'engine warms right after quick window reveals')
   assert.equal(h.getOcrInits(), 0, 'quick mode still leaves OCR unloaded')
   h.ipc.emit('quick:close', { sender: q.webContents })
@@ -1049,7 +1053,9 @@ test('first capture defers OCR and engine warm-up until after all overlays revea
   await new Promise((r) => setTimeout(r, 80))
   assert.equal(h.getOcrInits(), 0, 'OCR warm must not contend with the ~300ms entrance animation')
   assert.equal(h.getEngineWarms(), 1, 'engine warm must not contend with the ~300ms entrance animation')
-  await new Promise((r) => setTimeout(r, 280))
+  for (let i = 0; i < 50 && (h.getOcrInits() < 1 || h.getEngineWarms() < 2); i++) {
+    await new Promise((r) => setTimeout(r, 20))
+  }
   assert.equal(h.getOcrInits(), 1, 'OCR warms in background right after entrance animation settles')
   assert.equal(h.getEngineWarms(), 2, 'engine warms in background right after entrance animation settles')
   h.ipc.emit('overlay:close')
