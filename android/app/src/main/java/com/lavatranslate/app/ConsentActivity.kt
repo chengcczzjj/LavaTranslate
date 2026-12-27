@@ -7,44 +7,34 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import com.lavatranslate.app.capture.LavaAccessibilityService
+import android.widget.Toast
 
 /**
- * 透明的中转页：
- * - 弹出系统截屏授权框（只有 Activity 能弹），结果交给悬浮服务；
- * - 从通知栏、快捷开关点「翻译屏幕」「快捷回复」时经由这里，系统会先收起通知栏，再开始截屏
- *   （无障碍模式在 Android 12 起不经过这里，由服务自己收起通知栏）。
+ * 开启翻译的唯一入口，透明的中转页：弹出系统录屏授权框（只有 Activity 能弹），允许后启动悬浮球。
+ * 应用里的「开始翻译」、悬浮球、通知、下拉快捷开关都经过这里；从通知栏来时，打开页面会让通知栏收起。
  */
 class ConsentActivity : Activity() {
-    private var thenTranslate = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        thenTranslate = intent.getBooleanExtra(EXTRA_TRANSLATE, false)
-        val quick = intent.getBooleanExtra(EXTRA_QUICK, false)
-        // 无障碍模式：交给无障碍服务（它不需要悬浮窗权限和截屏授权）
-        val a11y = LavaAccessibilityService.instance
-        if (a11y != null && (thenTranslate || quick)) {
-            a11y.later(quick, 500)
-            return finish()
-        }
-        if (LavaAccessibilityService.mode && (thenTranslate || quick) || !Settings.canDrawOverlays(this)) {
-            // 选了无障碍模式但还没开启、或没有悬浮窗权限：去设置页
+        if (savedInstanceState != null) return
+        if (!Settings.canDrawOverlays(this)) {
+            // 还没设置好：去应用里
             startActivity(Intent(this, SettingsActivity::class.java))
             return finish()
         }
+        val now = intent.getBooleanExtra(EXTRA_TRANSLATE, false)
         val svc = FloatService.instance
-        if (quick) {
-            if (svc == null) FloatService.start(this, FloatService.ACTION_QUICK, 500) else svc.quickLater(500)
+        if (intent.getBooleanExtra(EXTRA_QUICK, false)) {
+            FloatService.start(this, FloatService.ACTION_QUICK)
             return finish()
         }
-        if (thenTranslate && svc?.needsConsent == false) {
-            svc.translateLater(500)
+        if (svc?.granted == true) {
+            svc.resume(now)
+            if (!now) leaveApp()
             return finish()
         }
-        if (svc == null) FloatService.start(this)
-        if (savedInstanceState != null) return
         val mpm = getSystemService(MediaProjectionManager::class.java)
+        // Android 14 起默认让用户选「单个应用」，翻译要的是整个屏幕
         val i = if (Build.VERSION.SDK_INT >= 34) mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
         else mpm.createScreenCaptureIntent()
         @Suppress("DEPRECATION")
@@ -55,8 +45,19 @@ class ConsentActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ) FloatService.instance?.onConsent(resultCode, data, thenTranslate)
+        if (requestCode == REQ) {
+            if (resultCode == RESULT_OK && data != null) {
+                val now = intent.getBooleanExtra(EXTRA_TRANSLATE, false)
+                FloatService.consented(this, resultCode, data, now)
+                if (!now) leaveApp()
+            } else Toast.makeText(this, "没有允许录屏，翻译没有开启", Toast.LENGTH_SHORT).show()
+        }
         finish()
+    }
+
+    /** 在应用里点的「开始翻译」：退出应用界面，回到之前的页面 */
+    private fun leaveApp() {
+        SettingsActivity.instance?.finishAndRemoveTask()
     }
 
     override fun finish() {
@@ -66,7 +67,10 @@ class ConsentActivity : Activity() {
     }
 
     companion object {
+        /** 开启后马上翻译眼前这一屏；没有这个参数时等用户打开要翻译的页面 */
         const val EXTRA_TRANSLATE = "translate"
+
+        /** 只打开输入翻译，不用录屏授权 */
         const val EXTRA_QUICK = "quick"
         private const val REQ = 7
     }

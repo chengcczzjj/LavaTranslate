@@ -9,7 +9,7 @@ import android.view.View
 import com.lavatranslate.app.LavaApp
 import org.json.JSONObject
 
-/** 翻译界面网页的通用方法（两种宿主共用）：复制、改设置、震动、代发模型请求。处理了返回 true */
+/** 翻译界面网页的通用方法：复制、改设置、震动、代发模型请求。处理了返回 true */
 object CommonBridge {
     fun handle(ctx: Context, root: View, bridge: Bridge, m: String, a: JSONObject, reply: Bridge.Reply): Boolean {
         val app = LavaApp.instance

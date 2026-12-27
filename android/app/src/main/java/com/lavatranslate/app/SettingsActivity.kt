@@ -15,13 +15,12 @@ import android.view.WindowInsets
 import android.webkit.WebView
 import android.window.OnBackInvokedDispatcher
 import androidx.core.view.WindowCompat
-import com.lavatranslate.app.capture.LavaAccessibilityService
 import com.lavatranslate.app.update.Updater
 import com.lavatranslate.app.web.Bridge
 import com.lavatranslate.app.web.createWebView
 import org.json.JSONObject
 
-/** 设置页：网页（settings.html）+ 各种系统权限的跳转 */
+/** 应用界面（开始翻译、设置）：网页（settings.html）+ 各种系统权限的跳转 */
 class SettingsActivity : Activity() {
     private val app get() = LavaApp.instance
     private lateinit var web: WebView
@@ -50,29 +49,27 @@ class SettingsActivity : Activity() {
         Updater.onChange(onUpdate)
         Updater.autoCheck(this, 6 * 3600_000L)
         handleIntent(intent)
-        // 进程被杀后重新打开：截屏授权模式之前开着悬浮球就恢复（无障碍模式的悬浮球由系统拉起的无障碍服务负责）
-        if (FloatService.wanted(this) && FloatService.instance == null) FloatService.start(this)
     }
 
     override fun onResume() {
         super.onResume()
         app.webVisible(web, true)
         bridge.emit("status", status())
-        // 在翻译界面里改过的设置（隐藏悬浮球、译成…）
+        // 在翻译界面里改过的设置（译成…）
         bridge.emit("settings", app.settings.public())
         // 刚从「安装未知应用」页面回来并且允许了：直接继续安装
         if (Updater.awaitingPermission && packageManager.canRequestPackageInstalls()) Updater.install(this)
     }
 
-    // 设置页在屏幕上时，无障碍模式的悬浮面板先藏起来，离开后再出来
+    // 自己的界面在屏幕上时不翻译（见 LiveHost.settle）
     override fun onStart() {
         super.onStart()
-        LavaAccessibilityService.instance?.host?.settingsVisible(true)
+        visible = true
     }
 
     override fun onStop() {
         super.onStop()
-        LavaAccessibilityService.instance?.host?.settingsVisible(false)
+        visible = false
     }
 
     override fun onPause() {
@@ -95,7 +92,10 @@ class SettingsActivity : Activity() {
 
     override fun onDestroy() {
         Updater.offChange(onUpdate)
-        if (instance === this) instance = null
+        if (instance === this) {
+            instance = null
+            visible = false
+        }
         app.webGone(web)
         web.destroy()
         super.onDestroy()
@@ -106,15 +106,14 @@ class SettingsActivity : Activity() {
         bridge.emit("back")
     }
 
+    /** 翻译开始、暂停、停止了 */
+    fun refresh() = bridge.emit("status", status())
+
     private fun status(): JSONObject = JSONObject()
         .put("overlay", Settings.canDrawOverlays(this))
         .put("notifications", Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
-        .put("a11ySupported", LavaAccessibilityService.supported)
-        .put("a11yEnabled", LavaAccessibilityService.enabled(this))
-        .put("a11yConnected", LavaAccessibilityService.instance != null)
-        .put("a11yShortcut", LavaAccessibilityService.shortcutLeft(this))
-        .put("running", FloatService.instance != null)
-        .put("projection", FloatService.instance?.projection?.active == true)
+        .put("running", FloatService.instance?.translating == true)
+        .put("paused", FloatService.instance?.paused == true)
         .put("battery", getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName))
         .put("brand", Build.MANUFACTURER)
         .put("sdk", Build.VERSION.SDK_INT)
@@ -133,11 +132,7 @@ class SettingsActivity : Activity() {
             "hello" -> reply.ok(status())
             "status" -> reply.ok(status())
             "getSettings" -> reply.ok(app.settings.public())
-            "setSettings" -> {
-                val r = app.settings.update(a)
-                if (a.has("captureMode")) applyMode()
-                reply.ok(r)
-            }
+            "setSettings" -> reply.ok(app.settings.update(a))
             /** 某个服务的明文配置：设置页要用它拉模型列表、测试连接 */
             "provider" -> reply.ok(app.settings.plain().optJSONObject("providers")?.optJSONObject(a.optString("id")) ?: JSONObject())
             "requestOverlay" -> {
@@ -145,21 +140,10 @@ class SettingsActivity : Activity() {
                 reply.ok()
             }
             "requestNotifications" -> {
-                if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3)
-                reply.ok()
-            }
-            "openAccessibility" -> {
-                openAccessibility()
+                if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
                 reply.ok()
             }
             "addTile" -> addTile(a.optBoolean("quick"), reply)
-            /** 关掉设置页，弹出悬浮面板 */
-            "showPanel" -> {
-                val host = LavaAccessibilityService.instance?.host ?: return reply.err("a11y")
-                reply.ok()
-                host.showPanel()
-                finishAndRemoveTask()
-            }
             "requestBattery" -> {
                 @Suppress("BatteryLife")
                 open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
@@ -174,27 +158,18 @@ class SettingsActivity : Activity() {
                 if (url.startsWith("https://")) open(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 reply.ok()
             }
-            "startBubble" -> {
-                // 无障碍模式：悬浮球由无障碍服务显示，只要它开着
-                if (LavaAccessibilityService.mode) {
-                    app.settings.update(JSONObject().put("bubbleEnabled", true))
-                    return if (LavaAccessibilityService.instance == null) reply.err("a11y") else reply.ok()
-                }
+            /** 开始翻译：第一次先请求通知权限，然后弹出系统录屏授权 */
+            "start" -> {
                 if (!Settings.canDrawOverlays(this)) return reply.err("overlay")
-                app.settings.update(JSONObject().put("bubbleEnabled", true))
-                FloatService.start(this)
-                // 截屏授权模式：开启时顺便授权一次，之后点悬浮球直接翻译
-                startActivity(Intent(this, ConsentActivity::class.java))
                 reply.ok()
+                val ask = Build.VERSION.SDK_INT >= 33 && !app.settings.bool("askedNotifications") &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                if (!ask) return begin()
+                app.settings.update(JSONObject().put("askedNotifications", true))
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_START)
             }
-            "stopBubble" -> {
-                app.settings.update(JSONObject().put("bubbleEnabled", false))
-                stopService(Intent(this, FloatService::class.java))
-                reply.ok()
-            }
-            "authorize" -> {
-                if (FloatService.instance == null) FloatService.start(this)
-                startActivity(Intent(this, ConsentActivity::class.java))
+            "stop" -> {
+                FloatService.instance?.quit(null, keepApp = true)
                 reply.ok()
             }
             "copy" -> {
@@ -204,14 +179,6 @@ class SettingsActivity : Activity() {
             "exit" -> {
                 finish()
                 reply.ok()
-            }
-            /** 彻底退出：关掉悬浮球（释放截屏授权、OCR 模型、翻译界面）和设置页 */
-            "quitApp" -> {
-                reply.ok()
-                FloatService.instance?.quit() ?: run {
-                    finishAndRemoveTask()
-                    app.endProcessSoon()
-                }
             }
             // 调试：用最近一帧对比不同 OCR 配置的耗时
             "ocrBench" -> {
@@ -265,24 +232,7 @@ class SettingsActivity : Activity() {
         }
     }
 
-    /** 切换了启动方式：截屏授权模式的悬浮球服务按需开关（无障碍服务自己根据设置显示或藏起悬浮球） */
-    private fun applyMode() {
-        if (LavaAccessibilityService.mode) stopService(Intent(this, FloatService::class.java))
-        else {
-            LavaAccessibilityService.instance?.host?.hideAll()
-            if (FloatService.wanted(this) && FloatService.instance == null) FloatService.start(this)
-        }
-    }
-
-    /** 直接打开本应用的无障碍设置页（不支持时退回无障碍列表） */
-    private fun openAccessibility() {
-        if (Build.VERSION.SDK_INT >= 31) try {
-            val me = android.content.ComponentName(this, LavaAccessibilityService::class.java).flattenToString()
-            return startActivity(Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").putExtra(Intent.EXTRA_COMPONENT_NAME, me))
-        } catch (_: Exception) {
-        }
-        open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-    }
+    private fun begin() = startActivity(Intent(this, ConsentActivity::class.java))
 
     /** 请系统把快捷开关加到下拉菜单（Android 13 起）；更早的系统要用户自己在编辑快捷开关里拖进去 */
     private fun addTile(quick: Boolean, reply: Bridge.Reply) {
@@ -314,10 +264,20 @@ class SettingsActivity : Activity() {
         @Volatile
         var instance: SettingsActivity? = null
             private set
+
+        /** 应用界面在屏幕上 */
+        @Volatile
+        var visible = false
+            private set
+
+        private const val REQ_NOTIFY = 3
+        private const val REQ_START = 4
     }
 
     @Deprecated("onRequestPermissionsResult")
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        bridge.emit("status", status())
+        refresh()
+        // 不管允不允许通知，都接着开始翻译
+        if (requestCode == REQ_START) begin()
     }
 }

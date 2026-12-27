@@ -261,15 +261,14 @@ Use `npm run pack:mac` for a local `.app` or `npm run dist:mac` for a DMG and ZI
 
 ## Android
 
-Install the APK linked under [Download and install](#download-and-install), then follow the setup prompts for your Android version ([▶ 0:51 in the 60s demo](docs/media/watch-en.md)).
+Get the APK from [Download and install](#download-and-install).
 
-- **Turn it on once (Android 11+, recommended).** Enable LavaTranslate under Accessibility — no overlay permission, no repeated screen-sharing prompt, no persistent notification, and ready again after reboot.
-- **Floating panel & Quick Settings.** Tap the LavaTranslate app icon to drop down a frosted-glass bar (Translate / Reply / Settings / Close), draggable up or down. The Quick Settings tiles "翻译屏幕 (Translate screen)" and "快捷回复 (Quick reply)" work too.
-- **Live full-screen translation.** Tap **Translate**: the bar slides away, a small edge capsule appears, and the screen is translated in place. **Keep scrolling and tapping normally** — touches pass straight through, the translation steps aside as your finger lands, and **the new screen translates automatically once scrolling or page navigation settles** (taps that change nothing restore the existing translation). Previously seen blocks are cached and appear instantly.
-- **Edge capsule.** Hold **Compare** (eye icon) to peek at the original, tap **Reply** for the reply composer, or **Exit** to return to the bar.
-- **Reply assistant.** Write in your own language to get a reply in the conversation's language with a back-translation; the panel's **Reply** action (or the Quick reply tile) also supports standalone typed translation.
-- **Text extraction & battery.** Standard app views are read directly from accessibility text nodes (faster and more accurate); games and images fall back to on-device PP-OCRv6. Nothing runs while idle — WebView and OCR models load on demand and release 3 minutes after use (or when the screen turns off).
-- **Fallback mode.** On Android 10 (or without Accessibility), switch to "截屏授权 (screen sharing)" for a floating orb plus Android's screen-sharing permission.
+- **One button to start.** Open the app, tap **开始翻译 (Start translating)** and accept Android's screen-recording prompt. The "翻译屏幕 (Translate screen)" Quick Settings tile does the same.
+- **Scroll as usual; it translates when you stop.** Translations sit over the original text while scrolling and taps go through to the app. They step aside as soon as you touch the screen, and the page is translated again once it settles. Every screen is recognized and translated afresh; old translations are never reused.
+- **Floating orb.** Its color and progress ring show the current state, with a short label next to it. Tap to pause or resume; long-press for the menu (translate again, reply, copy, language, settings, quit).
+- **Reply assistant.** Write in your own language to get a reply in the other person's language with a back-translation. The "快捷回复 (Quick reply)" tile translates typed text directly.
+- **Turn it back on after locking.** Recent Android versions end screen recording when the phone locks; tap the orb after unlocking.
+- **On-device text recognition, low battery use.** PP-OCRv6 runs on the phone. Screen recording stops 5 minutes after you pause, and the app quits after a long idle period.
 - **In-app updates.** Checks for new releases automatically, downloads APKs over Wi-Fi, and installs with one tap.
 
 ## Privacy

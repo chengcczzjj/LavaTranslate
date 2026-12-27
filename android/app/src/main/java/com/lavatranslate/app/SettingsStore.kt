@@ -15,7 +15,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * 设置：JSON 文件放在应用私有目录。结构与桌面版一致（provider + providers[id] = {key, baseUrl, model}），
- * 另加手机专属的截屏方式与悬浮球位置。API Key 用 Android Keystore 里不可导出的 AES 密钥加密，
+ * 另加手机专属的悬浮球位置、自动退出等。API Key 用 Android Keystore 里不可导出的 AES 密钥加密，
  * 设置页拿到的是打码形式；翻译界面需要明文时用 [plain]。服务商目录（默认地址等）只在网页里，这里不关心。
  */
 class SettingsStore(ctx: Context) {
@@ -31,7 +31,7 @@ class SettingsStore(ctx: Context) {
             JSONObject()
         }
         val d = JSONObject(DEFAULTS.toString())
-        for (k in raw.keys()) d.put(k, raw.get(k))
+        for (k in raw.keys()) if (k !in REMOVED) d.put(k, raw.get(k))
         return d
     }
 
@@ -99,6 +99,9 @@ class SettingsStore(ctx: Context) {
     fun offChange(l: () -> Unit) = listeners.remove(l)
 
     companion object {
+        /** 老版本（无障碍模式）留下的设置，读取时丢掉 */
+        private val REMOVED = setOf("captureMode", "bubbleEnabled", "shortcutNotice", "panelOpen", "panelY", "capsuleSide", "capsuleY", "capsuleTips")
+
         val DEFAULTS: JSONObject = JSONObject()
             .put("targetLang", "zh-Hans")
             .put("provider", "deepseek")
@@ -107,14 +110,12 @@ class SettingsStore(ctx: Context) {
             .put("replyTone", "auto")
             .put("styleHint", "")
             .put("keepProperNouns", false)
-            // accessibility：无障碍模式（推荐，Android 11+），开一次一直有效、不常驻后台；projection：悬浮窗 + 系统截屏授权
-            .put("captureMode", if (android.os.Build.VERSION.SDK_INT >= 30) "accessibility" else "projection")
-            .put("bubbleEnabled", false)
             .put("bubbleSide", "right")
             .put("bubbleY", 0.38)
             .put("firstRunDone", false)
-            // 升级后第一次点图标：还留着系统无障碍按钮的话，先打开设置页提示去关掉（只一次）
-            .put("shortcutNotice", false)
+            // 前几次翻译完成时在悬浮球旁边说明怎么用，已经说过几次；请求过一次通知权限
+            .put("liveTips", 0)
+            .put("askedNotifications", false)
             // 应用内更新：自动检查（Wi-Fi 下自动下载）、上次检查时间
             .put("autoUpdate", true)
             .put("updateCheckedAt", 0)

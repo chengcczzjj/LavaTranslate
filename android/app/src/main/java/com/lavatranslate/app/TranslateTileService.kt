@@ -6,7 +6,6 @@ import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import com.lavatranslate.app.capture.LavaAccessibilityService
 
 /** 下拉快捷开关「翻译屏幕」：收起通知栏后翻译当前屏幕 */
 class TranslateTileService : LavaTile(quick = false)
@@ -24,13 +23,7 @@ abstract class LavaTile(private val quick: Boolean) : TileService() {
 
     @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
-        // 无障碍模式：直接让服务收起通知栏再开始，不经过中转页面
-        val svc = LavaAccessibilityService.instance
-        if (svc != null && Build.VERSION.SDK_INT >= 31) {
-            if (quick) svc.quickFromShade() else svc.translateFromShade()
-            return
-        }
-        // 否则经由透明中转页：打开页面会让通知栏收起
+        // 经由透明中转页：打开页面会让通知栏收起
         val intent = Intent(this, ConsentActivity::class.java)
             .putExtra(if (quick) ConsentActivity.EXTRA_QUICK else ConsentActivity.EXTRA_TRANSLATE, true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

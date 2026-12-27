@@ -4,14 +4,18 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -27,19 +31,62 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
- * 悬浮球（原生）：贴边、可拖动；单击翻译屏幕，长按打开菜单（快捷回复、译成、设置、退出）。
- * 翻译界面打开时它藏起来，由网页里一模一样的球接替（位置同步），关闭后再出现。
+ * 悬浮球：贴边、可拖动；单击暂停 / 继续，长按打开菜单。外观随 [mode] 变，一眼看出在做什么。
  * 画法与应用图标一致：深色玻璃球里一滴从朱红到琥珀的发光熔岩，里面两行文字。
+ *
+ * 它还负责发现「手指碰了屏幕」：窗口带 FLAG_WATCH_OUTSIDE_TOUCH，别处按下时系统通知一声（[onOutside]），
+ * 那一下照常交给下面的应用。
  */
 @SuppressLint("ViewConstructor")
 class BubbleView(
     ctx: Context,
     private val wm: WindowManager,
-    windowType: Int,
     private val onTap: () -> Unit,
     private val onLongPress: () -> Unit,
+    private val onOutside: () -> Unit,
     private val onMoved: (side: String, yFraction: Double) -> Unit
 ) : View(ctx) {
+    enum class Mode {
+        /** 开着，等画面停下 */
+        READY,
+        /** 正在识别、翻译：外圈转动，按进度填满 */
+        WORKING,
+        /** 译文已显示：绿色对勾 */
+        DONE,
+        /** 用户暂停了：灰色 + 暂停符号 */
+        PAUSED,
+        /** 没有录屏授权：灰色 + 黄点 */
+        OFF,
+        /** 出错了：红色叹号 */
+        ERROR
+    }
+
+    var mode = Mode.READY
+        set(v) {
+            if (field == v) return
+            field = v
+            progress = 0f
+            val filter = if (v == Mode.PAUSED || v == Mode.OFF) grey else null
+            for (p in arrayOf(lava, glow, shade)) p.colorFilter = filter
+            contentDescription = when (v) {
+                Mode.READY -> "LavaTranslate，自动翻译已开启，点按暂停，长按打开菜单"
+                Mode.WORKING -> "LavaTranslate，正在翻译"
+                Mode.DONE -> "LavaTranslate，已翻译，点按暂停，长按打开菜单"
+                Mode.PAUSED -> "LavaTranslate，已暂停，点按继续"
+                Mode.OFF -> "LavaTranslate，点按开启翻译"
+                Mode.ERROR -> "LavaTranslate，翻译出错"
+            }
+            if (attached && visibility == VISIBLE) wake()
+            invalidate()
+        }
+
+    /** 翻译进度 0..1（[Mode.WORKING]），0 表示还在识别 */
+    var progress = 0f
+        set(v) {
+            field = v
+            invalidate()
+        }
+
     private val density = resources.displayMetrics.density
     val orb = (ORB_DP * density).roundToInt()
     private val pad = (PAD_DP * density).roundToInt() // 留给阴影
@@ -47,8 +94,9 @@ class BubbleView(
 
     val params = WindowManager.LayoutParams(
         orb + pad * 2, orb + pad * 2,
-        windowType,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.START
@@ -62,13 +110,6 @@ class BubbleView(
         layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
     }
 
-    /** 截屏授权已失效（下次点击会先弹系统授权） */
-    var needsConsent = false
-        set(v) {
-            field = v
-            invalidate()
-        }
-
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -80,7 +121,28 @@ class BubbleView(
     private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shine = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(242, 255, 255, 255) }
-    private val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 214, 10) }
+    private val badge = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2 * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = Color.WHITE
+    }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 4 * density
+        color = Color.argb(150, 13, 11, 10)
+    }
+    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 4 * density
+        strokeCap = Paint.Cap.ROUND
+        color = Color.rgb(255, 170, 40)
+    }
+    private val ring = RectF()
+    private val check = Path()
+    private val grey = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
     private val badgeRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 2 * density
@@ -135,17 +197,62 @@ class BubbleView(
         canvas.drawPath(drop, lava)
         canvas.drawPath(drop, shade)
         canvas.drawPath(drop, shine)
-        for (l in lines) canvas.drawRoundRect(l, l.height() / 2, l.height() / 2, text)
-        if (needsConsent) {
-            val bx = pad + orb - orb * 0.16f
-            val by = pad + orb * 0.16f
-            canvas.drawCircle(bx, by, orb * 0.12f, badge)
-            canvas.drawCircle(bx, by, orb * 0.12f, badgeRim)
+        if (mode == Mode.PAUSED) {
+            // 两道竖线代替两行文字
+            val bw = orb * 0.075f
+            val bh = orb * 0.2f
+            val cy = lines[0].top + (lines[1].bottom - lines[0].top) / 2
+            for (dx in floatArrayOf(-orb * 0.08f, orb * 0.08f)) canvas.drawRoundRect(c + dx - bw / 2, cy - bh / 2, c + dx + bw / 2, cy + bh / 2, bw / 2, bw / 2, text)
+        } else for (l in lines) canvas.drawRoundRect(l, l.height() / 2, l.height() / 2, text)
+        when (mode) {
+            Mode.WORKING -> drawRing(canvas, c, r)
+            Mode.DONE -> drawBadge(canvas, Color.rgb(38, 178, 104)) { x, y, s ->
+                check.rewind()
+                check.moveTo(x - s * 0.45f, y + s * 0.02f)
+                check.lineTo(x - s * 0.1f, y + s * 0.36f)
+                check.lineTo(x + s * 0.46f, y - s * 0.32f)
+                canvas.drawPath(check, mark)
+            }
+            Mode.OFF -> drawBadge(canvas, Color.rgb(255, 196, 10)) { _, _, _ -> }
+            Mode.ERROR -> drawBadge(canvas, Color.rgb(230, 50, 50)) { x, y, s ->
+                canvas.drawLine(x, y - s * 0.45f, x, y + s * 0.08f, mark)
+                canvas.drawPoint(x, y + s * 0.46f, mark)
+            }
+            else -> {}
         }
     }
 
+    /** 外圈：识别时一小段一直转；翻译时从顶上开始按进度填，同时有一点光在走，看得出没卡住 */
+    private fun drawRing(canvas: Canvas, c: Float, r: Float) {
+        val rr = r + 3 * density
+        ring.set(c - rr, c - rr, c + rr, c + rr)
+        canvas.drawOval(ring, track)
+        val turn = SystemClock.uptimeMillis() % TURN_MS * 360f / TURN_MS
+        if (progress <= 0f) {
+            arc.alpha = 255
+            canvas.drawArc(ring, turn - 90f, 90f, false, arc)
+        } else {
+            arc.alpha = 255
+            canvas.drawArc(ring, -90f, 360f * progress.coerceAtMost(1f), false, arc)
+            arc.alpha = 120
+            canvas.drawArc(ring, turn - 90f, 40f, false, arc)
+        }
+        if (visibility == VISIBLE) postInvalidateDelayed(FRAME_MS)
+    }
+
+    private inline fun drawBadge(canvas: Canvas, color: Int, symbol: (x: Float, y: Float, r: Float) -> Unit) {
+        val br = orb * 0.17f
+        val bx = pad + orb - br * 0.8f
+        val by = pad + br * 0.8f
+        badge.color = color
+        canvas.drawCircle(bx, by, br, badge)
+        canvas.drawCircle(bx, by, br, badgeRim)
+        symbol(bx, by, br)
+    }
+
     // ------------------------------------------------------------ 位置
-    private var side = "right"
+    var side = "right"
+        private set
     private var yFraction = 0.38
 
     fun place(side: String, yFraction: Double) {
@@ -154,15 +261,43 @@ class BubbleView(
         val size = Screen.size(context)
         params.x = edgeX(side, size.x)
         params.y = clampY((yFraction * size.y).roundToInt() - pad, size.y)
-        if (isAttachedToWindow) wm.updateViewLayout(this, params)
+        if (attached) wm.updateViewLayout(this, params)
     }
 
-    private fun edgeX(side: String, screenW: Int) = edgeX(side, screenW, orb, pad, margin)
+    private fun edgeX(side: String, screenW: Int) = if (side == "left") margin - pad else screenW - margin - orb - pad
 
-    private fun clampY(y: Int, screenH: Int) = clampY(context, y, screenH, orb, pad, margin)
+    private fun clampY(y: Int, screenH: Int): Int {
+        val top = Screen.content(context, Screen.size(context).x, screenH).top
+        return y.coerceIn(top + margin - pad, screenH - Screen.navBottom(context) - orb - margin - pad)
+    }
 
     /** 球在屏幕上的位置（物理像素） */
-    fun orbRect() = android.graphics.Rect(params.x + pad, params.y + pad, params.x + pad + orb, params.y + pad + orb)
+    fun orbRect() = Rect(params.x + pad, params.y + pad, params.x + pad + orb, params.y + pad + orb)
+
+    /** 整个窗口（含阴影、外圈）；没显示时是空的 */
+    fun bounds() = if (attached && visibility == VISIBLE) Rect(params.x, params.y, params.x + params.width, params.y + params.height) else Rect()
+
+    /** 已经加到屏幕上（isAttachedToWindow 要等到下一帧才变） */
+    var attached = false
+        private set
+
+    fun attach() {
+        if (!attached) wm.addView(this, params)
+        attached = true
+    }
+
+    fun detach() {
+        removeCallbacks(rest)
+        snap?.cancel()
+        if (attached) wm.removeViewImmediate(this)
+        attached = false
+    }
+
+    /** 重新加到最上面（后加的窗口在上） */
+    fun raise() {
+        detach()
+        attach()
+    }
 
     // ------------------------------------------------------------ 显示
     fun show() {
@@ -172,16 +307,22 @@ class BubbleView(
         scheduleRest()
     }
 
-    /** 截屏前立刻藏起（不能有淡出动画，否则会被截进去） */
-    fun hideNow() {
+    /** 回复框打开时藏起，不挡着 */
+    fun hide() {
         animate().cancel()
         removeCallbacks(rest)
         alpha = 0f
-        visibility = INVISIBLE
+        visibility = GONE
+    }
+
+    /** 状态变了：恢复不透明，过一会儿再变淡 */
+    private fun wake() {
+        animate().alpha(1f).setDuration(120).start()
+        scheduleRest()
     }
 
     /** 一段时间不碰就变淡，不挡内容 */
-    private val rest = Runnable { animate().alpha(0.62f).setDuration(600).start() }
+    private val rest = Runnable { if (mode != Mode.WORKING && mode != Mode.ERROR) animate().alpha(0.62f).setDuration(600).start() }
 
     private fun scheduleRest() {
         removeCallbacks(rest)
@@ -212,6 +353,7 @@ class BubbleView(
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
+            MotionEvent.ACTION_OUTSIDE -> onOutside()
             MotionEvent.ACTION_DOWN -> {
                 snap?.cancel()
                 downX = e.rawX
@@ -264,7 +406,7 @@ class BubbleView(
             spring = SpringForce(target).setStiffness(520f).setDampingRatio(0.72f)
             addUpdateListener { _, v, _ ->
                 params.x = v.roundToInt()
-                if (isAttachedToWindow) wm.updateViewLayout(this@BubbleView, params)
+                if (attached) wm.updateViewLayout(this@BubbleView, params)
             }
             start()
         }
@@ -275,23 +417,8 @@ class BubbleView(
         private const val PAD_DP = 14
         private const val MARGIN_DP = 6
 
-        private fun edgeX(side: String, screenW: Int, orb: Int, pad: Int, margin: Int) = if (side == "left") margin - pad else screenW - margin - orb - pad
-
-        private fun clampY(ctx: Context, y: Int, screenH: Int, orb: Int, pad: Int, margin: Int): Int {
-            val top = Screen.content(ctx, Screen.size(ctx).x, screenH).top
-            return y.coerceIn(top + margin - pad, screenH - Screen.navBottom(ctx) - orb - margin - pad)
-        }
-
-        /** 悬浮球没显示时（用无障碍按钮、快捷开关打开），翻译界面里的球放在它平时停靠的位置 */
-        fun restingRect(ctx: Context, side: String, yFraction: Double): android.graphics.Rect {
-            val d = ctx.resources.displayMetrics.density
-            val orb = (ORB_DP * d).roundToInt()
-            val pad = (PAD_DP * d).roundToInt()
-            val margin = (MARGIN_DP * d).roundToInt()
-            val size = Screen.size(ctx)
-            val x = edgeX(side, size.x, orb, pad, margin) + pad
-            val y = clampY(ctx, (yFraction * size.y).roundToInt() - pad, size.y, orb, pad, margin) + pad
-            return android.graphics.Rect(x, y, x + orb, y + orb)
-        }
+        /** 外圈转一圈的时间、每隔多久画一帧（不用跟满刷新率，省电） */
+        private const val TURN_MS = 1100L
+        private const val FRAME_MS = 33L
     }
 }

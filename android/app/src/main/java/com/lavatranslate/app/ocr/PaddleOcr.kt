@@ -9,6 +9,7 @@ import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.FloatBuffer
+import java.util.concurrent.CancellationException
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -90,8 +91,10 @@ class PaddleOcr(private val ctx: Context, private val threads: Int = min(4, Runt
 
     private fun asset(path: String) = ctx.assets.open(path).use { it.readBytes() }
 
+    /** alive 返回 false（这一屏已经划走了）时尽快停下，抛 [CancellationException]，不耽误下一屏 */
     @Synchronized
-    fun recognize(data: ByteArray, w: Int, h: Int): List<Line> {
+    fun recognize(data: ByteArray, w: Int, h: Int, alive: () -> Boolean = { true }): List<Line> {
+        if (!alive()) throw CancellationException()
         init()
         val t0 = SystemClock.elapsedRealtime()
         val boxes = detect(data, w, h)
@@ -100,7 +103,7 @@ class PaddleOcr(private val ctx: Context, private val threads: Int = min(4, Runt
             timing = mapOf("det" to t1 - t0, "rec" to 0L)
             return emptyList()
         }
-        val texts = recognizeBoxes(data, w, h, boxes)
+        val texts = recognizeBoxes(data, w, h, boxes, alive)
         timing = mapOf("det" to t1 - t0, "rec" to SystemClock.elapsedRealtime() - t1)
         // 低置信度的行也保留位置，由模型看图补全（例如 OCR 不支持的文字）
         return boxes.mapIndexed { i, b ->
@@ -249,7 +252,7 @@ class PaddleOcr(private val ctx: Context, private val threads: Int = min(4, Runt
     private class Item(val i: Int, val ratio: Float)
     private class Decoded(val chars: List<String>, val steps: List<Int>, val score: Float)
 
-    private fun recognizeBoxes(data: ByteArray, W: Int, H: Int, boxes: List<Box>): List<Rec> {
+    private fun recognizeBoxes(data: ByteArray, W: Int, H: Int, boxes: List<Box>, alive: () -> Boolean): List<Rec> {
         val items = boxes.mapIndexed { i, b ->
             val w = if (b.vertical) b.rect.height() else b.rect.width()
             val h = if (b.vertical) b.rect.width() else b.rect.height()
@@ -260,6 +263,7 @@ class PaddleOcr(private val ctx: Context, private val threads: Int = min(4, Runt
         // 宽高比相近的分到一批，按批内最宽者补齐
         var k = 0
         while (k < items.size) {
+            if (!alive()) throw CancellationException()
             val batch = arrayListOf(items[k])
             var maxRatio = max(REC_MIN_W.toFloat() / REC_H, items[k].ratio)
             while (k + batch.size < items.size && batch.size < 24) {

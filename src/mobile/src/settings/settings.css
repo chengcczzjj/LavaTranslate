@@ -1,4 +1,4 @@
-/* 手机版设置页 */
+/* 手机版应用界面：首页、翻译服务、更多设置 */
 :root {
   --font: system-ui, 'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', sans-serif;
   --card: rgba(255, 255, 255, 0.045);
@@ -35,33 +35,23 @@ body {
   margin: 0 auto;
   padding-left: 16px;
   padding-right: 16px;
+}
+
+.s-page {
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
-
-.s-head {
+.s-page-head {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin: 4px 4px 8px;
+  gap: 4px;
+  margin-left: -8px;
 }
-.s-logo {
-  width: 52px;
-  height: 52px;
-  display: block;
-  filter: drop-shadow(0 8px 18px rgba(255, 90, 31, 0.3));
-}
-.s-head h1 {
+.s-page-head h1 {
   margin: 0;
-  font-size: 21px;
-  font-weight: 750;
-  letter-spacing: 0.2px;
-}
-.s-head p {
-  margin: 2px 0 0;
-  font-size: 12.5px;
-  color: var(--text-3);
+  font-size: 19px;
+  font-weight: 700;
 }
 
 .s-card {
@@ -92,114 +82,190 @@ body {
   text-decoration: underline;
 }
 
-/* ---------------------------------------------------------------- 悬浮球卡片 */
+/* ---------------------------------------------------------------- 首页 */
 .s-hero {
-  position: relative;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 26px 18px 18px;
+  border-radius: 26px;
+  text-align: center;
+  background:
+    radial-gradient(90% 70% at 50% 0%, rgba(255, 110, 50, 0.1), transparent 70%),
+    var(--card);
+  border: 1px solid var(--card-border);
 }
 .s-hero.on {
-  border-color: rgba(255, 140, 90, 0.35);
+  border-color: rgba(255, 140, 90, 0.4);
   background:
-    radial-gradient(120% 120% at 0% 0%, rgba(255, 90, 31, 0.16), transparent 60%),
+    radial-gradient(110% 90% at 50% 0%, rgba(255, 90, 31, 0.24), transparent 70%),
     var(--card);
 }
-.s-hero-top {
-  display: flex;
-  align-items: center;
-  gap: 14px;
+.s-hero h1 {
+  margin: 16px 0 0;
+  font-size: 22px;
+  font-weight: 750;
+}
+.s-hero p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
 }
 .s-orb {
-  flex: none;
-  width: 52px;
-  height: 52px;
+  position: relative;
+  width: 76px;
+  height: 76px;
   border-radius: 50%;
   background: var(--orb-grad);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
   display: grid;
   place-items: center;
-  filter: grayscale(0.85) brightness(0.7);
-  transition: filter 0.4s var(--ease), box-shadow 0.4s var(--ease);
 }
 .s-orb.on {
-  filter: none;
   box-shadow:
-    0 8px 22px rgba(255, 90, 31, 0.35),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+    0 0 0 4px rgba(255, 122, 74, 0.35),
+    0 10px 30px rgba(255, 90, 31, 0.45);
 }
 .s-orb svg {
   height: 62%;
   width: auto;
 }
-.s-hero-text {
-  flex: 1;
-  min-width: 0;
-}
-.s-hero-title {
+.s-main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  height: 56px;
+  margin-top: 20px;
+  border-radius: 18px;
   font-size: 17px;
   font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #f03a22, #ff7a1f);
+  box-shadow: 0 12px 28px rgba(220, 50, 16, 0.32);
 }
-.s-hero-line {
-  margin-top: 3px;
-  font-size: 12.5px;
-  line-height: 1.45;
+.s-main:active {
+  filter: brightness(0.92);
+}
+.s-main.stop {
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: none;
+}
+.s-quiet {
+  height: 44px;
+  margin-bottom: -10px;
+  padding: 0 16px;
+  font-size: 13.5px;
   color: var(--text-2);
 }
-.s-checks {
+
+/* 第一次用要做的几步 */
+.s-steps-list {
+  width: 100%;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-top: 14px;
+  text-align: left;
 }
-.s-checks:empty {
-  display: none;
-}
-.s-tip {
+.s-steps-list li {
   display: flex;
-  gap: 8px;
-  margin-top: 14px;
-  padding: 10px 12px;
+  gap: 12px;
+  padding: 12px 14px;
   border-radius: 14px;
-  font-size: 12.5px;
-  line-height: 1.55;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-3);
+}
+.s-steps-list li.now {
+  color: var(--text);
+  background: rgba(255, 90, 31, 0.13);
+  box-shadow: inset 0 0 0 1px rgba(255, 122, 74, 0.45);
+}
+.s-steps-list li.ok {
   color: var(--text-2);
-  background: rgba(255, 255, 255, 0.04);
 }
-.s-tip svg {
-  flex: none;
+.s-steps-list b {
+  display: block;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 24px;
+}
+.s-steps-list small {
+  display: block;
   margin-top: 2px;
-  color: #ffb496;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
 }
-
-.s-check {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 10px 10px 12px;
-  border-radius: 14px;
-  background: rgba(255, 184, 48, 0.08);
-  border: 1px solid rgba(255, 184, 48, 0.2);
-}
-.s-check.ok {
-  background: rgba(61, 220, 151, 0.07);
-  border-color: rgba(61, 220, 151, 0.16);
-}
-.s-check-icon {
+.s-step-no {
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  color: #ffc35c;
+  font-size: 13px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.1);
 }
-.s-check.ok .s-check-icon {
+.now .s-step-no {
+  color: #fff;
+  background: #f0512a;
+}
+.ok .s-step-no {
   color: #0e0e14;
   background: var(--ok);
 }
-.s-check-text {
-  flex: 1;
-  min-width: 0;
-  font-size: 13.5px;
+
+.s-list {
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--card-border);
+}
+.s-list .s-row {
+  height: 56px;
+  margin: 0;
+  padding: 0 14px 0 16px;
+  border-radius: 0;
+  background: none;
+}
+.s-list .s-row + .s-row {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.s-list .s-row:active {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.s-how {
+  padding: 4px 16px 0;
+}
+.s-how h2 {
+  margin: 0 0 10px;
+  font-size: 13px;
   font-weight: 600;
+  color: var(--text-3);
+}
+.s-how > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.s-how b {
+  font-weight: 650;
+  color: var(--text);
+}
+.s-how svg {
+  flex: none;
+  color: #ffaa8c;
 }
 
 /* ---------------------------------------------------------------- 开关、按钮、输入 */
@@ -288,84 +354,6 @@ body {
 .s-input.mono {
   font-family: ui-monospace, 'Roboto Mono', monospace;
   font-size: 13.5px;
-}
-
-/* ---------------------------------------------------------------- 截屏方式 */
-.s-modes {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.s-mode {
-  display: flex;
-  gap: 12px;
-  padding: 12px;
-  border-radius: 16px;
-  text-align: left;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  background: rgba(255, 255, 255, 0.025);
-}
-.s-mode.on {
-  border-color: rgba(255, 122, 74, 0.55);
-  background: rgba(255, 90, 31, 0.1);
-}
-.s-mode:disabled {
-  opacity: 0.45;
-}
-.s-radio {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  margin-top: 1px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  display: grid;
-  place-items: center;
-}
-.s-mode.on .s-radio {
-  border-color: #ff8c5f;
-}
-.s-radio-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #ff6a3d, #ffa53a);
-}
-.s-mode-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.s-mode-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 14.5px;
-  font-weight: 650;
-}
-.s-mode-title em,
-.s-model-id em {
-  font-style: normal;
-  font-size: 10.5px;
-  font-weight: 700;
-  padding: 1px 6px;
-  border-radius: 6px;
-  color: #fff;
-  background: linear-gradient(135deg, #f03a22, #ff8a1f);
-}
-.s-mode-desc {
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--text-2);
-}
-.s-a11y {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
-}
-.s-a11y .s-small {
-  margin: 0 4px;
 }
 
 /* ---------------------------------------------------------------- 翻译服务 */
@@ -551,7 +539,7 @@ body {
 .s-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   width: 100%;
   height: 50px;
   margin-top: 14px;
@@ -564,7 +552,8 @@ body {
   background: rgba(255, 255, 255, 0.08);
 }
 .s-row-label {
-  font-size: 14px;
+  flex: none;
+  font-size: 15px;
   font-weight: 600;
 }
 .s-row-value {
@@ -576,13 +565,15 @@ body {
   text-align: right;
   font-size: 13px;
   color: var(--text-2);
-  font-family: ui-monospace, 'Roboto Mono', monospace;
 }
 .s-row-value.warn {
   color: #ffc35c;
-  font-family: inherit;
 }
-.s-row-chev {
+.s-row > svg {
+  flex: none;
+  color: #ffaa8c;
+}
+.s-row > .s-row-chev {
   color: var(--text-3);
 }
 .s-test {
@@ -723,11 +714,6 @@ body {
 }
 
 /* ---------------------------------------------------------------- 翻译偏好 */
-.s-field + .s-field,
-.s-toggle-row + .s-field,
-.s-field + .s-toggle-row {
-  margin-top: 16px;
-}
 .s-field-head {
   display: flex;
   align-items: center;
@@ -901,7 +887,7 @@ body {
 .s-small.warn {
   color: #ffc35c;
 }
-.s-upd-auto {
+#update > .s-toggle-row {
   margin-top: 14px;
 }
 
@@ -909,159 +895,51 @@ body {
   animation: spin 0.8s linear infinite;
 }
 
-/* ---------------------------------------------------------------- 省电 */
-.s-power-note {
-  margin: 14px 2px 0;
-}
-.s-quit {
-  width: 100%;
-  margin-top: 12px;
-  justify-content: center;
-  color: #ff8a70;
-}
-.s-langs + .s-small {
-  margin: 8px 2px 0;
-}
-
-/* ---------------------------------------------------------------- 无障碍模式 */
-.s-note {
-  margin: 0 2px 12px;
-}
-.s-card > .s-note:last-child {
-  margin-bottom: 0;
-}
-.s-enable {
+/* ---------------------------------------------------------------- 更多设置 */
+.s-stack {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin-top: 16px;
+  gap: 18px;
 }
-.s-enable-steps {
-  margin: 0;
-  padding: 12px 14px 12px 32px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.035);
-  font-size: 13px;
-  line-height: 1.65;
-  color: var(--text-2);
+.s-tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
-.s-enable-steps li + li {
-  margin-top: 6px;
+.s-tiles .s-btn {
+  height: 46px;
+  padding: 0 6px;
 }
-.s-enable-steps b {
-  color: var(--text);
-  font-weight: 650;
+.s-after {
+  margin: 10px 2px 0;
 }
-.s-enable-steps button {
-  color: #ffaa8c;
-  text-decoration: underline;
+
+/* ---------------------------------------------------------------- 选语言 */
+.s-lang-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  overflow-y: auto;
 }
-.s-enable .s-small {
-  margin: 0 4px;
-}
-.s-leftover > div {
+.s-lang-item {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
-}
-.s-leftover b {
-  color: var(--text);
-  font-weight: 650;
-}
-.s-ways {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
-}
-.s-ways-title {
-  margin: 0 2px 4px;
-  font-size: 12px;
+  gap: 2px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  font-size: 15px;
   font-weight: 600;
-  letter-spacing: 0.3px;
-  color: var(--text-3);
+  text-align: left;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid transparent;
 }
-.s-way {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 2px;
+.s-lang-item.on {
+  background: rgba(255, 90, 31, 0.2);
+  border-color: rgba(255, 122, 74, 0.55);
 }
-.s-way + .s-way {
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
-}
-.s-way-icon {
-  flex: none;
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
-  display: grid;
-  place-items: center;
-  color: #ffb496;
-  background: rgba(255, 122, 74, 0.1);
-}
-.s-way-orb {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--orb-grad);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
-}
-.s-way-orb svg {
-  height: 62%;
-  width: auto;
-}
-.s-way-icon:has(.s-way-orb) {
-  background: none;
-}
-.s-way-text {
-  flex: 1;
-  min-width: 0;
-}
-.s-way-btns {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 0 2px 2px 48px;
-}
-.s-way-note {
-  margin: 8px 2px 0 48px;
-}
-.s-chip {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 13px;
+.s-lang-item small {
   font-size: 12px;
-  font-weight: 650;
-  color: var(--text-2);
-  background: rgba(255, 255, 255, 0.07);
-}
-.s-chip.ok {
-  color: var(--ok);
-  background: rgba(61, 220, 151, 0.1);
-}
-.s-panel-btn {
-  margin-bottom: 10px;
-}
-.s-way-lead {
-  margin: 0 2px 14px;
-  line-height: 1.6;
-}
-.s-way-lead b {
-  color: var(--text);
-  font-weight: 650;
-}
-.s-way-app {
-  width: 30px;
-  height: 30px;
-  display: block;
-}
-.s-way-icon:has(.s-way-app) {
-  background: none;
+  font-weight: 500;
+  color: var(--text-3);
 }

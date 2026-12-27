@@ -10,15 +10,12 @@ export interface MobileSettings {
   replyTone: 'auto' | 'formal' | 'casual'
   styleHint: string
   keepProperNouns: boolean
-  /** projection：系统截屏授权（每次会话授权一次）；accessibility：无障碍免授权 */
-  captureMode: 'projection' | 'accessibility'
-  bubbleEnabled: boolean
   bubbleSide: 'left' | 'right'
   bubbleY: number
   firstRunDone: boolean
   /** 自动检查更新（Wi-Fi 下自动下载） */
   autoUpdate: boolean
-  /** 多久不用悬浮球就自动退出（分钟，0 = 从不） */
+  /** 多久不用就自动退出（分钟，0 = 从不） */
   idleExit: number
   /** 系统打开省电模式时自动退出 */
   saverExit: boolean

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { stripTypeScriptTypes } from 'node:module'
 import { matchesTargetLanguage } from '../src/main/ocr-language.ts'
+import { coverColor, fillPixels, inkColor, joinRows } from '../src/mobile/src/overlay/see-through.ts'
 
 test('skip aligned OCR locally, preserving mixed languages and Chinese script conversion', async () => {
   for (const [target, texts, expected] of [
@@ -71,6 +72,65 @@ test('desktop and mobile translation pipelines pass complete OCR line sets witho
   const mobileSrc = readFileSync(new URL('../src/mobile/src/overlay/MobileOverlay.tsx', import.meta.url), 'utf8')
   assert.equal(/LiveCache|live-cache|liveCache/.test(mainSrc), false, 'desktop main pipeline must not splice partial cached blocks')
   assert.equal(/LiveCache|live-cache|liveCache/.test(mobileSrc), false, 'mobile overlay pipeline must not splice partial cached blocks')
+})
+
+// 安卓译文窗口只有 80% 不透明（再高系统就不让触摸穿过），原文会透出两成；see-through.ts 负责抵消
+test('Android see-through patches hide the original text at the window opacity limit', () => {
+  const W = 60
+  const H = 20
+  const ALPHA = 0.8
+  const page = (bg, ink) => {
+    const px = new Uint8Array(W * H * 4)
+    for (let i = 0; i < W * H; i++) px.set([...(i % 5 < 2 ? ink : bg), 255], i * 4)
+    return px
+  }
+  const rect = { x: 0, y: 0, w: W, h: H }
+  for (const [name, bg, ink] of [
+    ['black on white', [255, 255, 255], [0, 0, 0]],
+    ['white on black', [0, 0, 0], [255, 255, 255]],
+    ['white on blue', [0, 122, 255], [255, 255, 255]],
+    ['grey on dark', [28, 28, 30], [142, 142, 147]]
+  ]) {
+    const px = page(bg, ink)
+    const shown = coverColor(px, W, H, [rect], bg, ALPHA)
+    const drawn = fillPixels(px, W, H, rect, shown, ALPHA, [0, 0, 0, 0])
+    const seen = (i, c) => ALPHA * drawn[i * 4 + c] + (1 - ALPHA) * px[i * 4 + c]
+    for (let c = 0; c < 3; c++) {
+      let lo = 255
+      let hi = 0
+      for (let i = 0; i < W * H; i++) {
+        lo = Math.min(lo, seen(i, c))
+        hi = Math.max(hi, seen(i, c))
+      }
+      assert.ok(hi - lo <= 6, `${name}: original text shows through by ${hi - lo} levels`)
+      assert.ok(Math.abs(shown[c] - bg[c]) <= 50, `${name}: patch drifts too far from the page colour`)
+    }
+    const text = inkColor(ink, bg, shown, ALPHA).map((v, c) => ALPHA * v + (1 - ALPHA) * bg[c])
+    const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    assert.ok(Math.abs(lum(text) - lum(shown)) >= Math.abs(lum(ink) - lum(bg)) * 0.6, `${name}: translated text loses its contrast`)
+  }
+  // 窗口完全不透明时（菜单、回复框打开）不用补偿
+  assert.deepEqual(coverColor(page([255, 255, 255], [0, 0, 0]), W, H, [rect], [255, 255, 255], 1), [255, 255, 255])
+  // 同一段相邻的几行合成一整块，旁边一栏的文字不并进来
+  const lines = [{ x: 0, y: 0, w: 50, h: 10 }, { x: 0, y: 14, w: 40, h: 10 }, { x: 70, y: 0, w: 50, h: 10 }]
+  assert.deepEqual(joinRows(lines, 3, () => true), [
+    { x: 0, y: 0, w: 50, h: 24, round: [3, 3, 3, 3] },
+    { x: 70, y: 0, w: 50, h: 10, round: [3, 3, 3, 3] }
+  ])
+  // 译文比原文宽时，同一行会有两块起点相同的底色，也要并进来
+  assert.deepEqual(joinRows([lines[0], { x: 0, y: 0, w: 60, h: 11 }], 3, () => true), [{ x: 0, y: 0, w: 60, h: 11, round: [3, 3, 3, 3] }])
+  // 短的那行后面有图标：不盖住它，只填两行之间的缝
+  assert.deepEqual(joinRows(lines.slice(0, 2), 3, () => false), [
+    { x: 0, y: 0, w: 50, h: 10, round: [3, 3, 0, 0] },
+    { x: 0, y: 10, w: 40, h: 4, round: [0, 0, 0, 0] },
+    { x: 0, y: 14, w: 40, h: 10, round: [0, 0, 3, 3] }
+  ])
+})
+
+test('Android has a single way to start: screen-recording consent, no accessibility service', () => {
+  const manifest = readFileSync(new URL('../android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8')
+  assert.equal(/BIND_ACCESSIBILITY_SERVICE|AccessibilityService/.test(manifest), false)
+  assert.match(manifest, /android:foregroundServiceType="mediaProjection\|specialUse"/)
 })
 
 import { createHash } from 'node:crypto'

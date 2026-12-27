@@ -48,7 +48,8 @@ const PatchGroup = memo(function PatchGroup({ L, peek, delay }: { L: Layout; pee
   )
 })
 
-const TextBlock = memo(function TextBlock({
+/** 一段译文的文字（安卓版的 LiveLayer 也用它） */
+export const TextBlock = memo(function TextBlock({
   L,
   peek,
   delay,
@@ -106,6 +107,28 @@ const TextBlock = memo(function TextBlock({
   )
 })
 
+/** 正在等译文的行：扫光的占位条 */
+export const Skeletons = memo(function Skeletons({ lines, pending, scale }: { lines: OcrLine[]; pending: Set<number> | null; scale: number }) {
+  return (
+    <AnimatePresence>
+      {pending &&
+        lines
+          .filter((l) => pending.has(l.id))
+          .map((l, i) => (
+            <motion.div
+              key={`s${l.id}`}
+              className="tl-skel"
+              style={{ left: l.box.x / scale, top: l.box.y / scale, width: l.box.w / scale, height: l.box.h / scale }}
+              initial={{ opacity: 0, scaleX: 0.6 }}
+              animate={{ opacity: 1, scaleX: 1 }}
+              exit={{ opacity: 0, transition: { duration: 0.25 } }}
+              transition={{ delay: Math.min(i * 0.018, 0.3), duration: 0.35, ease: EASE }}
+            />
+          ))}
+    </AnimatePresence>
+  )
+})
+
 export const TranslationLayer = memo(function TranslationLayer(p: LayerProps) {
   const incRef = useRef<IncrementalLayoutState | null>(null)
   const layouts = useMemo(() => {
@@ -123,22 +146,7 @@ export const TranslationLayer = memo(function TranslationLayer(p: LayerProps) {
 
   return (
     <div className="tl-layer" style={{ width: p.width, height: p.height }}>
-      <AnimatePresence>
-        {p.pending &&
-          p.lines
-            .filter((l) => p.pending!.has(l.id))
-            .map((l, i) => (
-              <motion.div
-                key={`s${l.id}`}
-                className="tl-skel"
-                style={{ left: l.box.x / p.scale, top: l.box.y / p.scale, width: l.box.w / p.scale, height: l.box.h / p.scale }}
-                initial={{ opacity: 0, scaleX: 0.6 }}
-                animate={{ opacity: 1, scaleX: 1 }}
-                exit={{ opacity: 0, transition: { duration: 0.25 } }}
-                transition={{ delay: Math.min(i * 0.018, 0.3), duration: 0.35, ease: EASE }}
-              />
-            ))}
-      </AnimatePresence>
+      <Skeletons lines={p.lines} pending={p.pending} scale={p.scale} />
 
       {/* 先画所有补丁，再画所有文字：相邻块的补丁不会盖住别的块的文字 */}
       {layouts.map((L) => (
