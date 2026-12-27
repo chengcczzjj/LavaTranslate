@@ -32,15 +32,15 @@
 
 | 平台 | 下载入口 | 第一次翻译 |
 | --- | --- | --- |
-| Windows 10/11 · x64 | [Windows 安装程序（.exe），v1.5.7](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.7/LavaTranslate-Setup-1.5.7.exe) | 双击托盘图标打开设置：可直接打开「**开启本地翻译**」（免 API Key），或登录 ChatGPT / 粘贴任意 API Key。按 **Win + 空格** 框选屏幕即可翻译。 |
-| macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v1.5.7](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.5.7/LavaTranslate-Mac-1.5.7-arm64.dmg) | 从菜单栏图标打开「设置」，启用本地离线翻译或配置云端服务。按 **Option + 空格**，按提示授予录屏权限后即可框选。 |
-| 安卓 10 及以上 · arm64 | [安卓安装包（APK），v1.4.7](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.7/LavaTranslate-Android-1.4.7.apk) | 打开应用填写 API Key。安卓 11 及以上在「无障碍」中启用 LavaTranslate，再点应用图标 →「翻译」。安卓 10 使用「截屏授权」。 |
+| Windows 10/11 · x64 | [Windows 安装程序（.exe），v2.0.0](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.0.0/LavaTranslate-Setup-2.0.0.exe) | 双击托盘图标打开设置：可直接打开「**开启本地翻译**」（免 API Key），或登录 ChatGPT / 粘贴任意 API Key。按 **Win + 空格** 框选屏幕即可翻译。 |
+| macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v2.0.0](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.0.0/LavaTranslate-Mac-2.0.0-arm64.dmg) | 从菜单栏图标打开「设置」，启用本地离线翻译或配置云端服务。按 **Option + 空格**，按提示授予录屏权限后即可框选。 |
+| 安卓 10 及以上 · arm64 | [安卓测试包（调试签名 APK），v2.0.0](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.0.0/LavaTranslate-Android-2.0.0-arm64-test.apk) · [v1.4.7 正式签名版](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.7/LavaTranslate-Android-1.4.7.apk) | 打开应用填写 API Key 并允许悬浮窗权限，点「**开始翻译**」同意录屏即可（调试签名测试包无法覆盖 1.4.7，需先卸载旧版）。 |
 
 Windows 安装程序尚未签名。如果 SmartScreen 显示「未知发布者」，确认文件来自上方发布链接后，点「更多信息 → 仍要运行」即可。
 
 ### 近期版本改动
 
-- **Windows 和 Mac 1.5.7** — 修复日英混排等多语种截图中只翻主语种而略过英文名字、双语同行标题、`@账号` 旁显示名及 `#标签` 的问题（云端与本地离线引擎同步强化），并修复左对齐行尾紧跟 emoji 时被误判右对齐的偏移问题。[版本说明](docs/releases/v1.5.7.md)
+- **Windows、Mac 与安卓 2.0.0** — 桌面端 PP-OCRv6 迁入独立工作线程彻底消除首次截图与闲置重载卡顿；macOS 关闭 ORT CPU 内存池使截屏间内存占用由约 1170 MB 降至约 140 MB；安卓全面重构为单一录屏入口、触摸穿透自动重翻与 80% 颜色补偿译文层及全新界面；同时包含日英混排人名/`#标签`全量翻译与行尾 emoji 对齐修正。[版本说明](docs/releases/v2.0.0.md)
 - **Windows 和 Mac 1.5.6** — 默认尽量翻译人名、物体名与品牌/软件/游戏名（仅跳过纯代码、命令、路径、链接、邮箱、`@账号`、版本号与带单位数字），在设置页新增可选的「保留专有名词与人名原文」开关（覆盖 12 国界面语言与安卓端），并修复本地离线引擎 `Hy-MT3-1.8B` 误跳过 `Sword/Shield`、`Yes/No` 等斜杠英文词的问题。[版本说明](docs/releases/v1.5.6.md)
 - **Windows 和 Mac 1.5.5** — 修复紧凑卡片与表单界面的原位排版错位（消除窄标题与下方宽正文交叠导致的标题漏显与正文首行居中偏移、统一各行左对齐基线、修复带边框输入框浅色占位符字号放大与底色偏差），并彻底移除块级译文缓存 `LiveCache`，根治二次框选与滚动续翻后的串段、重影与复制语序错乱。[版本说明](docs/releases/v1.5.5.md)
 - **Windows 和 Mac 1.5.4** — 在打包后的 macOS 版更新构建后自动清理失效的录屏与输入监控 TCC 记录，消除“系统开关仍显示已开启却无法截屏”的卡死问题（未来切换 Developer ID 签名后自动退场），并在设置页与授权弹窗新增手动「重置权限」按钮。[版本说明](docs/releases/v1.5.4.md)
