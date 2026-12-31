@@ -166,12 +166,21 @@ export function warmWin32() {
   winEnum32()
 }
 
+export const VK_LBUTTON = 0x01
+export const VK_RBUTTON = 0x02
 export const VK_SPACE = 0x20
 
 /** 某个键此刻是否按着（全局状态，焦点在别的软件也能读到）；读不到按键状态时返回 null */
 export function keyDown(vk: number): boolean | null {
   const u = win32()
   return u ? (u.GetAsyncKeyState(vk) & 0x8000) !== 0 : null
+}
+
+/** 鼠标按键此刻是否按着（同时兼容左右手互换鼠标主键设置；无法读取时返回 null） */
+export function mouseButtonDown(): boolean | null {
+  const l = keyDown(VK_LBUTTON)
+  if (l === null) return null
+  return l || Boolean(keyDown(VK_RBUTTON))
 }
 
 /** BrowserWindow.getNativeWindowHandle() → HWND（窗口句柄只用低 32 位） */

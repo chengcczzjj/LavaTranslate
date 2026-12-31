@@ -18,6 +18,13 @@
   pointer-events: none;
 }
 
+/* 锁定态下悬停小锁胶囊或拖拽小锁挪框时：显示清晰橙色虚线框标示翻译区域（同时保持 100% 鼠标穿透） */
+.live-region.is-locked.is-preview {
+  background: rgba(255, 90, 31, 0.045);
+  border: 1.5px dashed rgba(255, 90, 31, 0.92);
+  box-shadow: 0 0 0 3px rgba(255, 90, 31, 0.14);
+}
+
 /* 刚锁定时闪烁 1.2 秒提示锁定位置，随后淡出为零干扰微角标 */
 .live-region.is-locked.is-flashing {
   box-shadow:
@@ -199,11 +206,13 @@
   height: 100%;
   display: flex;
   align-items: flex-start;
-  justify-content: flex-end;
+  justify-content: flex-start;
   background: transparent;
 }
 
 .lp-measure {
+  width: max-content;
+  flex-shrink: 0;
   display: inline-flex;
   flex-direction: column;
   align-items: flex-end;
@@ -217,22 +226,29 @@
   gap: 3px;
   padding: 3px 5px;
   border-radius: 999px;
-  background: rgba(18, 18, 26, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+  background: rgba(18, 18, 26, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
   color: var(--text);
+  cursor: grab;
+  user-select: none;
+}
+.lp-capsule.is-dragging {
+  opacity: 1 !important;
+  cursor: grabbing;
+  border-color: rgba(255, 90, 31, 0.72);
 }
 
 .lp-capsule.is-locked-idle {
-  opacity: 0.44;
+  opacity: 0.68;
 }
 
 .lp-capsule.is-unlocked {
   border-radius: 11px;
   padding: 4px 6px;
   gap: 4px;
-  background: rgba(18, 18, 26, 0.94);
-  border-color: rgba(255, 90, 31, 0.42);
+  background: rgba(18, 18, 26, 0.95);
+  border-color: rgba(255, 90, 31, 0.45);
 }
 
 .lp-grip {
@@ -241,11 +257,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: grab;
+  cursor: inherit;
   border-radius: 999px;
-}
-.lp-grip:active {
-  cursor: grabbing;
 }
 
 .lp-dot {

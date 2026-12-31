@@ -433,7 +433,22 @@ const de: Messages = {
   'live.waiting': 'Überwache diesen Bereich auf Untertitel…',
   'live.pausedBadge': 'Live-Übersetzung pausiert',
   'live.regionHint': 'Ziehen zum Anpassen · Doppelklick zum Sperren',
-  'live.subtitleHint': 'Ziehen zum Verschieben · Seitenränder ziehen für Breite'
+  'live.subtitleHint': 'Ziehen zum Verschieben · Seitenränder ziehen für Breite',
+  "home.live": "Bereichs-Live",
+  "sc.live": "Bereich live übersetzen",
+  "live.dragRegionTip": "Hover zeigt Bereich · Ziehen bewegt den Übersetzungsbereich",
+  "tr.liveTitle": "Bereichsübersetzung (Live-Untertitel)",
+  "tr.liveIntro": "Bereich markieren und {key} drücken (oder das Live-Symbol klicken): Die dunkle Maske verschwindet sofort in den 🔒 100 %-Maus-Durchklickmodus. Über das Schlosssymbol fahren zeigt den gestrichelten Bereich, Ziehen am Schloss verschiebt den Bereich direkt, Klicken entsperrt zum Skalieren.",
+  "tr.liveMode": "Standardmodus für Live-Bereich",
+  "tr.liveModeDesc": "Anzeigestil beim Start der Live-Übersetzung (jederzeit umschaltbar)",
+  "tr.liveDetachedDesc": "Untertitel in einer schwebenden Milchglas-Leiste unter dem Bereich streamen (für Videos & Streams)",
+  "tr.liveOverlayDesc": "Text direkt im überwachten Bereich farblich passend überlagern (für Chats & Spiele-UI)",
+  "tr.liveBilingual": "Zweisprachige Untertitelleiste",
+  "tr.liveBilingualDesc": "Erkannten Originaltext über der Übersetzung in der Untertitelleiste anzeigen",
+  "tr.liveFontSize": "Schriftgröße der Untertitelleiste",
+  "tr.liveFontSizeDesc": "Standardschriftgröße für schwebende Untertitel (14–34 px)",
+  "tr.liveSlowTyping": "Verzögerung für langsamen Spieltext",
+  "tr.liveSlowTypingDesc": "Wartet länger (480 ms) bei Buchstabe-für-Buchstabe erscheinenden RPG-Dialogen"
 }
 
 export default de

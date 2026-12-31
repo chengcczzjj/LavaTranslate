@@ -245,6 +245,29 @@ function api(): Quartz | null {
   return quartz
 }
 
+let macBtnFn: ((stateId: number, button: number) => boolean) | null | undefined
+
+/** macOS 全局鼠标左键物理按下状态（用于免激活小窗拖拽防丢 mouseup 兜底；不可用时返回 null） */
+export function macMouseButtonDown(): boolean | null {
+  if (!isMac) return null
+  if (macBtnFn === undefined) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { load } = require('koffi') as typeof import('koffi')
+      const cg = load('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+      macBtnFn = cg.func('bool CGEventSourceButtonState(int stateID, uint32_t button)')
+    } catch {
+      macBtnFn = null
+    }
+  }
+  if (!macBtnFn) return null
+  try {
+    return Boolean(macBtnFn(0, 0))
+  } catch {
+    return null
+  }
+}
+
 const chinese = () => uiLang().startsWith('zh')
 let permissionDialog: Promise<void> | null = null
 let beforePermissionDialog: (() => void | Promise<void>) | null = null

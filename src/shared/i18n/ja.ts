@@ -433,7 +433,22 @@ const ja: Messages = {
   'live.waiting': 'この領域の字幕を待機中…',
   'live.pausedBadge': 'リアルタイム翻訳は一時停止中',
   'live.regionHint': 'ドラッグで監視範囲を調整 · ダブルクリックでロック',
-  'live.subtitleHint': 'ドラッグで字幕バーを移動 · 左右端で幅を調整'
+  'live.subtitleHint': 'ドラッグで字幕バーを移動 · 左右端で幅を調整',
+  "home.live": "領域リアルタイム翻訳",
+  "sc.live": "選択領域をリアルタイム翻訳",
+  "live.dragRegionTip": "ホバーで範囲表示 · ドラッグで翻訳領域ごと移動",
+  "tr.liveTitle": "領域翻訳（リアルタイム字幕）",
+  "tr.liveIntro": "字幕や会話エリアを囲んで {key}（またはツールバーのリアルタイムアイコン）を押すと開始：暗幕が消えて既定で 🔒 マウス操作 100% 透過になり、動画やゲームの邪魔になりません。角のロックにホバーすると点線枠が表示され、そのままドラッグで領域移動、クリックでロック解除・サイズ変更ができます。",
+  "tr.liveMode": "領域翻訳の既定モード",
+  "tr.liveModeDesc": "リアルタイム翻訳開始時の表示スタイル（実行中もワンクリックで切替可能）",
+  "tr.liveDetachedDesc": "監視領域は透明のまま、独立した字幕バーにストリーミング表示（動画・配信向き）",
+  "tr.liveOverlayDesc": "領域内の元の文字色を再現してその場に上書き表示（チャット・ゲーム画面向き）",
+  "tr.liveBilingual": "フローティング字幕の対訳表示",
+  "tr.liveBilingualDesc": "字幕バーに認識した原文と訳文を同時に表示します",
+  "tr.liveFontSize": "フローティング字幕の文字サイズ",
+  "tr.liveFontSizeDesc": "分離字幕バーの既定フォントサイズ（14–34 px）",
+  "tr.liveSlowTyping": "低速タイプライター台詞の待機延長",
+  "tr.liveSlowTypingDesc": "RPG やノベルゲームのゆっくり表示される台詞向けに待機時間（480 ms）を延ばします"
 }
 
 export default ja

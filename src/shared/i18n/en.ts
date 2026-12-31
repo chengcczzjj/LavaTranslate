@@ -433,7 +433,22 @@ const en: Messages = {
   'live.waiting': 'Watching this area for subtitles…',
   'live.pausedBadge': 'Live translation paused',
   'live.regionHint': 'Drag to adjust capture area · Double-click to lock',
-  'live.subtitleHint': 'Drag to move subtitle bar · Drag side edges to resize'
+  'live.subtitleHint': 'Drag to move subtitle bar · Drag side edges to resize',
+  "home.live": "Region translate",
+  "sc.live": "Live-translate region",
+  "live.dragRegionTip": "Hover to preview region · Drag to move translation area",
+  "tr.liveTitle": "Region translation (live subtitles)",
+  "tr.liveIntro": "Select a subtitle or dialogue region and press {key} (or click the Live button on the toolbar): the dark mask vanishes immediately into 🔒 100% mouse click-through mode so videos and games stay unobstructed. Hover over the corner lock pill to preview the dashed region, drag the lock pill to move the region directly, or click to unlock and resize.",
+  "tr.liveMode": "Default live display mode",
+  "tr.liveModeDesc": "Initial display style when starting live region translation (can be switched anytime)",
+  "tr.liveDetachedDesc": "Stream captions in a floating frosted-glass subtitle bar below a transparent region (ideal for videos & streams)",
+  "tr.liveOverlayDesc": "Replace text directly inside the pinned region using matched background colors (ideal for live chat & game UI)",
+  "tr.liveBilingual": "Bilingual floating subtitles",
+  "tr.liveBilingualDesc": "Show recognized original text above the translation on the floating subtitle bar",
+  "tr.liveFontSize": "Floating subtitle font size",
+  "tr.liveFontSizeDesc": "Default caption font size for the detached floating subtitle bar (14–34 px)",
+  "tr.liveSlowTyping": "Slow typewriter dialogue debounce",
+  "tr.liveSlowTypingDesc": "Wait longer (480 ms) before translating character-by-character RPG and visual-novel dialogue"
 }
 
 export default en

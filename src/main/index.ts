@@ -2209,13 +2209,23 @@ ipcMain.on('live:ready', (e) => {
 })
 
 ipcMain.on('live:patch', (_e, patch: LiveConfigPatch) => {
-  if (patch.targetLang) settings.update({ targetLang: patch.targetLang })
+  const sPatch: SettingsPatch = {}
+  if (patch.targetLang) sPatch.targetLang = patch.targetLang
+  if (patch.mode) sPatch.liveMode = patch.mode
+  if (typeof patch.bilingual === 'boolean') sPatch.liveBilingual = patch.bilingual
+  if (typeof patch.fontSize === 'number' && Number.isFinite(patch.fontSize)) sPatch.liveFontSize = patch.fontSize
+  if (typeof patch.slowTyping === 'boolean') sPatch.liveSlowTyping = patch.slowTyping
   liveController?.applyPatch(patch)
+  if (Object.keys(sPatch).length > 0) settings.update(sPatch)
   if (typeof patch.locked === 'boolean') updateTray()
 })
 
 ipcMain.on('live:pill-layout', (_e, msg: LivePillLayoutMsg) => {
   liveController?.onPillLayout(msg)
+})
+
+ipcMain.on('live:pill-hover', (_e, hovered: boolean) => {
+  liveController?.onPillHover(Boolean(hovered))
 })
 
 ipcMain.on('live:subtitle-height', (_e, height: number) => {
@@ -2754,6 +2764,15 @@ export const startup = app.whenReady().then(async () => {
     }
     if (next.replyTone !== prev.replyTone && isQuickHealthy(quickState)) {
       quickState.win.webContents.send('settings:changed', settings.public())
+    }
+    if (liveController?.isActive()) {
+      const lp: LiveConfigPatch = {}
+      if (next.liveMode !== prev.liveMode) lp.mode = next.liveMode
+      if (next.liveBilingual !== prev.liveBilingual) lp.bilingual = next.liveBilingual
+      if (next.liveFontSize !== prev.liveFontSize) lp.fontSize = next.liveFontSize
+      if (next.liveSlowTyping !== prev.liveSlowTyping) lp.slowTyping = next.liveSlowTyping
+      if (next.targetLang !== prev.targetLang) lp.targetLang = next.targetLang
+      if (Object.keys(lp).length > 0) liveController.applyPatch(lp)
     }
   })
 

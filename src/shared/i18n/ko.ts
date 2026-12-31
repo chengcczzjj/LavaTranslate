@@ -433,7 +433,22 @@ const ko: Messages = {
   'live.waiting': '이 영역의 자막을 감지하는 중…',
   'live.pausedBadge': '실시간 번역 일시정지됨',
   'live.regionHint': '드래그하여 감지 영역 조정 · 더블클릭하여 잠금',
-  'live.subtitleHint': '드래그하여 자막 바 이동 · 좌우 가장자리로 너비 조절'
+  'live.subtitleHint': '드래그하여 자막 바 이동 · 좌우 가장자리로 너비 조절',
+  "home.live": "영역 실시간 번역",
+  "sc.live": "선택 영역 실시간 번역",
+  "live.dragRegionTip": "마우스를 올려 영역 확인 · 드래그하여 번역 영역 이동",
+  "tr.liveTitle": "영역 번역 (실시간 자막)",
+  "tr.liveIntro": "자막이나 대화 영역을 선택한 뒤 {key} 키(또는 툴바의 실시간 아이콘)를 누르면 시작됩니다. 어두운 마스크가 즉시 사라지고 기본 🔒 100% 마우스 클릭 통과 상태가 되어 영상과 게임을 방해하지 않습니다. 모서리 잠금 캡슐에 마우스를 올리면 점선 영역이 표시되고, 드래그하면 영역 전체가 이동하며, 클릭하면 잠금을 해제해 크기를 조절할 수 있습니다.",
+  "tr.liveMode": "영역 번역 기본 모드",
+  "tr.liveModeDesc": "실시간 영역 번역 시작 시 기본 표시 방식 (실행 중 언제든 전환 가능)",
+  "tr.liveDetachedDesc": "감지 영역은 투명하게 유지하고 별도 플로팅 자막 바에 스트리밍 표시 (영상·방송용)",
+  "tr.liveOverlayDesc": "영역 내 원본 배경색에 맞춰 제자리에 번역문 덮어쓰기 (채팅·게임 UI용)",
+  "tr.liveBilingual": "플로팅 자막 원문 병기",
+  "tr.liveBilingualDesc": "플로팅 자막 바에 인식된 원문과 번역문을 함께 표시합니다",
+  "tr.liveFontSize": "플로팅 자막 글자 크기",
+  "tr.liveFontSizeDesc": "분리형 플로팅 자막 바의 기본 글자 크기 (14–34 px)",
+  "tr.liveSlowTyping": "느린 타이핑 대사 대기 연장",
+  "tr.liveSlowTypingDesc": "한 글자씩 천천히 출력되는 RPG·비주얼 노벨 대사를 위해 대기 시간(480 ms)을 늘립니다"
 }
 
 export default ko

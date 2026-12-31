@@ -3,8 +3,8 @@
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center">
-  <b>Drag over any part of your screen to translate it in place.</b><br>
-  Read text in images, on web pages and in chats. Write replies in your language and send them in theirs.
+  <b>Drag over any part of your screen to translate it in place — or pin a screen region to stream live subtitles for videos and games.</b><br>
+  Read text in images, web pages, unsubtitled videos, RPG dialogue, and live chats. Write replies in your language and send them in theirs.
 </p>
 
 <p align="center">
@@ -32,14 +32,15 @@
 
 | Platform | Download | First translation |
 | --- | --- | --- |
-| Windows 10/11 · x64 | [Windows installer (.exe), v2.1.1](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.1.1/LavaTranslate-Setup-2.1.1.exe) | Double-click the tray icon to turn on **Local offline translation** (no API key required) or connect ChatGPT / an API key. Press **Win + Space** and drag over text to translate. |
-| macOS · Apple Silicon (M-series) | [Mac installer (.dmg), v2.1.1](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.1.1/LavaTranslate-Mac-2.1.1-arm64.dmg) | Open **Settings** from the menu bar to enable local offline translation or add a cloud service. Press **Option + Space**, grant Screen Recording permission, then drag over text. |
+| Windows 10/11 · x64 | [Windows installer (.exe), v2.1.2](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.1.2/LavaTranslate-Setup-2.1.2.exe) | Double-click the tray icon to turn on **Local offline translation** (no API key required) or connect ChatGPT / an API key. Press **Win + Space** and drag over text to translate (press **F4** for live subtitles). |
+| macOS · Apple Silicon (M-series) | [Mac installer (.dmg), v2.1.2](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.1.2/LavaTranslate-Mac-2.1.2-arm64.dmg) | Open **Settings** from the menu bar to enable local offline translation or add a cloud service. Press **Option + Space**, grant Screen Recording permission, then drag over text (press **⌘ L** for live subtitles). |
 | Android 10+ · arm64 | [Android APK (test, debug-signed), v2.0.0](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.0.0/LavaTranslate-Android-2.0.0-arm64-test.apk) · [v1.4.7 signed](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.7/LavaTranslate-Android-1.4.7.apk) | Open the app, add an API key, grant overlay permission, then tap **Start translating** and accept screen recording (uninstall v1.4.7 before installing the debug-signed v2.0.0 test APK). |
 
 The Windows installer is unsigned. If SmartScreen shows **Unknown publisher**, verify the file comes from the release linked above and choose **More info → Run anyway**.
 
 ### Recent changes
 
+- **Windows and Mac 2.1.2** — Upgraded live region translation interaction and Settings pre-configuration: **hovering over the corner lock capsule now previews the dashed translation region**, **dragging the lock capsule moves the entire translation region and subtitle bar together** (removing detached pill drift, keeping the pill strictly above the render layer, and adding OS-level Win32/macOS physical mouse-release detection so drags never stick on non-activating windows), and added a **Region translate** Overview tile jumping straight to **Settings → Translation → Region translation** with usage guide and persistent defaults for mode, bilingual captions, font size, and slow-typing debounce. [Release notes](docs/releases/v2.1.2.md)
 - **Windows and Mac 2.1.1** — Fixed `Cannot find module './winapi'` when triggering screenshot capture in packaged Windows builds, hardened Windows live subtitle window capture exclusion (`WDA_EXCLUDEFROMCAPTURE` without Chromium `WDA_MONITOR` black-box override), and added `app.asar` bundle `require(...)` verification in CI. [Release notes](docs/releases/v2.1.1.md)
 - **Windows and Mac 2.1.0** — Added desktop **Real-Time Pinned-Region Dynamic Subtitle Translation** (`F4` / `⌘ L` from the capture toolbar dismisses the dark mask into a `🔒` 100% click-through pinned region, with a non-activating `🔓` mini lock capsule for dragging/resizing, bilingual & font controls, and zero-delay switching between **Detached Subtitle Bar** and **In-Place Overlay**), powered by a unified 3-stage adaptive stabilizer (hard-cut video subtitles, typewriter dialogue debounce, and `0 ms` scrolling chat block reuse), pure-text low-latency cloud & local `Hy-MT3-1.8B` subtitle streaming, and self-excluded native ROI capture. [Release notes](docs/releases/v2.1.0.md)
 - **Windows and Mac 2.0.2** — Decoupled instant 1:1 frozen-screen + crosshair activation (`0 ms` wait) from background mask dimming (`190 ms` double-press observation window, cleared immediately on pointer motion or click) across Windows and macOS so single-press selection is instant while double-pressing into Quick Translate never flashes a dark screen, and replaced Windows' `O(N²)` blocking `Window.all()` queries with a `< 0.2 ms` single-pass non-blocking Win32/DWM Z-order walk immune to hung background apps. [Release notes](docs/releases/v2.0.2.md)
@@ -112,12 +113,37 @@ LavaTranslate detects upright vertical CJK text as well as rotated signs and spi
   <sub><b>Vertical speech-bubble layout:</b> original upright Japanese dialogue (left) translated into 90°-rotated, word-preserving English columns (right) that flow right-to-left inside each curved bubble without touching the center artwork. · <a href="docs/media/watch-en.md">▶ 0:35 in the 60s demo</a></sub>
 </p>
 
+## Real-time pinned-region subtitle translation (Desktop)
+
+Watching unsubtitled foreign videos, livestreams, or meetings — or playing RPGs and visual novels where dialogue appears line by line? Instead of pressing a capture hotkey for every sentence, **pin any screen region once** and let LavaTranslate monitor and stream translations continuously:
+
+- **One-click entry, `🔒` 100% mouse click-through by default.** Select any subtitle or dialogue area and click the **Live Translate** button on the capture toolbar (or press **F4** on Windows, **⌘ L** on Mac). The dark capture mask disappears immediately while the pinned region and subtitle bar enter `🔒` Locked mode — every click, hover, and scroll passes **100% unobstructed** to the underlying video player or game, reusing the initial captured frame for an instant first caption.
+- **Hover to preview · Drag the lock pill to move · Click to unlock and resize:**
+  - **Hover dashed preview:** While locked, the capture border fades away for zero visual clutter. Move your cursor onto the non-activating (`WS_EX_NOACTIVATE` / `NSPanel`) corner `🔒` lock pill to immediately highlight the monitored region with a **dashed orange outline**.
+  - **Unified drag-to-move:** Drag the `🔒` lock pill directly (without even unlocking first) to glide the entire translation region and floating subtitle bar together to a new spot on screen.
+  - **Click `🔓` to fine-tune:** Click the lock pill to reveal 8-direction region resize handles, independently move or widen the subtitle bar, or switch target language, pause/resume, and close (double-click the region to re-lock).
+- **Instant dual-mode switching & Settings pre-configuration:**
+  - **Floating Subtitle Bar (`Detached`, default):** Keeps the monitored region completely clear while streaming live tokens into a frosted-glass caption bar underneath, with one-click **Bilingual** toggle and **font-size scaling (`14–34 px`)** — ideal for movies, videos, and streams.
+  - **In-Place Overlay (`Overlay`):** Samples background and ink colors per line and replaces text directly inside the pinned region (backed by OS-level self-excluded native ROI capture — Win32 GDI `BitBlt` + `WDA_EXCLUDEFROMCAPTURE` on Windows 10 2004+, and `ScreenCaptureKit` `sourceRect` + process-level `SCContentFilter` exclusion on macOS — **guaranteeing the overlay never re-captures its own rendered translation**), ideal for scrolling live chat and game UIs.
+  - Open **Settings → Overview → Region translate** (or **Settings → Translation → Region translation**) anytime to view the interactive guide and pre-configure your default display mode, bilingual captions, font size, and slow-typing debounce.
+- **Unified 3-stage adaptive stabilizer across three dynamic scenarios:**
+  1. **Hard-cut video subtitles (`0 ms` commit):** Combines `< 0.1 ms` subsampled pixel-diff gating, a stroke-edge gradient signature gate (ignoring 60fps background camera motion when subtitle glyphs haven't changed), and a `400 ms` inter-line blank-frame hold for flicker-free transitions.
+  2. **Typewriter RPG / visual-novel dialogue (smart tail-settle debounce):** Automatically detects prefix-growing lines and waits `280 ms` for typing to settle (committing immediately on terminal punctuation, with a one-click `480 ms` **Slow typing** toggle for retro games) so half-printed sentences are never re-translated repeatedly.
+  3. **Scrolling live chat & captions (`0 ms` block memory reuse):** Matches grouped OCR paragraphs against a session-scoped `SessionBlockMemory` (tolerant to minor OCR jitter) so previously translated chat lines reposition in `0 ms` while only newly arrived lines are translated. Works seamlessly with both fast cloud models and local offline **`Hy-MT3-1.8B`** low-latency streaming (with a 2-sentence sliding context window for pronoun consistency).
+
+<p align="center">
+  <img src="docs/images/live-subtitle.png" width="832" alt="Left: Locked click-through floating subtitle bar with corner mini lock capsule; Right: Unlocked adjustment mode with dashed orange region frame, bilingual subtitle bar, and live control toolbar">
+</p>
+<p align="center">
+  <sub><b>Real-time pinned-region subtitle translation:</b> default <code>🔒</code> Locked mode (left) passes 100% of mouse clicks straight through to the underlying app while keeping a subtle corner lock pill (hover to preview the dashed region, drag the pill to move the region directly); clicking the pill enters <code>🔓</code> Unlocked mode (right) with 8-direction resize handles, <b>Bilingual</b> captions, font-size controls, and instant <b>Floating Subtitles ⇄ In-Place Overlay</b> switching.</sub>
+</p>
+
 ## Local offline translation (Desktop)
 
-Translate screenshots, write bilingual replies, and use double-press quick translation **completely offline with no API key** on Windows and Apple Silicon Mac:
+Translate screenshots, stream live pinned-region subtitles, write bilingual replies, and use double-press quick translation **completely offline with no API key** on Windows and Apple Silicon Mac:
 
 - **One-switch setup, bundled engine.** The installer includes a trimmed `llama.cpp` (`llama-server`, ~12 MB) runtime with zero driver or Python setup. Flip on **Enable local translation** on **Overview** or at the top of **Translation service** to download Tencent Hunyuan **`Hy-MT3-1.8B`** (`Q4_K_M`, 1.26 GB) on demand (with HTTP resume and SHA-256 verification), or click **Import existing model** to select a local `.gguf` file.
-- **Hardware acceleration & zero idle VRAM.** Runs on Vulkan GPU (with automatic CPU fallback) on Windows and Metal on Apple Silicon Mac. Uses ~1.4–1.6 GB VRAM/RAM while actively translating and **automatically unloads back to `0 MB` after 5 minutes of inactivity** (or immediately via **Free VRAM** / **Delete model**).
+- **Hardware acceleration & zero idle VRAM.** Runs on Vulkan GPU (with automatic CPU fallback) on Windows and Metal on Apple Silicon Mac. Uses ~1.4–1.6 GB VRAM/RAM while actively translating and **automatically unloads back to `0 MB` after 5 minutes of inactivity** (staying pinned warm throughout active live subtitle sessions and resuming idle release once closed), or immediately via **Free VRAM** / **Delete model**.
 - **Seamless switching.** Turn the switch off anytime to jump straight back to your saved ChatGPT or cloud API configuration.
 - **Local vs. cloud vision.** Because `Hy-MT3-1.8B` is text-only, it groups local OCR lines geometrically into paragraphs and translates from OCR text alone. When translating scripts outside local OCR (such as Korean) or stylized graphics where pixel inspection corrects OCR errors, switch to a cloud vision model.
 
@@ -125,7 +151,7 @@ Translate screenshots, write bilingual replies, and use double-press quick trans
   <img src="docs/images/local-offline.png" width="760" alt="LavaTranslate Overview with local offline Hy-MT3-1.8B enabled and resource footprint Tips popover open">
 </p>
 <p align="center">
-  <sub><b>Overview with local offline mode active:</b> status tiles show <b>Local offline · Ready</b>, <b>Hy-MT3-1.8B</b>, target language, and on-device OCR; the interactive <b>Tips</b> popover details the ~12 MB bundled engine, 1.26 GB resumable download, and automatic 5-minute idle release to 0 MB VRAM. · <a href="docs/media/watch-en.md">▶ 0:40 in the 60s demo</a></sub>
+  <sub><b>Overview with local offline mode active:</b> status tiles highlight <b>Region translate</b>, <b>Hy-MT3-1.8B</b>, target language, and on-device OCR; the interactive <b>Tips</b> popover details the ~12 MB bundled engine, 1.26 GB resumable download, and automatic 5-minute idle release to 0 MB VRAM. · <a href="docs/media/watch-en.md">▶ 0:40 in the 60s demo</a></sub>
 </p>
 
 ## Reply assistant
@@ -185,7 +211,7 @@ Press **F3** (Mac: **⌘ T**) to float any translated selection onto your deskto
   <img src="docs/images/toolbar-help.png" width="560" alt="Streamlined v1.5.3 capture toolbar with the built-in shortcut guide popover open">
 </p>
 <p align="center">
-  <sub><b>Selection toolbar &amp; <code>?</code> shortcut guide:</b> from left to right — status &amp; target language picker, <b>Auto-translate</b> checkbox, <b>Translate / Reply / Side-by-side compare</b>, <b>Copy OCR text / Copy translation / Copy image / Pin / Save</b>, and <b>Settings / <code>?</code> Shortcut guide / Close</b>.</sub>
+  <sub><b>Selection toolbar &amp; <code>?</code> shortcut guide:</b> from left to right — status &amp; target language picker, <b>Auto-translate</b> checkbox, <b>Translate / Reply / Side-by-side compare</b>, <b>Copy OCR text / Copy translation / Copy image / Live region translate / Pin / Save</b>, and <b>Settings / <code>?</code> Shortcut guide / Close</b>.</sub>
 </p>
 
 ## Setup: local offline, ChatGPT sign-in, or any API key
@@ -228,6 +254,7 @@ LavaTranslate automatically asks cloud models to disable "thinking" mode (using 
 | Desktop action | Windows | macOS |
 | --- | --- | --- |
 | Start a capture | **Win + Space** or click the tray icon | **Option + Space** or menu bar → **Translate screenshot** |
+| Pin region for live subtitle translation | Select region, then **F4** (or Live toolbar icon) | Select region, then **⌘ L** (or Live toolbar icon) |
 | Type to translate (floating window) | Press capture shortcut twice | Press capture shortcut twice |
 | Open Settings | Double-click the tray icon | Menu bar → **Settings**, or **⌘ ,** while active |
 | Peek at the original (pauses translation) | Hold **Alt** | Hold **Option** |

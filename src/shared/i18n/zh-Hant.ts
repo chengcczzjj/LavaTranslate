@@ -433,7 +433,22 @@ const zhHant: Messages = {
   'live.waiting': '正在即時監聽此區域字幕…',
   'live.pausedBadge': '即時翻譯已暫停',
   'live.regionHint': '拖曳調整監控區域 · 連按兩下鎖定',
-  'live.subtitleHint': '拖曳移動字幕列位置 · 拉動左右邊緣調寬'
+  'live.subtitleHint': '拖曳移動字幕列位置 · 拉動左右邊緣調寬',
+  "home.live": "區域翻譯",
+  "sc.live": "固定選區即時翻譯",
+  "live.dragRegionTip": "懸停查看選區 · 按住拖曳可整體移動翻譯區域",
+  "tr.liveTitle": "區域翻譯（即時動態字幕）",
+  "tr.liveIntro": "框選螢幕字幕或對話區後按 {key}（或點工具列即時翻譯圖示）即可開啟：黑幕即刻消失並預設 🔒 100% 滑鼠穿透，不擋影片與遊戲操作；滑鼠移到角落小鎖上即顯示虛線選區，按住小鎖拖曳可整體移動翻譯區域，單擊小鎖解鎖後可自由縮放與微調。",
+  "tr.liveMode": "區域翻譯預設模式",
+  "tr.liveModeDesc": "開啟即時區域翻譯時的預設展示形態，執行中也可隨時一鍵切換",
+  "tr.liveDetachedDesc": "選區透明穿透，在下方獨立毛玻璃字幕列串流顯示譯文（適合影片、電影、直播）",
+  "tr.liveOverlayDesc": "在選區內按原文字色塊就地替換譯文（適合滾動彈幕、聊天列表、遊戲介面）",
+  "tr.liveBilingual": "懸浮字幕雙語對照",
+  "tr.liveBilingualDesc": "懸浮字幕模式下同時顯示辨識出的外語原文與譯文",
+  "tr.liveFontSize": "懸浮字幕預設字級",
+  "tr.liveFontSizeDesc": "調整分離式懸浮字幕列的譯文字級（14–34 px）",
+  "tr.liveSlowTyping": "慢速打字對話防抖",
+  "tr.liveSlowTypingDesc": "延長句尾停穩等待（480 ms），適配 RPG 與視覺小說逐字緩慢浮現的台詞"
 }
 
 export default zhHant

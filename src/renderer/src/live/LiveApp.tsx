@@ -28,6 +28,7 @@ import { sampleTextRegions } from '../lib/text-regions'
 
 const ALL_EDGES: LiveResizeEdge[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
 const SUB_EDGES: LiveResizeEdge[] = ['w', 'e']
+const PILL_DRAG_THRESHOLD_PX = 5
 
 export function LiveApp() {
   const role = useMemo(() => new URLSearchParams(window.location.search).get('role') ?? 'view', [])
@@ -99,9 +100,13 @@ function LiveView() {
 
   useEffect(() => {
     const end = () => window.lens.livePointerEnd()
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
     window.addEventListener('mouseup', end)
     window.addEventListener('blur', end)
     return () => {
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
       window.removeEventListener('mouseup', end)
       window.removeEventListener('blur', end)
     }
@@ -151,7 +156,6 @@ function LiveView() {
     if (colorsCache.current.sessionId === render.sessionId && Object.keys(colorsCache.current.map).length > 0) {
       return colorsCache.current.map
     }
-    // 兜底默认色块（深底浅字）
     const fallback: Record<number, BlockColors> = {}
     for (const l of render.lines) {
       fallback[l.id] = {
@@ -178,24 +182,33 @@ function LiveView() {
 
   const activeRender = render && render.sessionId === state.sessionId ? render : null
   const hasOverlayBlocks = state.mode === 'overlay' && !!activeRender && activeRender.blocks.length > 0
-  const showCorners = state.locked && !(hasOverlayBlocks && !flashing)
+  // 锁定态下鼠标悬停小锁胶囊或按住小锁拖拽移动时，实时亮起橙色虚线框标示翻译选区范围
+  const showDashedPreview = state.locked && Boolean(state.pillHovered || state.dragging)
+  const showCorners = state.locked && !showDashedPreview && !(hasOverlayBlocks && !flashing)
   const rtl = isRtl(state.targetLang)
 
   const hasSubText = !!activeRender && Boolean(activeRender.translatedText.trim())
-  const showSubHint = !hasSubText && !state.error && (!state.locked || state.paused || welcomeHint)
+  const showSubHint = !hasSubText && !state.error && (!state.locked || state.paused || welcomeHint || showDashedPreview)
   const hideLockedEmptySub = state.locked && !hasSubText && !state.error && !showSubHint
 
   return (
     <div className="live-view-root">
       {/* 1. 监控选区框（以及原位覆盖模式下的 TranslationLayer） */}
       <div
-        className={`live-region ${state.locked ? 'is-locked' : 'is-unlocked'}${flashing ? ' is-flashing' : ''}`}
+        className={`live-region ${state.locked ? 'is-locked' : 'is-unlocked'}${showDashedPreview ? ' is-preview' : ''}${flashing ? ' is-flashing' : ''}`}
         style={{ left: regLeft, top: regTop, width: state.region.w, height: state.region.h }}
-        onMouseDown={(e) => {
+        onPointerDown={(e) => {
           if (state.locked || e.button !== 0 || (e.target as HTMLElement).closest('.live-handle')) return
           e.preventDefault()
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId)
+          } catch {
+            /* 忽略 */
+          }
           window.lens.livePointerBegin({ kind: 'move', target: 'region' })
         }}
+        onPointerUp={() => window.lens.livePointerEnd()}
+        onPointerCancel={() => window.lens.livePointerEnd()}
         onDoubleClick={(e) => {
           if (state.locked) return
           e.preventDefault()
@@ -234,12 +247,19 @@ function LiveView() {
             <div
               key={edge}
               className={`live-handle ${edge}`}
-              onMouseDown={(e) => {
+              onPointerDown={(e) => {
                 if (e.button !== 0) return
                 e.preventDefault()
                 e.stopPropagation()
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId)
+                } catch {
+                  /* 忽略 */
+                }
                 window.lens.livePointerBegin({ kind: 'resize', target: 'region', edge })
               }}
+              onPointerUp={() => window.lens.livePointerEnd()}
+              onPointerCancel={() => window.lens.livePointerEnd()}
             />
           ))}
       </div>
@@ -250,11 +270,18 @@ function LiveView() {
           ref={subRef}
           className={`live-subtitle ${state.locked ? 'is-locked' : 'is-unlocked'}${hideLockedEmptySub ? ' is-empty-hidden' : ''}`}
           style={{ left: subLeft, top: subTop, width: state.subtitle.w }}
-          onMouseDown={(e) => {
+          onPointerDown={(e) => {
             if (state.locked || e.button !== 0 || (e.target as HTMLElement).closest('.live-handle')) return
             e.preventDefault()
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId)
+            } catch {
+              /* 忽略 */
+            }
             window.lens.livePointerBegin({ kind: 'move', target: 'subtitle' })
           }}
+          onPointerUp={() => window.lens.livePointerEnd()}
+          onPointerCancel={() => window.lens.livePointerEnd()}
           onDoubleClick={(e) => {
             if (state.locked) return
             e.preventDefault()
@@ -286,12 +313,19 @@ function LiveView() {
               <div
                 key={edge}
                 className={`live-handle ${edge}`}
-                onMouseDown={(e) => {
+                onPointerDown={(e) => {
                   if (e.button !== 0) return
                   e.preventDefault()
                   e.stopPropagation()
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId)
+                  } catch {
+                    /* 忽略 */
+                  }
                   window.lens.livePointerBegin({ kind: 'resize', target: 'subtitle', edge })
                 }}
+                onPointerUp={() => window.lens.livePointerEnd()}
+                onPointerCancel={() => window.lens.livePointerEnd()}
               />
             ))}
         </div>
@@ -301,7 +335,7 @@ function LiveView() {
 }
 
 // ==================================================================
-// 迷你小锁控制胶囊窗（点击不抢焦点，🔒 锁定态极简半透明 / 🔓 解锁态展开工具条）
+// 迷你小锁控制胶囊窗（点击不抢焦点，悬停显示翻译选区虚线框，拖拽直接联动移动翻译区域）
 // ==================================================================
 function LivePill() {
   const i = useI18n()
@@ -311,6 +345,8 @@ function LivePill() {
   const measureRef = useRef<HTMLDivElement>(null)
   const barRef = useRef<HTMLDivElement>(null)
   const lastSize = useRef('')
+  const dragState = useRef<{ id: number; sx: number; sy: number; active: boolean } | null>(null)
+  const suppressLockClick = useRef(false)
 
   useEffect(() => {
     const offState = window.lens.onLiveState((next) => {
@@ -319,6 +355,9 @@ function LivePill() {
     })
     const offReset = window.lens.onLiveReset(() => {
       setLangOpen(false)
+      lastSize.current = ''
+      dragState.current = null
+      suppressLockClick.current = false
       setState(null)
     })
     window.lens.liveReady()
@@ -328,15 +367,30 @@ function LivePill() {
     }
   }, [])
 
-  useEffect(() => {
-    const end = () => window.lens.livePointerEnd()
-    window.addEventListener('mouseup', end)
-    window.addEventListener('blur', end)
-    return () => {
-      window.removeEventListener('mouseup', end)
-      window.removeEventListener('blur', end)
+  const finishPillDrag = useCallback(() => {
+    const cur = dragState.current
+    dragState.current = null
+    if (cur?.active) {
+      window.lens.livePointerEnd()
+      window.setTimeout(() => {
+        suppressLockClick.current = false
+      }, 60)
     }
   }, [])
+
+  useEffect(() => {
+    const onWinEnd = () => finishPillDrag()
+    window.addEventListener('mouseup', onWinEnd)
+    window.addEventListener('pointerup', onWinEnd)
+    window.addEventListener('pointercancel', onWinEnd)
+    window.addEventListener('blur', onWinEnd)
+    return () => {
+      window.removeEventListener('mouseup', onWinEnd)
+      window.removeEventListener('pointerup', onWinEnd)
+      window.removeEventListener('pointercancel', onWinEnd)
+      window.removeEventListener('blur', onWinEnd)
+    }
+  }, [finishPillDrag])
 
   // 动态测量小锁胶囊（及展开的语言菜单）尺寸并同步给主进程调整窗口大小
   useLayoutEffect(() => {
@@ -344,9 +398,10 @@ function LivePill() {
     const el = measureRef.current
     if (!el) return
     const report = () => {
-      const width = Math.ceil(el.offsetWidth)
-      const height = Math.ceil(el.offsetHeight)
-      const key = `${width}x${height}`
+      const rect = el.getBoundingClientRect()
+      const width = Math.ceil(rect.width || el.offsetWidth)
+      const height = Math.ceil(rect.height || el.offsetHeight)
+      const key = `${state.sessionId}:${state.locked ? 1 : 0}:${state.mode}:${langOpen ? 1 : 0}:${width}x${height}`
       if (width > 0 && height > 0 && key !== lastSize.current) {
         lastSize.current = key
         window.lens.livePillLayout({ width, height })
@@ -400,10 +455,31 @@ function LivePill() {
     }
   }, [state?.locked, state?.mode])
 
-  const startPillDrag = useCallback((e: React.MouseEvent) => {
+  // 5px 拖拽阈值：轻点 100% 稳定触发解锁/锁定（绝不因手部微抖移动窗口吞掉 click），按住拖动 >=5px 则丝滑整体拖动翻译区域
+  const onCapsulePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
-    e.preventDefault()
-    window.lens.livePointerBegin({ kind: 'move', target: 'pill' })
+    if ((e.target as HTMLElement).closest('[data-no-drag="1"]')) return
+    suppressLockClick.current = false
+    dragState.current = { id: e.pointerId, sx: e.screenX, sy: e.screenY, active: false }
+  }, [])
+
+  const onCapsulePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const cur = dragState.current
+    if (!cur || cur.id !== e.pointerId || cur.active) return
+    if ((e.buttons & 1) === 0) {
+      dragState.current = null
+      return
+    }
+    if (Math.hypot(e.screenX - cur.sx, e.screenY - cur.sy) >= PILL_DRAG_THRESHOLD_PX) {
+      cur.active = true
+      suppressLockClick.current = true
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId)
+      } catch {
+        /* 忽略 */
+      }
+      window.lens.livePointerBegin({ kind: 'move', target: 'pill' })
+    }
   }, [])
 
   if (!state) return null
@@ -420,21 +496,31 @@ function LivePill() {
 
   return (
     <div className="lp-root">
-      <div ref={measureRef} className="lp-measure">
+      <div
+        ref={measureRef}
+        className="lp-measure"
+        onPointerEnter={() => window.lens.livePillHover(true)}
+        onPointerLeave={() => window.lens.livePillHover(false)}
+      >
         <div
           ref={barRef}
           role="toolbar"
           aria-label={t('live.toolbarLabel')}
           {...({ focusgroup: 'toolbar wrap' } as any)}
-          className={`lp-capsule ${state.locked ? 'is-locked-idle' : 'is-unlocked'}`}
+          className={`lp-capsule ${state.locked ? 'is-locked-idle' : 'is-unlocked'}${state.dragging ? ' is-dragging' : ''}`}
+          onPointerDown={onCapsulePointerDown}
+          onPointerMove={onCapsulePointerMove}
+          onPointerUp={finishPillDrag}
+          onPointerCancel={finishPillDrag}
+          onLostPointerCapture={finishPillDrag}
         >
-          {/* 状态指示圆点（按住可沿框边拖动小胶囊位置，避免遮挡角落按钮） */}
-          <div className="lp-grip" onMouseDown={startPillDrag}>
+          {/* 状态指示圆点（按住胶囊或小锁拖拽可直接整体移动翻译选区） */}
+          <div className="lp-grip" title={t('live.dragRegionTip')}>
             <span className={`lp-dot ${dotClass}`} aria-hidden="true" />
           </div>
 
           {state.locked ? (
-            /* 🔒 锁定穿透运行态：仅保留「解锁」与「关闭」两个极简图标 */
+            /* 🔒 锁定穿透运行态：点按解锁、拖拽整体移框、点 × 关闭 */
             <div className="lp-group" role="group" aria-label={t('live.toolbarLabel')}>
               <button
                 type="button"
@@ -442,12 +528,16 @@ function LivePill() {
                 aria-pressed="true"
                 aria-label={t('live.unlockTip')}
                 title={t('live.unlockTip')}
-                onClick={() => window.lens.livePatch({ locked: false })}
+                onClick={() => {
+                  if (suppressLockClick.current) return
+                  window.lens.livePatch({ locked: false })
+                }}
               >
                 <Lock size={13} aria-hidden="true" />
               </button>
               <button
                 type="button"
+                data-no-drag="1"
                 className="lp-btn icon-only lp-close"
                 aria-label={t('live.closeTip')}
                 title={t('live.closeTip')}
@@ -466,6 +556,7 @@ function LivePill() {
                 aria-label={t('live.lockTip')}
                 title={t('live.lockTip')}
                 onClick={() => {
+                  if (suppressLockClick.current) return
                   setLangOpen(false)
                   window.lens.livePatch({ locked: true })
                 }}
@@ -480,6 +571,7 @@ function LivePill() {
               <div className="lp-group" role="group" aria-label={t('live.modeSwitchTip')}>
                 <button
                   type="button"
+                  data-no-drag="1"
                   className="lp-btn"
                   aria-pressed={state.mode === 'detached'}
                   aria-label={t('live.modeDetached')}
@@ -491,6 +583,7 @@ function LivePill() {
                 </button>
                 <button
                   type="button"
+                  data-no-drag="1"
                   className="lp-btn"
                   aria-pressed={state.mode === 'overlay'}
                   aria-label={t('live.modeOverlay')}
@@ -508,6 +601,7 @@ function LivePill() {
               <div className="lp-group" role="group" aria-label={t('lp.placeholder')}>
                 <button
                   type="button"
+                  data-no-drag="1"
                   className="lp-btn"
                   aria-expanded={langOpen}
                   aria-label={`${t('lp.placeholder')} ${targetLabel}`}
@@ -525,6 +619,7 @@ function LivePill() {
                   <div className="lp-group" role="group" aria-label={t('live.bilingualTip')}>
                     <button
                       type="button"
+                      data-no-drag="1"
                       className="lp-btn"
                       aria-pressed={state.bilingual}
                       aria-label={t('live.bilingual')}
@@ -535,6 +630,7 @@ function LivePill() {
                     </button>
                     <button
                       type="button"
+                      data-no-drag="1"
                       className="lp-btn icon-only"
                       aria-label={t('live.fontDec')}
                       title={t('live.fontDec')}
@@ -544,6 +640,7 @@ function LivePill() {
                     </button>
                     <button
                       type="button"
+                      data-no-drag="1"
                       className="lp-btn icon-only"
                       aria-label={t('live.fontInc')}
                       title={t('live.fontInc')}
@@ -561,6 +658,7 @@ function LivePill() {
               <div className="lp-group" role="group" aria-label={t('live.toolbarLabel')}>
                 <button
                   type="button"
+                  data-no-drag="1"
                   className="lp-btn"
                   aria-pressed={state.slowTyping}
                   aria-label={t('live.slowTyping')}
@@ -572,6 +670,7 @@ function LivePill() {
                 </button>
                 <button
                   type="button"
+                  data-no-drag="1"
                   className="lp-btn icon-only"
                   aria-pressed={state.paused}
                   aria-label={t('live.pause')}
@@ -582,6 +681,7 @@ function LivePill() {
                 </button>
                 <button
                   type="button"
+                  data-no-drag="1"
                   className="lp-btn icon-only lp-close"
                   aria-label={t('live.closeTip')}
                   title={t('live.closeTip')}
@@ -595,7 +695,7 @@ function LivePill() {
         </div>
 
         {langOpen && !state.locked && (
-          <div className="lp-dropdown" role="group" aria-label={t('lp.placeholder')}>
+          <div className="lp-dropdown" data-no-drag="1" role="group" aria-label={t('lp.placeholder')}>
             {LANGUAGES.map((l) => {
               const label = i.langLabel(l.code, l.name)
               const selected = l.code === state.targetLang
@@ -603,6 +703,7 @@ function LivePill() {
                 <button
                   key={l.code}
                   type="button"
+                  data-no-drag="1"
                   className="lp-lang-opt"
                   aria-pressed={selected}
                   onClick={() => {

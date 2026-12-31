@@ -433,7 +433,22 @@ const es: Messages = {
   'live.waiting': 'Esperando subtítulos en esta área…',
   'live.pausedBadge': 'Traducción en vivo en pausa',
   'live.regionHint': 'Arrastra para ajustar el área · Doble clic para bloquear',
-  'live.subtitleHint': 'Arrastra para mover la barra · Arrastra los bordes laterales para el ancho'
+  'live.subtitleHint': 'Arrastra para mover la barra · Arrastra los bordes laterales para el ancho',
+  "home.live": "Región en vivo",
+  "sc.live": "Traducir región en vivo",
+  "live.dragRegionTip": "Pasa el cursor para ver el área · Arrastra para mover la región",
+  "tr.liveTitle": "Traducción de región (subtítulos en vivo)",
+  "tr.liveIntro": "Selecciona un área de subtítulos o diálogo y pulsa {key} (o el icono en vivo): la máscara oscura desaparece al instante en modo 🔒 100 % clic a través. Pasa el ratón por el candado para ver el borde punteado, arrástralo para mover toda la región o haz clic para desbloquear y redimensionar.",
+  "tr.liveMode": "Modo predeterminado en vivo",
+  "tr.liveModeDesc": "Estilo inicial al iniciar la traducción de región en vivo (cambiable al instante)",
+  "tr.liveDetachedDesc": "Muestra subtítulos fluidos en una barra flotante independiente (ideal para vídeos y directos)",
+  "tr.liveOverlayDesc": "Sustituye el texto directamente dentro de la región manteniendo sus colores (ideal para chats y juegos)",
+  "tr.liveBilingual": "Subtítulos flotantes bilingües",
+  "tr.liveBilingualDesc": "Muestra el texto original reconocido junto con la traducción en la barra flotante",
+  "tr.liveFontSize": "Tamaño de letra de subtítulos",
+  "tr.liveFontSizeDesc": "Tamaño de fuente predeterminado de la barra flotante (14–34 px)",
+  "tr.liveSlowTyping": "Espera para diálogos lentos",
+  "tr.liveSlowTypingDesc": "Amplía la espera (480 ms) para diálogos de RPG y novelas visuales letra a letra"
 }
 
 export default es

@@ -433,7 +433,22 @@ const fr: Messages = {
   'live.waiting': 'En attente de sous-titres dans cette zone…',
   'live.pausedBadge': 'Traduction en direct en pause',
   'live.regionHint': 'Glisser pour ajuster la zone · Double-cliquer pour verrouiller',
-  'live.subtitleHint': 'Glisser pour déplacer · Tirer les bords latéraux pour la largeur'
+  'live.subtitleHint': 'Glisser pour déplacer · Tirer les bords latéraux pour la largeur',
+  "home.live": "Zone en direct",
+  "sc.live": "Traduire la zone en direct",
+  "live.dragRegionTip": "Survoler pour voir la zone · Glisser pour déplacer la zone",
+  "tr.liveTitle": "Traduction de zone (sous-titres en direct)",
+  "tr.liveIntro": "Sélectionnez une zone de sous-titres et appuyez sur {key} (ou l’icône en direct) : le masque sombre disparaît aussitôt en mode 🔒 100 % clics traversants. Survolez le cadenas pour afficher le cadre pointillé, glissez-le pour déplacer la zone ou cliquez pour déverrouiller et redimensionner.",
+  "tr.liveMode": "Mode en direct par défaut",
+  "tr.liveModeDesc": "Style d’affichage initial de la traduction en direct (modifiable à tout moment)",
+  "tr.liveDetachedDesc": "Affiche les sous-titres en continu dans une barre flottante dédiée (idéal pour vidéos et streams)",
+  "tr.liveOverlayDesc": "Remplace le texte directement dans la zone avec ses couleurs d’origine (idéal pour chats et jeux)",
+  "tr.liveBilingual": "Sous-titres flottants bilingues",
+  "tr.liveBilingualDesc": "Afficher le texte original reconnu au-dessus de la traduction dans la barre flottante",
+  "tr.liveFontSize": "Taille des sous-titres flottants",
+  "tr.liveFontSizeDesc": "Taille de police par défaut de la barre de sous-titres (14–34 px)",
+  "tr.liveSlowTyping": "Stabilisation des dialogues lents",
+  "tr.liveSlowTypingDesc": "Attend plus longtemps (480 ms) pour les dialogues RPG affichés lettre par lettre"
 }
 
 export default fr

@@ -433,7 +433,22 @@ const it: Messages = {
   'live.waiting': 'In ascolto dei sottotitoli in quest’area…',
   'live.pausedBadge': 'Traduzione in tempo reale in pausa',
   'live.regionHint': 'Trascina per regolare l’area · Doppio clic per bloccare',
-  'live.subtitleHint': 'Trascina per spostare la barra · Trascina i lati per la larghezza'
+  'live.subtitleHint': 'Trascina per spostare la barra · Trascina i lati per la larghezza',
+  "home.live": "Area dal vivo",
+  "sc.live": "Traduci area in tempo reale",
+  "live.dragRegionTip": "Passa sopra per vedere l’area · Trascina per spostare la regione",
+  "tr.liveTitle": "Traduzione area (sottotitoli in tempo reale)",
+  "tr.liveIntro": "Seleziona un’area di sottotitoli e premi {key} (o l’icona dal vivo): la maschera scura scompare subito in modalità 🔒 clic passanti al 100%. Passa sul lucchetto per vedere il riquadro tratteggiato, trascinalo per spostare l’area o clicca per sbloccare e ridimensionare.",
+  "tr.liveMode": "Modalità predefinita dal vivo",
+  "tr.liveModeDesc": "Stile iniziale della traduzione in tempo reale (modificabile in ogni momento)",
+  "tr.liveDetachedDesc": "Mostra i sottotitoli in una barra flottante separata (ideale per video e live)",
+  "tr.liveOverlayDesc": "Sostituisce il testo direttamente nell’area rispettando i colori originali (ideale per chat e giochi)",
+  "tr.liveBilingual": "Sottotitoli flottanti bilingui",
+  "tr.liveBilingualDesc": "Mostra anche il testo originale riconosciuto sopra la traduzione",
+  "tr.liveFontSize": "Dimensione testo sottotitoli",
+  "tr.liveFontSizeDesc": "Dimensione predefinita del testo nella barra sottotitoli (14–34 px)",
+  "tr.liveSlowTyping": "Attesa dialoghi lenti",
+  "tr.liveSlowTypingDesc": "Attende più a lungo (480 ms) per i dialoghi RPG mostrati lettera per lettera"
 }
 
 export default it

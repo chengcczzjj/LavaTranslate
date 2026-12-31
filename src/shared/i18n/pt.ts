@@ -433,7 +433,22 @@ const pt: Messages = {
   'live.waiting': 'Monitorando legendas nesta área…',
   'live.pausedBadge': 'Tradução em tempo real pausada',
   'live.regionHint': 'Arraste para ajustar a área · Clique duplo para bloquear',
-  'live.subtitleHint': 'Arraste para mover a barra · Arraste as laterais para ajustar a largura'
+  'live.subtitleHint': 'Arraste para mover a barra · Arraste as laterais para ajustar a largura',
+  "home.live": "Região ao vivo",
+  "sc.live": "Traduzir região ao vivo",
+  "live.dragRegionTip": "Passe o mouse para ver a área · Arraste para mover a região",
+  "tr.liveTitle": "Tradução de região (legendas ao vivo)",
+  "tr.liveIntro": "Selecione uma área de legendas e pressione {key} (ou o ícone ao vivo): a máscara escura some na hora no modo 🔒 100% cliques passantes. Passe o mouse no cadeado para ver a borda tracejada, arraste-o para mover a região inteira ou clique para desbloquear e redimensionar.",
+  "tr.liveMode": "Modo padrão ao vivo",
+  "tr.liveModeDesc": "Estilo inicial ao iniciar a tradução em tempo real (pode alternar a qualquer momento)",
+  "tr.liveDetachedDesc": "Exibe legendas contínuas numa barra flutuante separada (ideal para vídeos e lives)",
+  "tr.liveOverlayDesc": "Substitui o texto diretamente dentro da região mantendo as cores originais (ideal para chats e jogos)",
+  "tr.liveBilingual": "Legendas flutuantes bilíngues",
+  "tr.liveBilingualDesc": "Mostrar o texto original reconhecido acima da tradução na barra flutuante",
+  "tr.liveFontSize": "Tamanho da fonte das legendas",
+  "tr.liveFontSizeDesc": "Tamanho padrão da fonte na barra de legendas flutuante (14–34 px)",
+  "tr.liveSlowTyping": "Estabilização de diálogo lento",
+  "tr.liveSlowTypingDesc": "Aguarda mais tempo (480 ms) em diálogos de RPG exibidos letra por letra"
 }
 
 export default pt

@@ -108,6 +108,14 @@ export interface Settings {
   offlineSurveyId: string
   /** 显示模式：覆盖原文 / 原文下方对照 */
   displayMode: 'overlay' | 'side'
+  /** 实时区域动态翻译默认展示形态：分离式悬浮字幕条 | 选区内原位覆盖 */
+  liveMode: LiveDisplayMode
+  /** 实时区域翻译（悬浮字幕模式）默认显示双语对照 */
+  liveBilingual: boolean
+  /** 实时区域翻译（悬浮字幕模式）默认译文字号（px，14~34） */
+  liveFontSize: number
+  /** 实时区域翻译默认开启慢速打字机防抖 */
+  liveSlowTyping: boolean
   /** 翻译风格补充说明 */
   styleHint: string
   /** 保留人名、品牌、软件、游戏等专有名词原文（关闭时尽量全部翻译） */
@@ -139,6 +147,10 @@ export const DEFAULT_SETTINGS: Settings = {
   offlineSurveyDismissed: false,
   offlineSurveyId: '',
   displayMode: 'overlay',
+  liveMode: 'detached',
+  liveBilingual: false,
+  liveFontSize: 20,
+  liveSlowTyping: false,
   styleHint: '',
   keepProperNouns: false,
   firstRunDone: false,
@@ -379,6 +391,10 @@ export interface LiveSessionState {
   subtitle: Rect
   /** 当前展示窗（LiveViewWin）在全局屏幕 DIP 坐标系中的窗口 origin，供内部相对定位 */
   viewBounds: Rect
+  /** 鼠标当前是否悬停在小锁控制胶囊上（锁定态下悬停即显示监控选区虚线框） */
+  pillHovered: boolean
+  /** 当前是否正在拖拽移动/缩放监控选区 */
+  dragging: boolean
   phase: Phase
   error: string | null
 }

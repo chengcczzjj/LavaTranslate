@@ -433,7 +433,22 @@ const vi: Messages = {
   'live.waiting': 'Đang theo dõi phụ đề trong vùng này…',
   'live.pausedBadge': 'Đã tạm dừng dịch trực tiếp',
   'live.regionHint': 'Kéo để chỉnh vùng theo dõi · Nhấp đúp để khóa',
-  'live.subtitleHint': 'Kéo để di chuyển thanh phụ đề · Kéo cạnh bên để chỉnh độ rộng'
+  'live.subtitleHint': 'Kéo để di chuyển thanh phụ đề · Kéo cạnh bên để chỉnh độ rộng',
+  "home.live": "Dịch vùng trực tiếp",
+  "sc.live": "Dịch trực tiếp vùng chọn",
+  "live.dragRegionTip": "Di chuột để xem khung vùng · Kéo để di chuyển vùng dịch",
+  "tr.liveTitle": "Dịch vùng cố định (phụ đề thời gian thực)",
+  "tr.liveIntro": "Khoanh vùng phụ đề hoặc hội thoại rồi nhấn {key} (hoặc biểu tượng trực tiếp trên thanh công cụ): lớp nền tối biến mất ngay sang chế độ 🔒 xuyên chuột 100%. Di chuột lên ổ khóa góc khung để hiện viền nét đứt, kéo ổ khóa để di chuyển toàn bộ vùng dịch, hoặc nhấp để mở khóa và đổi kích thước.",
+  "tr.liveMode": "Chế độ dịch vùng mặc định",
+  "tr.liveModeDesc": "Kiểu hiển thị ban đầu khi bật dịch trực tiếp (có thể chuyển đổi bất cứ lúc nào)",
+  "tr.liveDetachedDesc": "Hiển thị phụ đề mượt trên thanh kính mờ nổi riêng biệt (hợp xem video, livestream)",
+  "tr.liveOverlayDesc": "Đè bản dịch ngay tại vị trí chữ gốc theo đúng màu nền (hợp khung chat cuộn, giao diện game)",
+  "tr.liveBilingual": "Phụ đề nổi song ngữ",
+  "tr.liveBilingualDesc": "Hiển thị cả văn bản gốc nhận diện được phía trên bản dịch ở thanh phụ đề nổi",
+  "tr.liveFontSize": "Cỡ chữ phụ đề nổi",
+  "tr.liveFontSizeDesc": "Cỡ chữ mặc định của thanh phụ đề nổi tách rời (14–34 px)",
+  "tr.liveSlowTyping": "Chống rung hội thoại chữ chạy chậm",
+  "tr.liveSlowTypingDesc": "Chờ lâu hơn (480 ms) với lời thoại RPG / visual novel hiện từng chữ chậm"
 }
 
 export default vi

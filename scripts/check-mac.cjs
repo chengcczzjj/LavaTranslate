@@ -24,6 +24,7 @@ app.whenReady().then(async () => {
   const canListen = cg.func('bool CGPreflightListenEventAccess()')
   // 仅解析函数，避免在自动检查中弹出授权或读取按键。
   cg.func('bool CGEventSourceKeyState(int stateID, uint16_t key)')
+  cg.func('bool CGEventSourceButtonState(int stateID, uint32_t button)')
   cg.func('bool CGRequestScreenCaptureAccess()')
 
   const dylibPath = join(root, 'resources/mac/liblavacapture.dylib')

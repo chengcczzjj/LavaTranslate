@@ -449,7 +449,22 @@ const zhHans = {
   'live.waiting': '正在实时监听此区域字幕…',
   'live.pausedBadge': '实时翻译已暂停',
   'live.regionHint': '拖动调整监控区域 · 双击锁定',
-  'live.subtitleHint': '拖动移动字幕条位置 · 拉动左右边缘调宽'
+  'live.subtitleHint': '拖动移动字幕条位置 · 拉动左右边缘调宽',
+  "home.live": "区域翻译",
+  "sc.live": "固定选区实时翻译",
+  "live.dragRegionTip": "悬停查看选区 · 按住拖动可整体移动翻译区域",
+  "tr.liveTitle": "区域翻译（实时动态字幕）",
+  "tr.liveIntro": "框选屏幕字幕或对话区后按 {key}（或点工具条实时翻译图标）即可开启：黑幕即刻消失并默认 🔒 100% 鼠标穿透，不挡视频与游戏操作；鼠标移到角落小锁上即显示虚线选区，按住小锁拖拽可整体移动翻译区域，单击小锁解锁后可自由缩放与微调。",
+  "tr.liveMode": "区域翻译默认模式",
+  "tr.liveModeDesc": "开启实时区域翻译时的默认展示形态，运行中也可随时一键切换",
+  "tr.liveDetachedDesc": "选区透明穿透，在下方独立毛玻璃字幕条流式显示译文（适合视频、电影、直播）",
+  "tr.liveOverlayDesc": "在选区内按原文字色块就地替换译文（适合滚动弹幕、聊天列表、游戏界面）",
+  "tr.liveBilingual": "悬浮字幕双语对照",
+  "tr.liveBilingualDesc": "悬浮字幕模式下同时显示识别出的外语原文与译文",
+  "tr.liveFontSize": "悬浮字幕默认字号",
+  "tr.liveFontSizeDesc": "调整分离式悬浮字幕条的译文字号（14–34 px）",
+  "tr.liveSlowTyping": "慢速打字对话防抖",
+  "tr.liveSlowTypingDesc": "延长句尾停稳等待（480 ms），适配 RPG 与视觉小说逐字缓慢蹦出的台词"
 }
 
 export type MsgKey = keyof typeof zhHans

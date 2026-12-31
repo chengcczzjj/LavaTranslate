@@ -677,6 +677,191 @@ test('LiveTranslationController lifecycle: initial frame 0ms hand-off, OS mouse 
   assert.equal(pillWin.visible, false)
 })
 
+test('LiveTranslationController v2.1.2: pre-configured defaults, pill hover dashed preview + cursor watchdog, unified pill-region drag while locked, and OS mouse-release auto-end', async () => {
+  const createdWindows = []
+  const cursorPoint = { x: 450, y: 480 }
+  let physicalMouseDown = true
+  let pillTopmostCalls = 0
+  const display = {
+    id: 1,
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+    scaleFactor: 1
+  }
+
+  class FakeBrowserWindow extends EventEmitter {
+    constructor(opts) {
+      super()
+      this.bounds = { x: opts.x, y: opts.y, width: opts.width, height: opts.height }
+      this.visible = false
+      this.destroyed = false
+      this.ignoreMouse = null
+      this.sent = []
+      const id = createdWindows.length + 1
+      this.webContents = Object.assign(new EventEmitter(), {
+        id,
+        isCrashed: () => false,
+        send: (channel, payload) => this.sent.push({ channel, payload })
+      })
+      createdWindows.push(this)
+    }
+    isDestroyed() { return this.destroyed }
+    destroy() { this.destroyed = true; this.emit('closed') }
+    isVisible() { return this.visible }
+    showInactive() { this.visible = true }
+    hide() { this.visible = false }
+    setMenu() {}
+    setOpacity() {}
+    setAlwaysOnTop() {}
+    moveTop() {}
+    setIgnoreMouseEvents(ignore) { this.ignoreMouse = ignore }
+    getBounds() { return { ...this.bounds } }
+    setBounds(b) { this.bounds = { ...b } }
+    getNativeWindowHandle() { return Buffer.alloc(8, this.role === 'pill' ? 2 : 1) }
+  }
+
+  const { LiveTranslationController } = bundleModule('src/main/live.ts', {
+    electron: {
+      BrowserWindow: FakeBrowserWindow,
+      screen: {
+        getAllDisplays: () => [display],
+        getPrimaryDisplay: () => display,
+        getDisplayMatching: () => display,
+        getDisplayNearestPoint: () => display,
+        getCursorScreenPoint: () => ({ ...cursorPoint })
+      }
+    },
+    './live-capture': {
+      configureLiveWindowNative: noop,
+      LiveRegionCapturer: class {
+        refreshSession() {}
+        dispose() {}
+        async capture(rect) {
+          return { display, width: rect.w, height: rect.h, scale: 1, rgba: makeFrame(rect.w, rect.h, [25, 30, 35]) }
+        }
+      }
+    },
+    './ocr-language': { matchesTargetLanguage },
+    './winapi': {
+      ensureTopmost: (hwnd) => { if (hwnd === 2) pillTopmostCalls++ },
+      hideWindowNative: noop,
+      hwndOf: (buf) => buf[0],
+      mouseButtonDown: () => physicalMouseDown
+    },
+    './macos': { configureMacOverlay: noop, isMac: false, macMouseButtonDown: () => null, reportScreenCaptureDenied: noop }
+  })
+
+  let ctl
+  ctl = new LiveTranslationController({
+    preload: '/preload.js',
+    appIcon: '/icon.png',
+    isAutotest: false,
+    loadPage: (win, _page, query) => {
+      win.role = query?.role
+      setImmediate(() => ctl.markRendererReady(win.webContents.id))
+    },
+    getSettings: () => ({
+      targetLang: 'zh-Hans',
+      styleHint: '',
+      keepProperNouns: false,
+      liveMode: 'overlay',
+      liveBilingual: true,
+      liveFontSize: 26,
+      liveSlowTyping: true
+    }),
+    getEngine: () => null,
+    engineDetail: () => 'test',
+    ensureFreshToken: async () => null,
+    chatgptAuthProblem: async () => null,
+    errorText: (e) => String(e),
+    t: (id) => id,
+    ocr: { setPinned: noop, recognize: async () => [] },
+    setLocalPinned: noop,
+    isOverlayActive: () => false,
+    hideOverlays: async () => {},
+    onActiveChanged: noop,
+    scheduleSaveModelCaps: noop,
+    logError: noop
+  })
+
+  await ctl.start({
+    displayId: 1,
+    rect: { x: 200, y: 500, w: 360, h: 80 },
+    targetLang: 'zh-Hans'
+  })
+
+  const viewWin = createdWindows.find((w) => w.role === 'view')
+  const pillWin = createdWindows.find((w) => w.role === 'pill')
+  const latestState = () => viewWin.sent.filter((m) => m.channel === 'live:state').at(-1)?.payload
+
+  // 1. 预配置默认项生效
+  assert.equal(latestState().mode, 'overlay')
+  assert.equal(latestState().bilingual, true)
+  assert.equal(latestState().fontSize, 26)
+  assert.equal(latestState().slowTyping, true)
+  assert.equal(latestState().pillHovered, false)
+  assert.equal(latestState().dragging, false)
+
+  // 切回悬浮字幕模式以便同时校验字幕条联动与防遮挡停靠
+  ctl.applyPatch({ mode: 'detached' })
+
+  // 2. 鼠标移入小锁胶囊 -> pillHovered = true；光标快速划出胶囊范围（即使未收到 mouseleave）180ms 守护自动复位
+  const pb0 = pillWin.getBounds()
+  cursorPoint.x = pb0.x + 12
+  cursorPoint.y = pb0.y + 10
+  ctl.onPillHover(true)
+  assert.equal(latestState().pillHovered, true, 'hovering lock pill must broadcast pillHovered=true for dashed region outline')
+
+  cursorPoint.x = pb0.x + 500
+  cursorPoint.y = pb0.y + 300
+  await waitFor(() => latestState().pillHovered === false, 1000)
+
+  // 3. 锁定态按住小锁胶囊直接拖拽 -> 翻译选区、悬浮字幕条与小锁胶囊一体同步移动，绝不脱离或被挡住
+  const beforeDrag = latestState()
+  const startReg = { ...beforeDrag.region }
+  const startSub = { ...beforeDrag.subtitle }
+  const startPill = pillWin.getBounds()
+  cursorPoint.x = startPill.x + 16
+  cursorPoint.y = startPill.y + 12
+  physicalMouseDown = true
+  const topmostBefore = pillTopmostCalls
+
+  ctl.beginPointer({ kind: 'move', target: 'pill' })
+  assert.equal(latestState().dragging, true)
+
+  cursorPoint.x += 120
+  cursorPoint.y += 65
+  await waitFor(() => latestState().region.x === startReg.x + 120 && latestState().region.y === startReg.y + 65)
+
+  const moved = latestState()
+  assert.equal(moved.subtitle.x, startSub.x + 120, 'auto-docked subtitle bar must move together with region when dragging pill')
+  assert.equal(moved.subtitle.y, startSub.y + 65)
+  const movedPill = pillWin.getBounds()
+  assert.equal(movedPill.x - startPill.x, 120, 'lock pill must stay docked to region without independent drift')
+  assert.equal(movedPill.y - startPill.y, 65)
+  const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+  const pillRect = { x: movedPill.x, y: movedPill.y, w: movedPill.width, h: movedPill.height }
+  assert.equal(overlaps(pillRect, moved.region), false, 'docked pill must not occlude translation region')
+  assert.equal(overlaps(pillRect, moved.subtitle), false, 'docked pill must not collide with subtitle bar')
+  assert.ok(pillTopmostCalls > topmostBefore, 'pill window Z-order must be re-asserted above LiveViewWin during drag')
+
+  // 4. 模拟在免激活小窗外物理松开鼠标按键（无 endPointer IPC）-> 16ms 内自动终止拖拽，绝不卡死解锁按钮
+  physicalMouseDown = false
+  await waitFor(() => latestState().dragging === false, 500)
+  assert.equal(pillWin.ignoreMouse, false, 'pill window must remain clickable after drag release')
+
+  // 松手后再移动鼠标，区域与胶囊不再误跟随滑动，且点击解锁立刻生效
+  const settledReg = { ...latestState().region }
+  cursorPoint.x += 90
+  cursorPoint.y += 40
+  await new Promise((r) => setTimeout(r, 50))
+  assert.deepEqual(plain(latestState().region), settledReg, 'cursor motion after physical mouse-up must never keep dragging')
+  ctl.toggleLock(false)
+  assert.equal(ctl.isLocked(), false, 'unlocking after drag must immediately succeed')
+
+  ctl.destroy()
+})
+
 test('OcrClient.setPinned and PaddleOcr worker keep-alive prevent idle model unload and survive worker crash recovery', async () => {
   const workers = []
   class Worker extends EventEmitter {
@@ -719,6 +904,8 @@ test('OcrClient.setPinned and PaddleOcr worker keep-alive prevent idle model unl
 test('all 12 UI locale bundles define complete live-translation strings and preserve no-LiveCache invariant', () => {
   const locales = ['zh-Hans', 'zh-Hant', 'en', 'ja', 'ko', 'de', 'es', 'fr', 'it', 'pt', 'ru', 'vi']
   const requiredKeys = [
+    'home.live',
+    'sc.live',
     'tray.liveUnlock',
     'tray.liveLock',
     'tray.liveStop',
@@ -727,6 +914,7 @@ test('all 12 UI locale bundles define complete live-translation strings and pres
     'live.lockAndRun',
     'live.lockTip',
     'live.unlockTip',
+    'live.dragRegionTip',
     'live.modeDetached',
     'live.modeOverlay',
     'live.modeSwitchTip',
@@ -742,7 +930,19 @@ test('all 12 UI locale bundles define complete live-translation strings and pres
     'live.waiting',
     'live.pausedBadge',
     'live.regionHint',
-    'live.subtitleHint'
+    'live.subtitleHint',
+    'tr.liveTitle',
+    'tr.liveIntro',
+    'tr.liveMode',
+    'tr.liveModeDesc',
+    'tr.liveDetachedDesc',
+    'tr.liveOverlayDesc',
+    'tr.liveBilingual',
+    'tr.liveBilingualDesc',
+    'tr.liveFontSize',
+    'tr.liveFontSizeDesc',
+    'tr.liveSlowTyping',
+    'tr.liveSlowTypingDesc'
   ]
   for (const loc of locales) {
     const mod = bundleModule(`src/shared/i18n/${loc}.ts`)

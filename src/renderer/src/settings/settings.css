@@ -764,6 +764,145 @@ button.tile:hover {
   color: var(--fg-3);
 }
 
+.tile-icon.live {
+  background: linear-gradient(135deg, #ff512f, #e23e7a);
+}
+
+.live-settings-group {
+  border-radius: 14px;
+  transition: box-shadow 0.35s var(--ease);
+}
+.live-settings-group.is-highlighted .live-intro-card {
+  border-color: rgba(255, 90, 31, 0.65);
+  box-shadow: 0 0 0 3px rgba(255, 90, 31, 0.16);
+}
+
+.live-intro-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  padding: 14px 16px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(255, 90, 31, 0.1), rgba(226, 62, 122, 0.08));
+  border: 1px solid rgba(255, 90, 31, 0.26);
+  transition:
+    border-color 0.25s,
+    box-shadow 0.25s;
+}
+.live-intro-badge {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: linear-gradient(135deg, #ff512f, #e23e7a);
+  box-shadow: 0 4px 12px rgba(255, 81, 47, 0.28);
+}
+.live-intro-body {
+  flex: 1;
+  min-width: 0;
+}
+.live-intro-title {
+  font-weight: 600;
+  font-size: 13.5px;
+  margin-bottom: 4px;
+}
+.live-intro-desc {
+  font-size: 12.5px;
+  line-height: 1.58;
+  color: var(--fg-2);
+}
+
+.mini.live-detached {
+  flex-direction: column;
+  gap: 5px;
+}
+.mini-live-box {
+  flex: 1;
+  border-radius: 6px;
+  padding: 7px 8px;
+  border: 1.5px dashed rgba(255, 90, 31, 0.72);
+  background: rgba(255, 90, 31, 0.06);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+}
+.mini-live-box i {
+  display: block;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--fg-3);
+  opacity: 0.48;
+}
+.mini-live-box i.tr {
+  height: 6px;
+  background: linear-gradient(90deg, #f03a22, #ff6b1f);
+  opacity: 1;
+}
+.mini-live-bar {
+  height: 24px;
+  border-radius: 7px;
+  padding: 5px 10px;
+  background: rgba(22, 22, 30, 0.86);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+}
+.mini-live-bar i {
+  display: block;
+  height: 5px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #ff7a33, #ffb067);
+}
+
+.font-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--input);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--shadow);
+}
+.font-step-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: var(--fg);
+  transition: background 0.15s;
+}
+.font-step-btn:hover:not(:disabled) {
+  background: var(--line);
+}
+.font-step-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.font-step-val {
+  min-width: 52px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.toggle:focus-visible,
+.mode-card:focus-visible,
+.font-step-btn:focus-visible,
+button.tile:focus-visible {
+  outline: 2px solid #ff5a1f;
+  outline-offset: 2px;
+}
+
 /* ---------------------------------------------------------------- 引擎 */
 .engine-cards {
   display: grid;

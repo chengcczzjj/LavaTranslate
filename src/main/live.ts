@@ -29,8 +29,18 @@ import { TranslateError, type Engine } from '../core/translator'
 import { configureLiveWindowNative, LiveRegionCapturer } from './live-capture'
 import { matchesTargetLanguage } from './ocr-language'
 import type { OcrClient } from './ocr-client'
-import { ensureTopmost, hideWindowNative, hwndOf } from './winapi'
-import { configureMacOverlay, isMac, reportScreenCaptureDenied } from './macos'
+import { ensureTopmost, hideWindowNative, hwndOf, mouseButtonDown } from './winapi'
+import { configureMacOverlay, isMac, macMouseButtonDown, reportScreenCaptureDenied } from './macos'
+
+function osMouseDown(): boolean | null {
+  if (process.platform === 'win32') return typeof mouseButtonDown === 'function' ? mouseButtonDown() : null
+  if (isMac) return typeof macMouseButtonDown === 'function' ? macMouseButtonDown() : null
+  return null
+}
+
+function rectsOverlap(a: Rect, b: Rect, pad = 0): boolean {
+  return a.x - pad < b.x + b.w && a.x + a.w + pad > b.x && a.y - pad < b.y + b.h && a.y + a.h + pad > b.y
+}
 
 const TICK_NORMAL_MS = 165
 const TICK_FAST_MS = 95
@@ -88,6 +98,7 @@ function sameRect(a: Rect, b: Rect): boolean {
 }
 
 function clamp(v: number, lo: number, hi: number): number {
+  if (hi < lo) return lo
   return Math.max(lo, Math.min(hi, v))
 }
 
@@ -144,8 +155,8 @@ export class LiveTranslationController {
   private viewBounds: Rect = { x: 80, y: 80, w: 520, h: 260 }
 
   private pillSize = { w: DEFAULT_LOCKED_PILL_W, h: DEFAULT_LOCKED_PILL_H }
-  /** 用户是否手动拖移过小胶囊位置（相对 region 右上角的偏移） */
-  private pillOffset: { dx: number; dy: number } | null = null
+  private pillHovered = false
+  private dragging = false
 
   private phase: Phase = 'idle'
   private error: string | null = null
@@ -158,6 +169,7 @@ export class LiveTranslationController {
   private ocrCtl: AbortController | null = null
   private transCtl: AbortController | null = null
   private dragTimer: NodeJS.Timeout | null = null
+  private hoverWatchTimer: NodeJS.Timeout | null = null
 
   /** 缓存最近一次有效帧与译文，供切换「原位 ⇄ 悬浮」或切换目标语言时零等待即时重绘 */
   private lastSnapshot: {
@@ -194,6 +206,14 @@ export class LiveTranslationController {
     const sid = ++this.sessionId
     this.stopTimersAndRequests()
     this.capturer?.dispose()
+    const saved = this.deps.getSettings()
+    this.mode = saved.liveMode === 'overlay' ? 'overlay' : 'detached'
+    this.bilingual = Boolean(saved.liveBilingual)
+    this.fontSize = typeof saved.liveFontSize === 'number' && Number.isFinite(saved.liveFontSize)
+      ? Math.round(clamp(saved.liveFontSize, 14, 34))
+      : 20
+    this.slowTyping = Boolean(saved.liveSlowTyping)
+
     this.capturer = new LiveRegionCapturer()
     this.stabilizer = new LiveSubtitleStabilizer()
     this.stabilizer.slowTyping = this.slowTyping
@@ -206,9 +226,10 @@ export class LiveTranslationController {
     this.region = { x: rx, y: ry, w: rw, h: rh }
     this.subtitle = defaultSubtitleRect(this.region, wa)
     this.subtitleCustomPos = false
-    this.pillOffset = null
+    this.pillHovered = false
+    this.dragging = false
 
-    this.targetLang = payload.targetLang || this.deps.getSettings().targetLang || 'zh-Hans'
+    this.targetLang = payload.targetLang || saved.targetLang || 'zh-Hans'
     this.locked = true
     this.paused = false
     this.phase = 'idle'
@@ -267,6 +288,8 @@ export class LiveTranslationController {
   stop(): void {
     if (!this.active && !this.viewWin && !this.pillWin) return
     this.active = false
+    this.pillHovered = false
+    this.dragging = false
     this.sessionId++
     this.stopTimersAndRequests()
     this.deps.ocr.setPinned(false)
@@ -373,11 +396,57 @@ export class LiveTranslationController {
 
   onPillLayout(msg: LivePillLayoutMsg): void {
     if (!this.active) return
-    const w = Math.max(64, Math.min(720, Math.ceil(msg.width)))
-    const h = Math.max(26, Math.min(460, Math.ceil(msg.height)))
+    const w = Math.max(64, Math.min(1200, Math.ceil(msg.width)))
+    const h = Math.max(26, Math.min(480, Math.ceil(msg.height)))
     if (w === this.pillSize.w && h === this.pillSize.h) return
     this.pillSize = { w, h }
     this.syncPillBounds()
+  }
+
+  onPillHover(hovered: boolean): void {
+    if (!this.active) return
+    const next = Boolean(hovered)
+    if (!next) this.stopHoverWatch()
+    else this.startHoverWatch()
+    if (this.pillHovered === next) return
+    this.pillHovered = next
+    this.broadcastState()
+  }
+
+  private startHoverWatch(): void {
+    this.stopHoverWatch()
+    const enterPt = screen.getCursorScreenPoint()
+    this.hoverWatchTimer = setInterval(() => {
+      if (!this.active || !this.pillHovered) {
+        this.stopHoverWatch()
+        return
+      }
+      if (this.dragTimer !== null) return
+      if (!this.pillWin || this.pillWin.isDestroyed() || !this.pillWin.isVisible()) {
+        this.pillHovered = false
+        this.stopHoverWatch()
+        this.broadcastState()
+        return
+      }
+      const cur = screen.getCursorScreenPoint()
+      if (cur.x === enterPt.x && cur.y === enterPt.y) return
+      const b = this.pillWin.getBounds()
+      const pad = 10
+      const inside = cur.x >= b.x - pad && cur.x <= b.x + b.width + pad && cur.y >= b.y - pad && cur.y <= b.y + b.height + pad
+      if (!inside) {
+        this.pillHovered = false
+        this.stopHoverWatch()
+        this.broadcastState()
+      }
+    }, 180)
+    this.hoverWatchTimer.unref?.()
+  }
+
+  private stopHoverWatch(): void {
+    if (this.hoverWatchTimer) {
+      clearInterval(this.hoverWatchTimer)
+      this.hoverWatchTimer = null
+    }
   }
 
   onSubtitleHeight(height: number): void {
@@ -395,18 +464,24 @@ export class LiveTranslationController {
   beginPointer(msg: LivePointerBeginMsg): void {
     this.stopPointerDrag()
     if (!this.active) return
-    // 锁定态下仅允许挪动迷你小锁胶囊本身，选区与字幕条不可拖动
+    // 锁定态下允许按住迷你小锁胶囊直接整体拖拽移动翻译选区；选区内部保持 100% 穿透不拦截底层点击
     if (this.locked && msg.target !== 'pill') return
 
     const startCursor = screen.getCursorScreenPoint()
     const startRegion = { ...this.region }
     const startSub = { ...this.subtitle }
-    const startPillBounds = this.pillWin && !this.pillWin.isDestroyed() ? this.pillWin.getBounds() : null
+    const startedAt = Date.now()
+    let seenPhysicalDown = osMouseDown() === true
     let lastX = startCursor.x
     let lastY = startCursor.y
 
-    if (msg.target === 'region') {
+    if (msg.target === 'region' || msg.target === 'pill') {
       this.abortInFlight()
+    }
+
+    if (!this.dragging) {
+      this.dragging = true
+      this.broadcastState()
     }
 
     this.dragTimer = setInterval(() => {
@@ -414,6 +489,15 @@ export class LiveTranslationController {
         this.stopPointerDrag()
         return
       }
+      // 硬件级鼠标松开兜底：即使免激活无框小窗丢失了 mouseup / pointerup，松手后 16ms 内必自动结束拖拽
+      const down = osMouseDown()
+      if (down === true) {
+        seenPhysicalDown = true
+      } else if (down === false && (seenPhysicalDown || Date.now() - startedAt >= 80)) {
+        this.endPointer()
+        return
+      }
+
       const cur = screen.getCursorScreenPoint()
       if (cur.x === lastX && cur.y === lastY) return
       lastX = cur.x
@@ -422,17 +506,6 @@ export class LiveTranslationController {
       const dy = cur.y - startCursor.y
       const disp = screen.getDisplayNearestPoint(cur)
       const wa = displayWorkArea(disp)
-
-      if (msg.target === 'pill' && startPillBounds) {
-        const nx = clamp(startPillBounds.x + dx, wa.x + 4, wa.x + wa.w - this.pillSize.w - 4)
-        const ny = clamp(startPillBounds.y + dy, wa.y + 4, wa.y + wa.h - this.pillSize.h - 4)
-        this.pillOffset = {
-          dx: nx - (this.region.x + this.region.w - this.pillSize.w),
-          dy: ny - (this.region.y - this.pillSize.h - 6)
-        }
-        this.setPillWinBounds({ x: nx, y: ny, w: this.pillSize.w, h: this.pillSize.h })
-        return
-      }
 
       if (msg.target === 'subtitle') {
         if (msg.kind === 'resize' && msg.edge) {
@@ -449,33 +522,42 @@ export class LiveTranslationController {
         return
       }
 
-      if (msg.target === 'region') {
-        if (msg.kind === 'resize' && msg.edge) {
-          this.region = applyResize(startRegion, dx, dy, msg.edge, MIN_REGION_W, MIN_REGION_H, disp.bounds, false)
-        } else {
-          const nx = clamp(startRegion.x + dx, disp.bounds.x, disp.bounds.x + disp.bounds.width - startRegion.w)
-          const ny = clamp(startRegion.y + dy, disp.bounds.y, disp.bounds.y + disp.bounds.height - startRegion.h)
-          this.region = { ...startRegion, x: Math.round(nx), y: Math.round(ny) }
-        }
-        if (!this.subtitleCustomPos) {
-          const prevH = this.subtitle.h
-          this.subtitle = { ...defaultSubtitleRect(this.region, wa), h: prevH }
-        }
-        this.recomputeViewBounds()
-        this.syncWindowsGeometry(false)
-        this.broadcastState()
+      // msg.target === 'region' 或 'pill'：小锁胶囊与翻译选区始终一体联动，绝不单独漂移脱离
+      if (msg.target === 'region' && msg.kind === 'resize' && msg.edge) {
+        this.region = applyResize(startRegion, dx, dy, msg.edge, MIN_REGION_W, MIN_REGION_H, disp.bounds, false)
+      } else {
+        const nx = clamp(startRegion.x + dx, disp.bounds.x, disp.bounds.x + disp.bounds.width - startRegion.w)
+        const ny = clamp(startRegion.y + dy, disp.bounds.y, disp.bounds.y + disp.bounds.height - startRegion.h)
+        this.region = { ...startRegion, x: Math.round(nx), y: Math.round(ny) }
       }
+      if (!this.subtitleCustomPos) {
+        const prevH = this.subtitle.h
+        this.subtitle = { ...defaultSubtitleRect(this.region, wa), h: prevH }
+      } else if (msg.target === 'pill') {
+        const rdx = this.region.x - startRegion.x
+        const rdy = this.region.y - startRegion.y
+        this.subtitle = {
+          ...startSub,
+          x: Math.round(clamp(startSub.x + rdx, wa.x + 4, wa.x + wa.w - startSub.w - 4)),
+          y: Math.round(clamp(startSub.y + rdy, wa.y + 4, wa.y + wa.h - startSub.h - 4))
+        }
+      }
+      this.recomputeViewBounds()
+      this.syncWindowsGeometry(false)
+      this.broadcastState()
     }, 16)
     this.dragTimer.unref?.()
   }
 
   endPointer(): void {
-    const wasDragging = this.dragTimer !== null
+    const wasDragging = this.dragTimer !== null || this.dragging
     this.stopPointerDrag()
     if (!this.active || !wasDragging) return
+    this.keepPillOnTop()
+    this.broadcastState()
     this.stabilizer.resetFrameState(true)
     if (this.locked && !this.paused) {
-      this.scheduleTick(40)
+      this.scheduleTick(30)
     }
   }
 
@@ -846,29 +928,52 @@ export class LiveTranslationController {
       height: Math.max(1, Math.round(this.region.h))
     })
     const wa = displayWorkArea(disp)
-    const pw = this.pillSize.w
+    const pw = Math.min(this.pillSize.w, Math.max(64, wa.w - 8))
     const ph = this.pillSize.h
-    let x: number
-    let y: number
-    if (this.pillOffset) {
-      x = this.region.x + this.region.w - pw + this.pillOffset.dx
-      y = this.region.y - ph - 6 + this.pillOffset.dy
-    } else {
-      x = this.region.x + this.region.w - pw
-      y = this.region.y - ph - 6
-      if (y < wa.y + 6) {
-        // 选区紧贴屏幕顶部时，将小锁胶囊停靠在选区右下角（避开正下方中间的字幕条）
-        y = this.region.y + this.region.h + 6
-        if (this.mode === 'detached' && Math.abs(y - this.subtitle.y) < ph + 8) {
-          y = this.subtitle.y + this.subtitle.h + 6
-        }
+    const x = Math.round(clamp(this.region.x + this.region.w - pw, wa.x + 4, wa.x + wa.w - pw - 4))
+    const hasDetachedSub = this.mode === 'detached'
+
+    const fitsAt = (cy: number): boolean => {
+      if (cy < wa.y + 4 || cy + ph > wa.y + wa.h - 4) return false
+      const cand: Rect = { x, y: cy, w: pw, h: ph }
+      if (rectsOverlap(cand, this.region, 2)) return false
+      if (hasDetachedSub && rectsOverlap(cand, this.subtitle, 4)) return false
+      return true
+    }
+
+    // 1) 首选停靠在翻译选区右上角上方 6px
+    let y = this.region.y - ph - 6
+    if (!fitsAt(y)) {
+      // 2) 选区贴顶或上方有自定义字幕条时，停靠在选区下方（若下方有悬浮字幕条则顺延到字幕条下方）
+      const yBelowReg = this.region.y + this.region.h + 6
+      const yBelowSub = this.subtitle.y + this.subtitle.h + 6
+      const yAboveSub = this.subtitle.y - ph - 6
+      if (fitsAt(yBelowReg)) {
+        y = yBelowReg
+      } else if (hasDetachedSub && fitsAt(yBelowSub)) {
+        y = yBelowSub
+      } else if (hasDetachedSub && fitsAt(yAboveSub)) {
+        y = yAboveSub
+      } else {
+        y = clamp(this.region.y - ph - 6 < wa.y + 4 ? yBelowReg : this.region.y - ph - 6, wa.y + 4, wa.y + wa.h - ph - 4)
       }
     }
+
     return {
-      x: Math.round(clamp(x, wa.x + 4, wa.x + wa.w - pw - 4)),
+      x,
       y: Math.round(clamp(y, wa.y + 4, wa.y + wa.h - ph - 4)),
       w: pw,
       h: ph
+    }
+  }
+
+  private keepPillOnTop(): void {
+    if (this.deps.isAutotest) return
+    if (!this.pillWin || this.pillWin.isDestroyed() || !this.pillWin.isVisible()) return
+    if (process.platform === 'win32' && typeof this.pillWin.getNativeWindowHandle === 'function') {
+      ensureTopmost(hwndOf(this.pillWin.getNativeWindowHandle()), false)
+    } else if (isMac) {
+      this.pillWin.moveTop?.()
     }
   }
 
@@ -893,11 +998,7 @@ export class LiveTranslationController {
       this.pillWin.setBounds(next)
       if (process.platform === 'win32') this.pillWin.setBounds(next)
     }
-  }
-
-  private setPillWinBounds(r: Rect): void {
-    if (!this.pillWin || this.pillWin.isDestroyed()) return
-    this.pillWin.setBounds({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.w), height: Math.round(r.h) })
+    this.keepPillOnTop()
   }
 
   private applyMousePassState(): void {
@@ -911,9 +1012,7 @@ export class LiveTranslationController {
     if (this.pillWin && !this.pillWin.isDestroyed()) {
       this.pillWin.setIgnoreMouseEvents?.(false)
       configureLiveWindowNative(this.pillWin, { excludeCapture: true, noActivate: true })
-      if (process.platform === 'win32' && this.pillWin.isVisible() && typeof this.pillWin.getNativeWindowHandle === 'function') {
-        ensureTopmost(hwndOf(this.pillWin.getNativeWindowHandle()), false)
-      }
+      this.keepPillOnTop()
     }
   }
 
@@ -1105,6 +1204,8 @@ export class LiveTranslationController {
       region: { ...this.region },
       subtitle: { ...this.subtitle },
       viewBounds: { ...this.viewBounds },
+      pillHovered: this.pillHovered,
+      dragging: this.dragging,
       phase: this.phase,
       error: this.error
     }
@@ -1157,6 +1258,7 @@ export class LiveTranslationController {
       clearInterval(this.dragTimer)
       this.dragTimer = null
     }
+    this.dragging = false
   }
 
   private abortTranslation(): void {
@@ -1175,6 +1277,7 @@ export class LiveTranslationController {
       clearTimeout(this.loopTimer)
       this.loopTimer = null
     }
+    this.stopHoverWatch()
     this.stopPointerDrag()
     this.abortInFlight()
   }

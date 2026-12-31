@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import {
+  Captions,
   Check,
   ChevronDown,
   Columns2,
@@ -16,6 +17,8 @@ import {
   Loader2,
   LogIn,
   MessageSquareReply,
+  Minus,
+  Plus,
   Power,
   RefreshCw,
   Search,
@@ -61,6 +64,7 @@ export function Settings() {
   const { t } = i
   const [s, setS] = useState<S | null>(null)
   const [page, setPage] = useState<Page>('home')
+  const [focusLive, setFocusLive] = useState(false)
   const [status, setStatus] = useState<EngineStatus | null>(null)
   const [local, setLocal] = useState<LocalModelState | null>(null)
   const [ocr, setOcr] = useState('')
@@ -68,6 +72,11 @@ export function Settings() {
   const [upd, setUpd] = useState<UpdateState | null>(null)
   const [loadError, setLoadError] = useState('')
   const zh = i.lang.startsWith('zh')
+
+  const goPage = useCallback((next: Page, live = false) => {
+    setFocusLive(live)
+    setPage(next)
+  }, [])
 
   const loadSettings = useCallback(() => {
     setLoadError('')
@@ -131,18 +140,18 @@ export function Settings() {
       <div className="body">
         <nav className="nav">
           {NAV.map((n) => (
-            <button key={n.id} data-page={n.id} className={`nav-item${page === n.id ? ' on' : ''}`} onClick={() => setPage(n.id)}>
+            <button key={n.id} type="button" data-page={n.id} className={`nav-item${page === n.id ? ' on' : ''}`} onClick={() => goPage(n.id, false)}>
               {page === n.id && <motion.span layoutId="nav-pill" className="nav-pill" transition={{ type: 'spring', stiffness: 500, damping: 38 }} />}
               <span className="nav-icon">{n.icon}</span>
               <span>{t(n.label)}</span>
             </button>
           ))}
           <div className="nav-foot">
-            <button className="nav-status" onClick={() => setPage('engine')}>
+            <button type="button" className="nav-status" onClick={() => goPage('engine', false)}>
               <span className={`dot ${status?.ok ? 'ok' : 'bad'}`} />
               {status?.locked ? (zh ? '需重新填写 Key' : 'Re-enter key') : status?.ok ? t('nav.ready') : t('nav.needSetup')}
             </button>
-            <button className={`nav-ver${upd?.state === 'ready' ? ' hot' : ''}`} onClick={() => setPage('about')}>
+            <button type="button" className={`nav-ver${upd?.state === 'ready' ? ' hot' : ''}`} onClick={() => goPage('about', false)}>
               v{version} · {updateShort(upd, i)}
             </button>
           </div>
@@ -153,7 +162,7 @@ export function Settings() {
               <div className="status-bar">
                 <KeyRound size={18} />
                 <span className="status-text">{zh ? '旧版 Key 已加密，请重新填写一次。新 Key 将直接保存在此 Mac，无需钥匙串密码。' : 'Your old key is encrypted. Enter it again to save it locally on this Mac without Keychain.'}</span>
-                <button className="btn" onClick={() => setPage('engine')}>{zh ? '重新填写 Key' : 'Enter key again'}</button>
+                <button type="button" className="btn" onClick={() => goPage('engine', false)}>{zh ? '重新填写 Key' : 'Enter key again'}</button>
               </div>
             </div>
           )}
@@ -165,8 +174,8 @@ export function Settings() {
               exit={{ opacity: 0, y: -6, transition: { duration: 0.12 } }}
               transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
             >
-              {page === 'home' && <Home s={s} status={status} local={local} ocr={ocr} go={setPage} update={update} refresh={refreshStatus} />}
-              {page === 'translate' && <TranslatePage s={s} update={update} />}
+              {page === 'home' && <Home s={s} status={status} local={local} ocr={ocr} go={goPage} update={update} refresh={refreshStatus} />}
+              {page === 'translate' && <TranslatePage s={s} update={update} focusLive={focusLive} onFocusedLive={() => setFocusLive(false)} />}
               {page === 'engine' && <ServicePage s={s} local={local} update={update} status={status} refresh={refreshStatus} />}
               {page === 'general' && <GeneralPage s={s} update={update} />}
               {page === 'about' && <About s={s} update={update} version={version} ocr={ocr} />}
@@ -189,6 +198,7 @@ const SHORTCUTS: [string | MsgKey, MsgKey][] = [
   ['Ctrl Shift C', 'sc.copyImage'],
   ['sc.dbl', 'sc.dblDo'],
   ['sc.altDbl', 'sc.altDblDo'],
+  ['F4', 'sc.live'],
   ['F3', 'sc.pin'],
   ['sc.enter', 'sc.enterDo'],
   ['R', 'sc.replyDo'],
@@ -210,7 +220,7 @@ function Home({
   status: EngineStatus | null
   local: LocalModelState | null
   ocr: string
-  go: (p: Page) => void
+  go: (p: Page, live?: boolean) => void
   update: Upd
   refresh: () => void
 }) {
@@ -219,6 +229,8 @@ function Home({
   const info = providerInfo(s.provider)
   const model = s.providers[s.provider]?.model
   const localBusy = local?.phase === 'downloading' || local?.phase === 'verifying'
+  const svcName = s.localTranslate ? t('local.where') : info.id === 'chatgpt' ? t('home.plan') : i.provider(info.id)
+  const liveModeLabel = s.liveMode === 'overlay' ? t('live.modeOverlay') : t('live.modeDetached')
   return (
     <>
       <section className="hero">
@@ -234,33 +246,27 @@ function Home({
             </span>
           ))}
         </div>
-        <button className="btn primary big" onClick={() => window.lens.startCapture()}>
+        <button type="button" className="btn primary big" onClick={() => window.lens.startCapture()}>
           <Zap size={16} /> {t('home.try')}
         </button>
       </section>
 
       <div className="tiles">
-        <button className="tile" onClick={() => go('engine')}>
-          {s.localTranslate ? (
-            <span className="tile-icon ok">
-              <Cpu size={17} />
-            </span>
-          ) : (
-            <span className="tile-icon brand" style={{ background: info.color }}>
-              {info.id === 'custom' ? <SlidersHorizontal size={17} /> : info.id === 'chatgpt' ? <Sparkles size={17} /> : i.provider(info.id).slice(0, 1)}
-            </span>
-          )}
-          <span className="tile-title">{s.localTranslate ? t('local.where') : info.id === 'chatgpt' ? t('home.plan') : i.provider(info.id)}</span>
-          <span className="tile-sub">{status?.ok ? t('home.ready') : (status?.detail ?? t('home.checking'))}</span>
+        <button type="button" data-tile="live" className="tile" onClick={() => go('translate', true)}>
+          <span className="tile-icon live">
+            <Captions size={18} />
+          </span>
+          <span className="tile-title">{t('home.live')}</span>
+          <span className="tile-sub">{`${liveModeLabel} · ${isMac ? '⌘ L' : 'F4'}`}</span>
         </button>
-        <button className="tile" onClick={() => go('engine')}>
+        <button type="button" data-tile="model" className="tile" onClick={() => go('engine')}>
           <span className="tile-icon violet">
             <Sparkles size={18} />
           </span>
           <span className="tile-title">{s.localTranslate ? 'Hy-MT3-1.8B' : (model || t('home.noModel'))}</span>
-          <span className="tile-sub">{t('home.model')}</span>
+          <span className="tile-sub">{`${svcName} · ${t('home.model')}`}</span>
         </button>
-        <button className="tile" onClick={() => go('translate')}>
+        <button type="button" data-tile="target" className="tile" onClick={() => go('translate')}>
           <span className="tile-icon blue">
             <Languages size={18} />
           </span>
@@ -282,7 +288,7 @@ function Home({
             <b>{t('home.oneMore')}</b>
             <span>{t('home.oneMoreDesc', { detail: status.detail })}</span>
           </div>
-          <button className="btn primary" onClick={() => go('engine')}>
+          <button type="button" className="btn primary" onClick={() => go('engine')}>
             {t('home.setup')}
           </button>
         </motion.div>
@@ -293,7 +299,13 @@ function Home({
       <div className="shortcuts">
         {SHORTCUTS.map(([k, d]) => (
           <div key={d} className="sc">
-            <kbd>{isMac && k === 'F3' ? '⌘ T' : shortcutLabel(k.includes('.') ? t(k as MsgKey) : k)}</kbd>
+            <kbd>
+              {isMac && k === 'F3'
+                ? '⌘ T'
+                : isMac && k === 'F4'
+                  ? '⌘ L'
+                  : shortcutLabel(k.includes('.') ? t(k as MsgKey) : k)}
+            </kbd>
             <span>{t(d)}</span>
           </div>
         ))}
@@ -303,11 +315,43 @@ function Home({
 }
 
 // ------------------------------------------------------------------ 翻译
-function TranslatePage({ s, update }: { s: S; update: (p: SettingsPatch) => void }) {
+function TranslatePage({
+  s,
+  update,
+  focusLive,
+  onFocusedLive
+}: {
+  s: S
+  update: (p: SettingsPatch) => void
+  focusLive?: boolean
+  onFocusedLive?: () => void
+}) {
   const i = useI18n()
   const { t } = i
   const [hint, setHint] = useState(s.styleHint)
+  const [highlighted, setHighlighted] = useState(false)
+  const liveRef = useRef<HTMLDivElement>(null)
   useEffect(() => setHint(s.styleHint), [s.styleHint])
+
+  useEffect(() => {
+    if (!focusLive) return
+    setHighlighted(true)
+    const scrollTimer = window.setTimeout(() => {
+      liveRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    }, 60)
+    const clearTimer = window.setTimeout(() => {
+      setHighlighted(false)
+      onFocusedLive?.()
+    }, 1800)
+    return () => {
+      window.clearTimeout(scrollTimer)
+      window.clearTimeout(clearTimer)
+    }
+  }, [focusLive, onFocusedLive])
+
+  const liveFont = s.liveFontSize ?? 20
+  const liveMode = s.liveMode ?? 'detached'
+
   return (
     <>
       <h2>{t('tr.title')}</h2>
@@ -318,6 +362,90 @@ function TranslatePage({ s, update }: { s: S; update: (p: SettingsPatch) => void
           onChange={(v) => update({ targetLang: v })}
         />
       </Card>
+
+      <div ref={liveRef} id="live-settings-section" className={`live-settings-group${highlighted ? ' is-highlighted' : ''}`}>
+        <h3 className="h3">{t('tr.liveTitle')}</h3>
+        <div className="live-intro-card">
+          <span className="live-intro-badge" aria-hidden="true">
+            <Captions size={18} />
+          </span>
+          <div className="live-intro-body">
+            <div className="live-intro-title">{t('tr.liveTitle')}</div>
+            <div className="live-intro-desc">{t('tr.liveIntro', { key: isMac ? '⌘ L' : 'F4' })}</div>
+          </div>
+        </div>
+
+        <Card stack title={t('tr.liveMode')} desc={t('tr.liveModeDesc')}>
+          <div className="mode-cards">
+            <ModeCard
+              on={liveMode === 'detached'}
+              onClick={() => update({ liveMode: 'detached' })}
+              icon={<Captions size={16} />}
+              title={t('live.modeDetached')}
+              desc={t('tr.liveDetachedDesc')}
+            >
+              <div className="mini live-detached">
+                <div className="mini-live-box">
+                  <i className="t1" />
+                  <i className="t2" />
+                </div>
+                <div className="mini-live-bar">
+                  <i className="t2" />
+                </div>
+              </div>
+            </ModeCard>
+            <ModeCard
+              on={liveMode === 'overlay'}
+              onClick={() => update({ liveMode: 'overlay' })}
+              icon={<Layers size={16} />}
+              title={t('live.modeOverlay')}
+              desc={t('tr.liveOverlayDesc')}
+            >
+              <div className="mini">
+                <div className="mini-live-box">
+                  <i className="t1 tr" />
+                  <i className="t2 tr" />
+                  <i className="t3 tr" />
+                </div>
+              </div>
+            </ModeCard>
+          </div>
+        </Card>
+
+        <Card title={t('tr.liveBilingual')} desc={t('tr.liveBilingualDesc')}>
+          <Toggle on={Boolean(s.liveBilingual)} onChange={(v) => update({ liveBilingual: v })} />
+        </Card>
+
+        <Card title={t('tr.liveFontSize')} desc={t('tr.liveFontSizeDesc')}>
+          <div className="font-stepper" role="group" aria-label={t('tr.liveFontSize')}>
+            <button
+              type="button"
+              className="font-step-btn"
+              aria-label={t('live.fontDec')}
+              disabled={liveFont <= 14}
+              onClick={() => update({ liveFontSize: Math.max(14, liveFont - 2) })}
+            >
+              <Minus size={14} />
+            </button>
+            <span className="font-step-val">{liveFont} px</span>
+            <button
+              type="button"
+              className="font-step-btn"
+              aria-label={t('live.fontInc')}
+              disabled={liveFont >= 34}
+              onClick={() => update({ liveFontSize: Math.min(34, liveFont + 2) })}
+            >
+              <Plus size={14} />
+            </button>
+          </div>
+        </Card>
+
+        <Card title={t('tr.liveSlowTyping')} desc={t('tr.liveSlowTypingDesc')}>
+          <Toggle on={Boolean(s.liveSlowTyping)} onChange={(v) => update({ liveSlowTyping: v })} />
+        </Card>
+      </div>
+
+      <h3 className="h3">{t('tray.capture')}</h3>
       <Card title={t('tr.autoTranslate')} desc={t('tr.autoTranslateDesc')}>
         <Toggle on={s.autoTranslate} onChange={(v) => update({ autoTranslate: v })} />
       </Card>
@@ -369,7 +497,7 @@ function TranslatePage({ s, update }: { s: S; update: (p: SettingsPatch) => void
 
 function ModeCard(p: { on: boolean; onClick: () => void; icon: ReactNode; title: string; desc: string; children: ReactNode }) {
   return (
-    <button className={`mode-card${p.on ? ' on' : ''}`} onClick={p.onClick}>
+    <button type="button" aria-pressed={p.on} className={`mode-card${p.on ? ' on' : ''}`} onClick={p.onClick}>
       {p.children}
       <div className="mode-meta">
         <span className="mode-title">
@@ -1601,7 +1729,7 @@ function Card({ title, desc, icon, children, stack }: { title: string; desc?: st
 
 function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
   return (
-    <button className={`toggle${on ? ' on' : ''}`} onClick={() => onChange(!on)}>
+    <button type="button" role="switch" aria-checked={on} className={`toggle${on ? ' on' : ''}`} onClick={() => onChange(!on)}>
       <motion.span className="knob" layout transition={{ type: 'spring', stiffness: 700, damping: 35 }} />
     </button>
   )

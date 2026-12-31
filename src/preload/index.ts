@@ -113,6 +113,7 @@ const api = {
   liveReady: () => ipcRenderer.send('live:ready'),
   livePatch: (patch: LiveConfigPatch) => ipcRenderer.send('live:patch', patch),
   livePillLayout: (msg: LivePillLayoutMsg) => ipcRenderer.send('live:pill-layout', msg),
+  livePillHover: (hovered: boolean) => ipcRenderer.send('live:pill-hover', hovered),
   liveSubtitleHeight: (height: number) => ipcRenderer.send('live:subtitle-height', height),
   livePointerBegin: (msg: LivePointerBeginMsg) => ipcRenderer.send('live:pointer-begin', msg),
   livePointerEnd: () => ipcRenderer.send('live:pointer-end'),
