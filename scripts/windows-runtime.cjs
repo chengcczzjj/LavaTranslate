@@ -35,9 +35,21 @@ async function prepareRuntime() {
   else if (existsSync(archive)) bytes = readFileSync(archive)
   else {
     console.log(`[runtime] Downloading Microsoft VC++ ${manifest.version} x64`)
-    const response = await fetch(manifest.url, { signal: AbortSignal.timeout(60_000) })
-    if (!response.ok) throw new Error(`VC++ runtime download failed: HTTP ${response.status}`)
-    bytes = Buffer.from(await response.arrayBuffer())
+    let lastError
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const response = await fetch(manifest.url, { signal: AbortSignal.timeout(60_000) })
+        if (!response.ok) throw new Error(`VC++ runtime download failed: HTTP ${response.status}`)
+        bytes = Buffer.from(await response.arrayBuffer())
+        break
+      } catch (err) {
+        lastError = err
+        if (attempt === 3) throw err
+        console.warn(`[runtime] Download attempt ${attempt} failed (${err?.message ?? err}); retrying...`)
+        await new Promise((r) => setTimeout(r, 1000 * attempt))
+      }
+    }
+    if (!bytes) throw lastError
   }
   // Verify before extracting anything. Offline builds may supply this exact EXE.
   if (hash(bytes) !== manifest.sha256) throw new Error('VC++ redistributable checksum mismatch; refusing to package it.')

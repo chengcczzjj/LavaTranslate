@@ -534,7 +534,7 @@ test('double-tap quick translation skips flash during deferred reveal, opens onl
   assert.equal(a1.sent.some(([c]) => c === 'overlay:frame'), false)
   assert.equal(a2.sent.some(([c]) => c === 'overlay:frame'), false)
 
-  // 2. Second tap arrives after frame-ready but within the deferred reveal window: capture overlays never flash visible.
+  // 2. First tap shows 1:1 frozen overlay + crosshair immediately on frame-ready (0ms wait) while passing dimDelayMs > 0 so dark mask stays 0-opacity during double-tap window; second tap hides both synchronously.
   const h2 = overlayHarness()
   await h2.mod.startup
   const [b1, b2] = h2.createdWindows
@@ -544,10 +544,12 @@ test('double-tap quick translation skips flash during deferred reveal, opens onl
   h2.pressHotkey()
   await flush()
   await flush()
+  const f1 = b1.sent.find(([c]) => c === 'overlay:frame')?.[1]
+  assert.ok(f1 && f1.dimDelayMs > 0 && f1.dimDelayMs <= 190, 'hotkey capture passes dimDelayMs hold so renderer defers black mask during double-press window')
   h2.ipc.emit('overlay:frame-ready', { sender: b1.webContents })
   h2.ipc.emit('overlay:frame-ready', { sender: b2.webContents })
-  assert.equal(b1.visible, false, 'first hotkey press defers showing primary capture overlay')
-  assert.equal(b2.visible, false, 'first hotkey press defers showing secondary capture overlay')
+  assert.equal(b1.visible, true, 'primary overlay shows immediately at 0ms so crosshair and drag input are instant')
+  assert.equal(b2.visible, true, 'secondary overlay showsInactive immediately at 0ms')
 
   b1.sent.length = 0
   b2.sent.length = 0
@@ -559,13 +561,12 @@ test('double-tap quick translation skips flash during deferred reveal, opens onl
   h2.ipc.emit('quick:ready', { sender: q2.webContents })
   assert.equal(q2.visible, true, 'compact quick window is shown')
   assert.equal(q2.focused, true)
-  assert.equal(b1.visible, false, 'primary full-screen capture overlay never flashes visible')
-  assert.equal(b2.visible, false, 'secondary display is never shown on fast double-tap')
+  assert.equal(b1.visible, false, 'primary capture overlay is hidden synchronously on second tap')
+  assert.equal(b2.visible, false, 'secondary capture overlay is hidden synchronously on second tap')
   assert.deepEqual(b1.sent, [['overlay:reset', undefined]])
   assert.deepEqual(b2.sent, [['overlay:reset', undefined]])
 
-  // Wait past deferred reveal window to verify both capture timers were cancelled.
-  await new Promise((r) => setTimeout(r, 290))
+  await new Promise((r) => setTimeout(r, 220))
   assert.equal(b1.visible, false)
   assert.equal(b2.visible, false)
   h2.ipc.emit('quick:close', { sender: q2.webContents })
@@ -1110,6 +1111,120 @@ test('WinSpaceHotkey setCaptureSpace skips blocking revision roundtrip when Supe
   assert.equal(revisionAcks, 1)
   hk.stop()
 })
+
+test('listWindowsWin32 walks top-level Z-order in one pass without GetWindowTextW, filters cloaked/tool/click-through/own/desktop windows, and uses DWM extended bounds', () => {
+  // Z-order chain (front to back):
+  // 10 -> valid app with DWM extended frame bounds (excludes 7px invisible resize border)
+  // 11 -> excluded overlay HWND
+  // 12 -> own process window (pid 42)
+  // 13 -> minimized window
+  // 14 -> click-through OSD (WS_EX_LAYERED | WS_EX_TRANSPARENT)
+  // 15 -> tool window without WS_EX_APPWINDOW (e.g. taskbar / floating tooltip)
+  // 16 -> tool window WITH WS_EX_APPWINDOW -> must be included!
+  // 17 -> DWM-cloaked background UWP / other virtual desktop window
+  // 18 -> Progman desktop wallpaper host
+  // 19 -> valid classic window where DWM fails -> falls back to GetWindowRect
+  // 20 -> tiny 20x20 helper window -> skipped
+  // 10 -> cycle back to 10 (must terminate safely)
+  const chain = new Map([
+    [10, { next: 11, vis: 1, iconic: 0, ex: 0, pid: 100, cloaked: 0, cls: 'Chrome_WidgetWin_1', dwm: [107, 50, 907, 650], raw: [100, 50, 914, 657] }],
+    [11, { next: 12, vis: 1, iconic: 0, ex: 0, pid: 100, cloaked: 0, cls: 'App', dwm: [0, 0, 500, 500] }],
+    [12, { next: 13, vis: 1, iconic: 0, ex: 0, pid: 42, cloaked: 0, cls: 'Chrome_WidgetWin_1', dwm: [0, 0, 500, 500] }],
+    [13, { next: 14, vis: 1, iconic: 1, ex: 0, pid: 101, cloaked: 0, cls: 'App', dwm: [0, 0, 500, 500] }],
+    [14, { next: 15, vis: 1, iconic: 0, ex: 0x00080020, pid: 102, cloaked: 0, cls: 'OSD', dwm: [0, 0, 500, 500] }],
+    [15, { next: 16, vis: 1, iconic: 0, ex: 0x00000080, pid: 103, cloaked: 0, cls: 'Shell_TrayWnd', dwm: [0, 1040, 1920, 1080] }],
+    [16, { next: 17, vis: 1, iconic: 0, ex: 0x00040080, pid: 104, cloaked: 0, cls: 'ToolApp', dwm: [200, 120, 700, 520] }],
+    [17, { next: 18, vis: 1, iconic: 0, ex: 0, pid: 105, cloaked: 2, cls: 'ApplicationFrameWindow', dwm: [0, 0, 800, 600] }],
+    [18, { next: 19, vis: 1, iconic: 0, ex: 0, pid: 106, cloaked: 0, cls: 'Progman', dwm: [0, 0, 1920, 1080] }],
+    [19, { next: 20, vis: 1, iconic: 0, ex: 0, pid: 107, cloaked: 0, cls: 'ClassicWnd', dwm: null, raw: [40, 60, 440, 360] }],
+    [20, { next: 10, vis: 1, iconic: 0, ex: 0, pid: 108, cloaked: 0, cls: 'Tiny', dwm: [0, 0, 20, 20] }]
+  ])
+  const boundFuncs = []
+  const native = {
+    GetTopWindow: () => 10,
+    GetWindow: (hwnd, cmd) => (cmd === 2 ? (chain.get(hwnd)?.next ?? 0) : 0),
+    IsWindowVisible: (hwnd) => chain.get(hwnd)?.vis ?? 0,
+    IsIconic: (hwnd) => chain.get(hwnd)?.iconic ?? 0,
+    GetWindowLongW: (hwnd) => chain.get(hwnd)?.ex ?? 0,
+    GetWindowThreadProcessId: (hwnd, outPid) => { if (outPid) outPid[0] = chain.get(hwnd)?.pid ?? 0; return 1 },
+    GetWindowRect: (hwnd, outRect) => {
+      const r = chain.get(hwnd)?.raw
+      if (!r) return 0
+      outRect[0] = r[0]; outRect[1] = r[1]; outRect[2] = r[2]; outRect[3] = r[3]
+      return 1
+    },
+    GetClassNameW: (hwnd, outName) => {
+      const s = chain.get(hwnd)?.cls ?? ''
+      for (let i = 0; i < s.length; i++) outName[i] = s.charCodeAt(i)
+      return s.length
+    },
+    DwmGetWindowAttribute: (hwnd, attr, outVal) => {
+      const info = chain.get(hwnd)
+      if (!info) return -1
+      if (attr === 14) { outVal[0] = info.cloaked; return 0 }
+      if (attr === 9) {
+        if (!info.dwm) return -1
+        outVal[0] = info.dwm[0]; outVal[1] = info.dwm[1]; outVal[2] = info.dwm[2]; outVal[3] = info.dwm[3]
+        return 0
+      }
+      return -1
+    }
+  }
+  const koffi = {
+    load: () => ({
+      func: (sig) => {
+        const name = sig.match(/__stdcall (\w+)\(/)[1]
+        boundFuncs.push(name)
+        return native[name] ?? (() => 0)
+      }
+    })
+  }
+  const winapi = loadTs('src/main/winapi.ts', { koffi }, { Uint16Array, Uint32Array })
+  assert.equal(boundFuncs.includes('GetWindowTextW'), false, 'must never bind blocking GetWindowTextW')
+  const wins = winapi.listWindowsWin32(new Set([11]), 42)
+  assert.deepEqual(plain(wins), [
+    { x: 107, y: 50, w: 800, h: 600 },
+    { x: 200, y: 120, w: 500, h: 400 },
+    { x: 40, y: 60, w: 400, h: 300 }
+  ])
+})
+
+test('Windows captureAll prioritizes cursor monitor capture scheduling, preserves display order, and bypasses node-screenshots Window.all', async () => {
+  const shotOrder = []
+  const displays = [
+    { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 },
+    { id: 2, bounds: { x: 1920, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 }
+  ]
+  const mkMon = (x) => ({
+    id: () => 0,
+    x: () => x,
+    y: () => 0,
+    width: () => 1920,
+    height: () => 1080,
+    captureImage: async () => {
+      shotOrder.push(x)
+      return { width: 1920, height: 1080, toRaw: async () => Buffer.alloc(16) }
+    }
+  })
+  const mod = loadTs('src/main/capture.ts', {
+    electron: { screen: { getAllDisplays: () => displays, dipToScreenRect: (_w, b) => b } },
+    './capture-geometry': loadTs('src/main/capture-geometry.ts'),
+    './winapi': {
+      listWindowsWin32: () => [{ x: 2020, y: 50, w: 600, h: 400 }]
+    },
+    'node-screenshots': {
+      Monitor: { all: () => [mkMon(0), mkMon(1920)] },
+      Window: { all: () => assert.fail('Windows captureAll must use listWindowsWin32 instead of blocking Window.all()') }
+    }
+  })
+
+  const caps = await mod.captureAll(new Set(), false, { priorityDisplayId: 2 })
+  assert.deepEqual(shotOrder, [1920, 0], 'cursor monitor (id=2) must enqueue captureImage() first')
+  assert.deepEqual(plain(caps.map((c) => c.display.id)), [1, 2], 'returned captures preserve display list order')
+  assert.deepEqual(plain(caps[0].windows), [])
+  assert.deepEqual(plain(caps[1].windows), [{ x: 100, y: 50, w: 600, h: 400 }])
+})
+
 
 
 

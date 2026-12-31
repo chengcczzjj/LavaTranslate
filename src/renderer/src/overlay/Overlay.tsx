@@ -62,6 +62,9 @@ export function Overlay() {
   const [workArea, setWorkArea] = useState<Rect | null>(null)
   const [stage, setStage] = useState<Stage>('hidden')
   const [shown, setShown] = useState(false)
+  const [dimmed, setDimmed] = useState(false)
+  const dimTimer = useRef(0)
+  const dimAnchor = useRef<{ x: number; y: number } | null>(null)
   const [sel, setSel] = useState<Rect | null>(null)
   const [snap, setSnap] = useState<Rect | null>(null)
   const [adjusting, setAdjusting] = useState(false)
@@ -238,15 +241,33 @@ export function Overlay() {
   )
 
   // ------------------------------------------------------------ 帧
+  const clearDimTimer = useCallback(() => {
+    if (dimTimer.current) {
+      clearTimeout(dimTimer.current)
+      dimTimer.current = 0
+    }
+  }, [])
+
+  const revealDim = useCallback(() => {
+    if (dimTimer.current) {
+      clearTimeout(dimTimer.current)
+      dimTimer.current = 0
+    }
+    setDimmed(true)
+  }, [])
+
   const reset = useCallback(() => {
     reqId.current++
     window.lens.cancel()
     drag.current = null
+    clearDimTimer()
+    dimAnchor.current = null
     clearPendingBlocks()
     cancelSelRaf()
     prevSelCrop.current = null
     setStage('hidden')
     setShown(false)
+    setDimmed(false)
     setSel(null)
     setSnap(null)
     setAdjusting(false)
@@ -374,6 +395,8 @@ export function Overlay() {
         return
       }
       if (keep) {
+        clearDimTimer()
+        setDimmed(true)
         if (!same) {
           replyDraft.current = draft
           setSel(keep)
@@ -388,6 +411,18 @@ export function Overlay() {
         const s = f.scale
         const w = f.windows.find((r) => inside(f.cursor!.x * s, f.cursor!.y * s, r))
         if (w) setSnap(toCss(w, s))
+      }
+      clearDimTimer()
+      dimAnchor.current = f.cursor ? { x: f.cursor.x, y: f.cursor.y } : null
+      const holdMs = !f.refresh && !f.quick ? (f.dimDelayMs ?? 0) : 0
+      if (holdMs > 0) {
+        setDimmed(false)
+        dimTimer.current = window.setTimeout(() => {
+          dimTimer.current = 0
+          setDimmed(true)
+        }, holdMs)
+      } else {
+        setDimmed(true)
       }
       // 隐藏窗口里 rAF 不会触发：画布已同步写入，直接通知主进程即可；
       // 真正显示前主进程会把窗口透明度设为 0，等可见后的首帧再显示
@@ -416,6 +451,7 @@ export function Overlay() {
     })
     const offQuick = window.lens.onQuick((msg) => {
       reqId.current++
+      clearDimTimer()
       clearPendingBlocks()
       cancelSelRaf()
       prevSelCrop.current = null
@@ -487,6 +523,7 @@ export function Overlay() {
     window.lens.overlayReady?.()
     return () => {
       cancelReveal()
+      clearDimTimer()
       clearPendingBlocks()
       cancelSelRaf()
       window.removeEventListener('resize', syncViewport)
@@ -496,7 +533,7 @@ export function Overlay() {
       offPassing()
       offReset()
     }
-  }, [reset, endAlt, clearPendingBlocks, cancelSelRaf, beginTranslate])
+  }, [reset, endAlt, clearDimTimer, clearPendingBlocks, cancelSelRaf, beginTranslate])
 
   useEffect(() => window.lens.onSettings((s) => setAutoTranslate(s.autoTranslate)), [])
 
@@ -619,6 +656,7 @@ export function Overlay() {
       if (!(e.target as HTMLElement).closest('.reply') && !document.querySelector('.rp-langs')) window.lens.close()
       return
     }
+    revealDim()
     const p = pointAt(e)
     const t = e.target as HTMLElement
     const edge = t.closest<HTMLElement>('[data-edge]')?.dataset.edge as Edge | undefined
@@ -667,6 +705,13 @@ export function Overlay() {
       const p = pointAt(e)
       const d = drag.current
       const cur = live.current
+      if (dimTimer.current && cur.stage === 'idle') {
+        if (!dimAnchor.current) {
+          dimAnchor.current = p
+        } else if (Math.hypot(p.x - dimAnchor.current.x, p.y - dimAnchor.current.y) >= 4) {
+          revealDim()
+        }
+      }
       if (!d) {
         if (cur.stage === 'idle' && cur.meta) {
           const w = cur.meta.windows.find((r) => inside(p.x * cur.meta!.scale, p.y * cur.meta!.scale, r))
@@ -782,7 +827,7 @@ export function Overlay() {
       window.removeEventListener('mouseup', up)
       window.removeEventListener('blur', blur)
     }
-  }, [scheduleSel, scheduleQuickDrag, cancelSelRaf, clearPendingBlocks])
+  }, [revealDim, scheduleSel, scheduleQuickDrag, cancelSelRaf, clearPendingBlocks])
 
   const copyAll = useCallback(() => {
     if (!blocks.length) return
@@ -1247,6 +1292,7 @@ export function Overlay() {
   const tipRect = tipBlock && sel ? blockCss(tipBlock, lines, s, sel) : null
   const hoverBlock = hoverKey && mode === 'side' ? blocks.find((b) => b.key === hoverKey) : null
   const hoverRect = hoverBlock && sel ? blockCss(hoverBlock, lines, s, sel) : null
+  const showMask = shown && (dimmed || stage !== 'idle')
 
   return (
     <div
@@ -1260,33 +1306,33 @@ export function Overlay() {
         <div className="scroll-outline" style={{ left: scrollRect.x, top: scrollRect.y, width: scrollRect.w, height: scrollRect.h }} />
       )}
 
-      {/* 遮罩：选区/窗口之外压暗；快速输入翻译不显示全屏遮罩 */}
+      {/* 遮罩：选区/窗口之外压暗；双击观察期内保持 0 透明（原亮度定格 + 十字准星就绪），避免连按两下闪黑屏 */}
       {stage !== 'quick' && (
         <motion.div
           className="mask"
           initial={false}
           animate={
             maskRect
-              ? { left: maskRect.x, top: maskRect.y, width: maskRect.w, height: maskRect.h, opacity: shown ? 1 : 0 }
-              : { left: vw / 2, top: vh / 2, width: 0, height: 0, opacity: shown ? 1 : 0 }
+              ? { left: maskRect.x, top: maskRect.y, width: maskRect.w, height: maskRect.h, opacity: showMask ? 1 : 0 }
+              : { left: vw / 2, top: vh / 2, width: 0, height: 0, opacity: showMask ? 1 : 0 }
           }
           transition={
             stage === 'drawing' || drag.current?.kind === 'move' || drag.current?.kind === 'resize'
               ? { duration: 0 }
-              : { type: 'spring', stiffness: 520, damping: 42, opacity: { duration: isMac ? 0.14 : 0.22 } }
+              : { type: 'spring', stiffness: 520, damping: 42, opacity: { duration: 0.14 } }
           }
         />
       )}
 
       {/* 窗口吸附高亮 */}
       <AnimatePresence>
-        {stage === 'idle' && snap && shown && (
+        {stage === 'idle' && snap && shown && dimmed && (
           <motion.div
             className="snap"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1, left: snap.x, top: snap.y, width: snap.w, height: snap.h }}
             exit={{ opacity: 0 }}
-            transition={{ type: 'spring', stiffness: 520, damping: 42, opacity: { duration: 0.15 } }}
+            transition={{ type: 'spring', stiffness: 520, damping: 42, opacity: { duration: 0.14 } }}
           />
         )}
       </AnimatePresence>
@@ -1502,13 +1548,13 @@ export function Overlay() {
 
       {/* 顶部提示 */}
       <AnimatePresence>
-        {stage === 'idle' && shown && (
+        {stage === 'idle' && shown && dimmed && (
           <motion.div
             className="hint"
             initial={{ opacity: 0, y: -10, x: '-50%' }}
             animate={{ opacity: 1, y: 0, x: '-50%' }}
             exit={{ opacity: 0, y: -8, x: '-50%', transition: { duration: 0.15 } }}
-            transition={{ delay: isMac ? 0.02 : 0.12, type: 'spring', stiffness: 420, damping: 32 }}
+            transition={{ delay: 0.02, type: 'spring', stiffness: 420, damping: 32 }}
           >
             <span className="hint-mark" />
             <span>{i.t('ov.hintDrag')}</span>

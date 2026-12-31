@@ -1,6 +1,6 @@
 # macOS 适配与调试（Apple Silicon）
 
-Apple Silicon（M 系列，arm64）与 Windows 共用最新桌面源码（当前版本 v2.0.1）。1.4.9 起通过 GitHub Actions（`mac-build.yml` + `publish-release.yml`）提供原生构建、DMG/ZIP 安装包与 `latest-mac.yml` 更新通道；1.5.0 起支持 Apple Silicon **Metal** 硬件加速的本地离线翻译（`Hy-MT3-1.8B`）；2.0.1 起使用基于 `ScreenCaptureKit`（`showsCursor = NO`）的原生 `liblavacapture.dylib` 实现无鼠标指针残留的低延迟截屏。完整翻译流程、多显示器和混合缩放仍需在实际使用的 Mac 上验收。
+Apple Silicon（M 系列，arm64）与 Windows 共用最新桌面源码（当前版本 v2.0.2）。1.4.9 起通过 GitHub Actions（`mac-build.yml` + `publish-release.yml`）提供原生构建、DMG/ZIP 安装包与 `latest-mac.yml` 更新通道；1.5.0 起支持 Apple Silicon **Metal** 硬件加速的本地离线翻译（`Hy-MT3-1.8B`）；2.0.1–2.0.2 起使用基于 `ScreenCaptureKit`（`showsCursor = NO`）的原生 `liblavacapture.dylib` 实现无鼠标指针残留的低延迟截屏与双击零黑屏闪烁过渡。完整翻译流程、多显示器和混合缩放仍需在实际使用的 Mac 上验收。
 
 ## 三个平台的关系
 

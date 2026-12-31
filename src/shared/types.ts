@@ -244,6 +244,8 @@ export interface CaptureFrame {
   quick: boolean
   /** 按住空格操作完下面的软件、松开后重新截的图（保留原来的选区） */
   refresh: boolean
+  /** 快捷键触发时保持 1:1 原亮度定格（暂不压暗黑膜与提示条）的毫秒数，鼠标移动或按下立即提前解除 */
+  dimDelayMs?: number
 }
 
 /** 切换到快速输入翻译模式：主进程 → 遮罩窗口 */

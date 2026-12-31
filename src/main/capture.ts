@@ -12,6 +12,12 @@ function getScreenshots() {
   return (nsMod ??= require('node-screenshots') as typeof import('node-screenshots'))
 }
 
+let winApiMod: typeof import('./winapi') | null = null
+function getWinApi() {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return (winApiMod ??= require('./winapi') as typeof import('./winapi'))
+}
+
 interface MacNativeCapture {
   warm: {
     (): void
@@ -312,32 +318,46 @@ export async function captureAll(
     }
   }
 
-  const { Window } = getScreenshots()
   const map = matchMonitors(displays)
+  const ordered =
+    opts?.priorityDisplayId !== undefined && displays.length > 1
+      ? [
+          ...displays.filter((d) => d.id === opts.priorityDisplayId),
+          ...displays.filter((d) => d.id !== opts.priorityDisplayId)
+        ]
+      : displays
 
-  // 先并行发起底层异步抓屏，利用等待 GPU/系统截图的间隙枚举窗口，隐藏 Window.all() 的同步耗时
-  const rawShots = displays.map((display) => {
+  // 先并行发起底层异步抓屏（优先入队鼠标所在屏幕），利用等待 GPU/系统截图的间隙枚举窗口
+  const shotById = new Map<number, { display: Display; mi: MonitorInfo; shot: ReturnType<MonitorType['captureImage']> }>()
+  for (const display of ordered) {
     const mi = map.get(display.id)
-    return mi ? { display, mi, shot: mi.m.captureImage() } : null
-  })
+    if (mi) shotById.set(display.id, { display, mi, shot: mi.m.captureImage() })
+  }
 
   let wins: { x: number; y: number; w: number; h: number }[] = []
   if (!skipWindows) {
-    try {
-      wins = (Window.all() as WindowType[])
-        .filter((w) => !w.isMinimized() && w.width() > 40 && w.height() > 24 && !exclude.has(w.id()))
-        // Mac 的 nativeWindowHandle 是 NSView 指针，不能当作 CGWindowID。
-        .filter((w) => process.platform !== 'darwin' || w.pid() !== process.pid)
-        .map((w) => ({ z: w.z(), x: w.x(), y: w.y(), w: w.width(), h: w.height() }))
-        .sort((a, b) => b.z - a.z)
-    } catch {
-      wins = []
+    const fastWins = process.platform === 'win32' ? getWinApi().listWindowsWin32(exclude) : null
+    if (fastWins !== null) {
+      wins = fastWins
+    } else {
+      try {
+        const { Window } = getScreenshots()
+        wins = (Window.all() as WindowType[])
+          .filter((w) => !w.isMinimized() && w.width() > 40 && w.height() > 24 && !exclude.has(w.id()))
+          // Mac 的 nativeWindowHandle 是 NSView 指针，不能当作 CGWindowID。
+          .filter((w) => process.platform !== 'darwin' || w.pid() !== process.pid)
+          .map((w) => ({ z: w.z(), x: w.x(), y: w.y(), w: w.width(), h: w.height() }))
+          .sort((a, b) => b.z - a.z)
+      } catch {
+        wins = []
+      }
     }
   }
 
-  const jobs = rawShots.map(async (entry): Promise<DisplayCapture | null> => {
+  const jobs = displays.map(async (display): Promise<DisplayCapture | null> => {
+    const entry = shotById.get(display.id)
     if (!entry) return null
-    const { display, mi, shot } = entry
+    const { mi, shot } = entry
     const img = await shot
     const rgba = await img.toRaw(true)
     const windows: Rect[] = []

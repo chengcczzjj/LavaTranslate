@@ -65,9 +65,105 @@ function win32(): User32 | null {
   return api
 }
 
+interface WinEnumApi {
+  GetTopWindow: (hwnd: number) => number
+  GetWindow: (hwnd: number, cmd: number) => number
+  IsWindowVisible: (hwnd: number) => number
+  IsIconic: (hwnd: number) => number
+  GetWindowLongW: (hwnd: number, index: number) => number
+  GetWindowThreadProcessId: (hwnd: number, outPid: Uint32Array) => number
+  GetWindowRect: (hwnd: number, outRect: Int32Array) => number
+  GetClassNameW: (hwnd: number, outName: Uint16Array, maxCount: number) => number
+  DwmGetWindowAttribute: (hwnd: number, attr: number, outVal: Int32Array, cbAttr: number) => number
+}
+
+const GW_HWNDNEXT = 2
+const WS_EX_TRANSPARENT = 0x00000020
+const WS_EX_TOOLWINDOW = 0x00000080
+const WS_EX_APPWINDOW = 0x00040000
+const WS_EX_LAYERED = 0x00080000
+const WS_EX_NOACTIVATE = 0x08000000
+const DWMWA_EXTENDED_FRAME_BOUNDS = 9
+const DWMWA_CLOAKED = 14
+const SKIP_WINDOW_CLASSES = new Set(['Progman', 'WorkerW', 'IME', 'MSCTFIME UI'])
+
+let enumApi: WinEnumApi | null | undefined
+const enumPidBuf = new Uint32Array(1)
+const enumCloakedBuf = new Int32Array(1)
+const enumRectBuf = new Int32Array(4)
+const enumClassBuf = new Uint16Array(64)
+
+function winEnum32(): WinEnumApi | null {
+  if (process.platform !== 'win32') return null
+  if (enumApi !== undefined) return enumApi
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { load } = require('koffi') as typeof import('koffi')
+    const u = load('user32.dll')
+    const d = load('dwmapi.dll')
+    enumApi = {
+      GetTopWindow: u.func('intptr_t __stdcall GetTopWindow(intptr_t hWnd)'),
+      GetWindow: u.func('intptr_t __stdcall GetWindow(intptr_t hWnd, uint32_t uCmd)'),
+      IsWindowVisible: u.func('int __stdcall IsWindowVisible(intptr_t hWnd)'),
+      IsIconic: u.func('int __stdcall IsIconic(intptr_t hWnd)'),
+      GetWindowLongW: u.func('int32_t __stdcall GetWindowLongW(intptr_t hWnd, int nIndex)'),
+      GetWindowThreadProcessId: u.func('uint32_t __stdcall GetWindowThreadProcessId(intptr_t hWnd, _Out_ uint32_t *lpdwProcessId)'),
+      GetWindowRect: u.func('int __stdcall GetWindowRect(intptr_t hWnd, _Out_ int32_t *lpRect)'),
+      GetClassNameW: u.func('int __stdcall GetClassNameW(intptr_t hWnd, _Out_ uint16_t *lpClassName, int nMaxCount)'),
+      DwmGetWindowAttribute: d.func('int32_t __stdcall DwmGetWindowAttribute(intptr_t hwnd, uint32_t dwAttribute, _Out_ int32_t *pvAttribute, uint32_t cbAttribute)')
+    }
+  } catch {
+    enumApi = null
+  }
+  return enumApi
+}
+
+/**
+ * 单次按 Z 序从顶向下遍历可见窗口（物理像素），彻底替代 node-screenshots/xcap 在 Windows 上的
+ * 1+N 次重复 EnumWindows 遍历与可能被无响应后台程序阻塞的跨进程 GetWindowTextW。
+ */
+export function listWindowsWin32(
+  exclude: Set<number> = new Set(),
+  selfPid = process.pid
+): { x: number; y: number; w: number; h: number }[] | null {
+  const e = winEnum32()
+  if (!e) return null
+  const out: { x: number; y: number; w: number; h: number }[] = []
+  const seen = new Set<number>()
+  let hwnd = Number(e.GetTopWindow(0))
+  for (let steps = 0; hwnd && steps < 2048; steps++, hwnd = Number(e.GetWindow(hwnd, GW_HWNDNEXT))) {
+    if (seen.has(hwnd)) break
+    seen.add(hwnd)
+    if (exclude.has(hwnd)) continue
+    if (!e.IsWindowVisible(hwnd) || e.IsIconic(hwnd)) continue
+    const ex = e.GetWindowLongW(hwnd, GWL_EXSTYLE)
+    if ((ex & WS_EX_TRANSPARENT) !== 0 && (ex & WS_EX_LAYERED) !== 0) continue
+    if (((ex & WS_EX_TOOLWINDOW) !== 0 || (ex & WS_EX_NOACTIVATE) !== 0) && (ex & WS_EX_APPWINDOW) === 0) continue
+    enumPidBuf[0] = 0
+    e.GetWindowThreadProcessId(hwnd, enumPidBuf)
+    if (enumPidBuf[0] === selfPid) continue
+    enumCloakedBuf[0] = 0
+    if (e.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, enumCloakedBuf, 4) === 0 && enumCloakedBuf[0] !== 0) continue
+    const classLen = e.GetClassNameW(hwnd, enumClassBuf, enumClassBuf.length)
+    if (classLen > 0) {
+      const cls = String.fromCharCode(...enumClassBuf.subarray(0, Math.min(classLen, enumClassBuf.length)))
+      if (SKIP_WINDOW_CLASSES.has(cls)) continue
+    }
+    const gotDwm = e.DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, enumRectBuf, 16) === 0
+    if (!gotDwm && !e.GetWindowRect(hwnd, enumRectBuf)) continue
+    const x = enumRectBuf[0]
+    const y = enumRectBuf[1]
+    const w = enumRectBuf[2] - x
+    const h = enumRectBuf[3] - y
+    if (w > 40 && h > 24) out.push({ x, y, w, h })
+  }
+  return out
+}
+
 /** 启动空闲期预热 Win32 FFI 句柄，避免首次按快捷键时才解析 DLL 符号 */
 export function warmWin32() {
   win32()
+  winEnum32()
 }
 
 export const VK_SPACE = 0x20

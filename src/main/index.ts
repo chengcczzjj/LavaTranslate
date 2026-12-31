@@ -582,12 +582,15 @@ let tHotkey = 0
 /** 连按两次快捷键的间隔上限；比键盘自动重复的延迟（约 500ms）短，按住不放不会误触发 */
 const DOUBLE_PRESS_MS = 400
 /**
- * Windows 快捷键单按后延后展示截屏遮罩的时长（避免连按两次进入快速输入前闪一下遮罩）；
- * macOS 抓屏后立即展示（0ms 额外等待），消除按完快捷键后的迟滞感，连按两次仍由 DOUBLE_PRESS_MS 立即切到快速输入窗。
+ * 抓屏完成后主进程立即上屏（0ms 等待），让鼠标瞬间变为十字准星并可零延迟拖拽/点击；
+ * 屏幕黑色压暗遮罩与提示条则由 DOUBLE_TAP_DIM_HOLD_MS 在渲染层延后（鼠标一动或按下即刻提前浮现），
+ * 从而在 Windows 与 macOS 上同时实现「单击秒进框选」与「双击进入快速输入零黑屏闪烁」。
  */
-const CAPTURE_REVEAL_DELAY_MS = isMac ? 0 : 260
+const CAPTURE_REVEAL_DELAY_MS = 0
+const DOUBLE_TAP_DIM_HOLD_MS = 190
 let lastHotkey = 0
 let captureRevealAt = 0
+let captureDimAt = 0
 let framesShown = false
 let expectedRevealDisplays = 0
 let hiding: Promise<void> | null = null
@@ -1068,6 +1071,7 @@ function sendCaptureFrame(
   if (!o || !isOverlayHealthy(o)) return
   o.win.webContents.setBackgroundThrottling?.(false)
   const b = cap.display.bounds
+  const dimDelayMs = !refresh && captureDimAt > 0 ? Math.max(0, captureDimAt - Date.now()) : 0
   const frame: CaptureFrame = {
     displayId: cap.display.id,
     width: cap.width,
@@ -1084,7 +1088,8 @@ function sendCaptureFrame(
     replyAssist: s.replyAssist,
     replyTone: s.replyTone,
     quick: false,
-    refresh
+    refresh,
+    dimDelayMs
   }
   o.win.webContents.send('overlay:frame', frame)
 }
@@ -1103,6 +1108,7 @@ async function startCapture(fromHotkey = false) {
   if (!fromHotkey) hideQuickWindow()
   const generation = ++captureGeneration
   captureRevealAt = fromHotkey ? tHotkey + CAPTURE_REVEAL_DELAY_MS : 0
+  captureDimAt = fromHotkey ? tHotkey + DOUBLE_TAP_DIM_HOLD_MS : 0
   clearAllShowTimers()
   clearCaptureWarmTimer()
   revealedDisplays.clear()
@@ -1134,6 +1140,7 @@ async function startCapture(fromHotkey = false) {
       void winSpace.setCaptureSpace(false)
       overlayActive = false
       captureRevealAt = 0
+      captureDimAt = 0
       expectedRevealDisplays = 0
       prevForeground = 0
       return
@@ -1145,7 +1152,7 @@ async function startCapture(fromHotkey = false) {
     const allDisplays = screen.getAllDisplays()
     expectedRevealDisplays = allDisplays.length
     const multiMac = isMac && allDisplays.length > 1
-    const cursorPt = isMac ? screen.getCursorScreenPoint() : null
+    const cursorPt = allDisplays.length > 1 ? screen.getCursorScreenPoint() : null
     const priorityDisplayId = cursorPt ? screen.getDisplayNearestPoint(cursorPt)?.id : undefined
     const progressiveIds = new Set<number>()
     let progressiveStarted = false
@@ -1185,7 +1192,9 @@ async function startCapture(fromHotkey = false) {
                 }
               : undefined
           }
-        : undefined
+        : priorityDisplayId !== undefined
+          ? { priorityDisplayId }
+          : undefined
     )
     await progressiveChain
     if (generation !== captureGeneration || !overlayActive) return
@@ -1225,6 +1234,7 @@ async function startCapture(fromHotkey = false) {
     void winSpace.setCaptureSpace(false)
     overlayActive = false
     captureRevealAt = 0
+    captureDimAt = 0
     expectedRevealDisplays = 0
     prevForeground = 0
     if (isMacTccDenied(e)) {
@@ -1240,7 +1250,10 @@ function presentCaptures(caps: DisplayCapture[], refresh = false) {
   const s = settings.get()
   overlayActive = true
   expectedRevealDisplays = caps.length
-  if (refresh) captureRevealAt = 0
+  if (refresh) {
+    captureRevealAt = 0
+    captureDimAt = 0
+  }
   clearAllShowTimers()
   clearCaptureWarmTimer()
   revealedDisplays.clear()
@@ -1463,6 +1476,7 @@ function hideOverlays(immediate = false, restoreFocus = false) {
   captureGeneration++
   hideGeneration++
   captureRevealAt = 0
+  captureDimAt = 0
   expectedRevealDisplays = 0
   clearAllShowTimers()
   clearCaptureWarmTimer()

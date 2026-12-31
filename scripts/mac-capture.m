@@ -548,11 +548,11 @@ __attribute__((visibility("default")))
 int32_t lava_mac_self_test(void) {
   @autoreleasepool {
     if (NSClassFromString(@"SCScreenshotManager") == nil) return -10;
-    const size_t w = 17, h = 9, stride = 128;
+    enum { w = 17, h = 9, stride = 128 };
     uint8_t src[stride * h];
     memset(src, 0xcd, sizeof(src));
-    for (size_t y = 0; y < h; y++) {
-      for (size_t x = 0; x < w; x++) {
+    for (size_t y = 0; y < (size_t)h; y++) {
+      for (size_t x = 0; x < (size_t)w; x++) {
         size_t o = y * stride + x * 4;
         src[o + 0] = (uint8_t)(x * 7 + 3);  // B
         src[o + 1] = (uint8_t)(y * 13 + 5); // G
@@ -588,8 +588,8 @@ int32_t lava_mac_self_test(void) {
     CGImageRelease(img);
     if (rc != 0) return -15;
 
-    for (size_t y = 0; y < h; y++) {
-      for (size_t x = 0; x < w; x++) {
+    for (size_t y = 0; y < (size_t)h; y++) {
+      for (size_t x = 0; x < (size_t)w; x++) {
         size_t o = (y * w + x) * 4;
         uint8_t expR = (uint8_t)(x + y * 19);
         uint8_t expG = (uint8_t)(y * 13 + 5);

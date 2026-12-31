@@ -32,14 +32,15 @@
 
 | 平台 | 下载入口 | 第一次翻译 |
 | --- | --- | --- |
-| Windows 10/11 · x64 | [Windows 安装程序（.exe），v2.0.1](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.0.1/LavaTranslate-Setup-2.0.1.exe) | 双击托盘图标打开设置：可直接打开「**开启本地翻译**」（免 API Key），或登录 ChatGPT / 粘贴任意 API Key。按 **Win + 空格** 框选屏幕即可翻译。 |
-| macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v2.0.1](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.0.1/LavaTranslate-Mac-2.0.1-arm64.dmg) | 从菜单栏图标打开「设置」，启用本地离线翻译或配置云端服务。按 **Option + 空格**，按提示授予录屏权限后即可框选。 |
+| Windows 10/11 · x64 | [Windows 安装程序（.exe），v2.0.2](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.0.2/LavaTranslate-Setup-2.0.2.exe) | 双击托盘图标打开设置：可直接打开「**开启本地翻译**」（免 API Key），或登录 ChatGPT / 粘贴任意 API Key。按 **Win + 空格** 框选屏幕即可翻译。 |
+| macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v2.0.2](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.0.2/LavaTranslate-Mac-2.0.2-arm64.dmg) | 从菜单栏图标打开「设置」，启用本地离线翻译或配置云端服务。按 **Option + 空格**，按提示授予录屏权限后即可框选。 |
 | 安卓 10 及以上 · arm64 | [安卓测试包（调试签名 APK），v2.0.0](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.0.0/LavaTranslate-Android-2.0.0-arm64-test.apk) · [v1.4.7 正式签名版](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.7/LavaTranslate-Android-1.4.7.apk) | 打开应用填写 API Key 并允许悬浮窗权限，点「**开始翻译**」同意录屏即可（调试签名测试包无法覆盖 1.4.7，需先卸载旧版）。 |
 
 Windows 安装程序尚未签名。如果 SmartScreen 显示「未知发布者」，确认文件来自上方发布链接后，点「更多信息 → 仍要运行」即可。
 
 ### 近期版本改动
 
+- **Windows 和 Mac 2.0.2** — Windows 与 macOS 统一解耦「1:1 原亮度定格 + 十字准星瞬时上屏（`0 ms` 等待）」与「背景黑膜压暗（`190 ms` 双击观察期，移动鼠标或按下即刻浮现）」，同时实现单击秒进框选与双击快速输入零黑屏闪烁；并将 Windows 窗口吸附枚举替换为 `< 0.2 ms` 单次非阻塞 Win32/DWM Z 序遍历，彻底避免无响应后台程序拖慢截图。[版本说明](docs/releases/v2.0.2.md)
 - **Windows 和 Mac 2.0.1** — macOS 截屏切换为基于 `ScreenCaptureKit`（`SCScreenshotManager`，`showsCursor = NO`）的原生截屏库 `liblavacapture.dylib`，彻底去除截屏画面中残留冻结的鼠标指针；同时移除 Mac 单击快捷键的 260 ms 等待延迟，以单次 `< 0.3 ms` 窗口快照 + `Accelerate` `vImage` SIMD 像素转换、启动空闲 XPC 预热及多屏光标屏优先呈现大幅提速快捷键框选响应。[版本说明](docs/releases/v2.0.1.md)
 - **Windows、Mac 与安卓 2.0.0** — 桌面端 PP-OCRv6 迁入独立工作线程彻底消除首次截图与闲置重载卡顿；macOS 关闭 ORT CPU 内存池使截屏间内存占用由约 1170 MB 降至约 140 MB；安卓全面重构为单一录屏入口、触摸穿透自动重翻与 80% 颜色补偿译文层及全新界面；同时包含日英混排人名/`#标签`全量翻译与行尾 emoji 对齐修正。[版本说明](docs/releases/v2.0.0.md)
 - **Windows 和 Mac 1.5.6** — 默认尽量翻译人名、物体名与品牌/软件/游戏名（仅跳过纯代码、命令、路径、链接、邮箱、`@账号`、版本号与带单位数字），在设置页新增可选的「保留专有名词与人名原文」开关（覆盖 12 国界面语言与安卓端），并修复本地离线引擎 `Hy-MT3-1.8B` 误跳过 `Sword/Shield`、`Yes/No` 等斜杠英文词的问题。[版本说明](docs/releases/v1.5.6.md)
