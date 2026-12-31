@@ -419,12 +419,14 @@ test('LiveRegionCapturer & configureLiveWindowNative enforce WDA_EXCLUDEFROMCAPT
     { process: { platform: 'win32', pid: 100, env: {}, on: noop } }
   )
 
+  let winContentProtected = false
   const fakeWin = {
     isDestroyed: () => false,
-    setContentProtection: noop,
+    setContentProtection: (on) => { if (on) winContentProtected = true },
     getNativeWindowHandle: () => Buffer.alloc(8, 1)
   }
   winMod.configureLiveWindowNative(fakeWin, { excludeCapture: true, noActivate: true })
+  assert.equal(winContentProtected, false, 'win32 must never call Electron setContentProtection(true) which sets WDA_MONITOR black box')
   assert.equal(affinityCalls.at(-1), 0x11, 'Win10 2004+ must enable WDA_EXCLUDEFROMCAPTURE (0x11)')
   assert.equal((setLongCalls.at(-1)[1] & 0x08000080) === 0x08000080, true, 'must inject WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW')
 

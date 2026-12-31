@@ -79,12 +79,9 @@ export function supportsWindowsCaptureExclusion(): boolean {
 export function configureLiveWindowNative(win: BrowserWindow, opts: { excludeCapture: boolean; noActivate?: boolean }): void {
   if (typeof win.isDestroyed === 'function' && win.isDestroyed()) return
   if (process.platform === 'win32') {
+    // 注意：Windows 上绝不能调 Electron 的 win.setContentProtection(true)，因为 Chromium 内部使用的是 WDA_MONITOR (0x01)，
+    // 会在截屏中产生纯黑遮挡块；必须直接通过 Win32 SetWindowDisplayAffinity 设置 WDA_EXCLUDEFROMCAPTURE (0x11) 实现无黑框透明剔除。
     const canExclude = opts.excludeCapture && supportsWindowsCaptureExclusion()
-    if (canExclude) {
-      win.setContentProtection?.(true)
-    } else {
-      win.setContentProtection?.(false)
-    }
     const api = getWinLiveApi()
     if (!api || typeof win.getNativeWindowHandle !== 'function') return
     const hwnd = hwndOf(win.getNativeWindowHandle())

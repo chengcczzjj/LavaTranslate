@@ -606,4 +606,46 @@ test('default prompt translates multilingual lines, names, hashtags, and object 
   assert.match(androidStore, /\.put\("keepProperNouns", false\)/)
 })
 
+test('source files never use unbundled relative require() and compiled out/ bundle resolves every relative require()', async () => {
+  const { existsSync, readdirSync } = await import('node:fs')
+  const { dirname, join, relative, resolve } = await import('node:path')
+  const { fileURLToPath } = await import('node:url')
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 
+  const walkFiles = (dir, exts) => {
+    if (!existsSync(dir)) return []
+    const found = []
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, ent.name)
+      if (ent.isDirectory()) found.push(...walkFiles(full, exts))
+      else if (exts.some((ext) => ent.name.endsWith(ext))) found.push(full)
+    }
+    return found
+  }
+
+  const reqRe = /\brequire\(\s*(['"])(\.\.?\/[^'"]+)\1\s*\)/g
+  for (const file of walkFiles(join(repoRoot, 'src'), ['.ts', '.tsx'])) {
+    const rel = relative(repoRoot, file).replace(/\\/g, '/')
+    const code = readFileSync(file, 'utf8')
+    for (const match of code.matchAll(reqRe)) {
+      const spec = match[2]
+      // Only bootstrap.ts is allowed to require('./app.js') because 'app' is an explicit rollupOptions.input entry.
+      assert.equal(
+        rel === 'src/main/bootstrap.ts' && spec === './app.js',
+        true,
+        `${rel} uses relative require(${JSON.stringify(spec)}) which electron-vite Rollup does not bundle; use ES import or import() instead`
+      )
+    }
+  }
+
+  for (const file of walkFiles(join(repoRoot, 'out'), ['.js', '.cjs', '.mjs'])) {
+    const rel = relative(repoRoot, file).replace(/\\/g, '/')
+    const code = readFileSync(file, 'utf8')
+    for (const match of code.matchAll(reqRe)) {
+      const spec = match[2]
+      const target = resolve(dirname(file), spec)
+      const ok = existsSync(target) || existsSync(`${target}.js`) || existsSync(`${target}.cjs`)
+      assert.equal(ok, true, `compiled ${rel} contains broken relative require(${JSON.stringify(spec)})`)
+    }
+  }
+})

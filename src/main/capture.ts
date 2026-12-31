@@ -5,17 +5,12 @@ import { screen, type Display } from 'electron'
 import type { Monitor as MonitorType, Window as WindowType } from 'node-screenshots'
 import type { Rect } from '../shared/types'
 import { windowOnCapture } from './capture-geometry'
+import { listWindowsWin32 } from './winapi'
 
 let nsMod: typeof import('node-screenshots') | null = null
 function getScreenshots() {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   return (nsMod ??= require('node-screenshots') as typeof import('node-screenshots'))
-}
-
-let winApiMod: typeof import('./winapi') | null = null
-function getWinApi() {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  return (winApiMod ??= require('./winapi') as typeof import('./winapi'))
 }
 
 interface MacNativeCapture {
@@ -336,7 +331,7 @@ export async function captureAll(
 
   let wins: { x: number; y: number; w: number; h: number }[] = []
   if (!skipWindows) {
-    const fastWins = process.platform === 'win32' ? getWinApi().listWindowsWin32(exclude) : null
+    const fastWins = process.platform === 'win32' ? listWindowsWin32(exclude) : null
     if (fastWins !== null) {
       wins = fastWins
     } else {

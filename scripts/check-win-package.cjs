@@ -32,8 +32,33 @@ async function probeOcrWorker(root) {
   console.log(`[package] OCR worker thread OK (${reply.provider})`)
 }
 
+function verifyAsarBundleRequires(asarRoot) {
+  const outRoot = join(asarRoot, 'out')
+  const walk = (dir) => {
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, ent.name)
+      if (ent.isDirectory()) walk(full)
+      else if (ent.name.endsWith('.js') || ent.name.endsWith('.cjs')) {
+        const code = require('node:fs').readFileSync(full, 'utf8')
+        const fileReq = createRequire(full)
+        const re = /\brequire\((['"])([^'"]+)\1\)/g
+        for (const m of code.matchAll(re)) {
+          const spec = m[2]
+          if (spec === 'electron') continue
+          const resolved = fileReq.resolve(spec)
+          assert.ok(resolved, `Unresolved require(${spec}) in ${full}`)
+        }
+      }
+    }
+  }
+  walk(outRoot)
+  console.log('[package] All app.asar/out require() specifiers resolved OK')
+}
+
 async function probe(root) {
-  const r = createRequire(join(root, 'resources/app.asar/package.json'))
+  const asarRoot = join(root, 'resources/app.asar')
+  verifyAsarBundleRequires(asarRoot)
+  const r = createRequire(join(asarRoot, 'package.json'))
   const ort = r('onnxruntime-node')
   r('node-screenshots')
   const koffi = r('koffi')

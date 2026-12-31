@@ -903,13 +903,15 @@ export class LiveTranslationController {
   private applyMousePassState(): void {
     if (this.viewWin && !this.viewWin.isDestroyed()) {
       this.viewWin.setIgnoreMouseEvents?.(this.locked)
-      if (process.platform === 'win32' && typeof this.viewWin.getNativeWindowHandle === 'function') {
+      configureLiveWindowNative(this.viewWin, { excludeCapture: true, noActivate: true })
+      if (process.platform === 'win32' && this.viewWin.isVisible() && typeof this.viewWin.getNativeWindowHandle === 'function') {
         ensureTopmost(hwndOf(this.viewWin.getNativeWindowHandle()), false)
       }
     }
     if (this.pillWin && !this.pillWin.isDestroyed()) {
       this.pillWin.setIgnoreMouseEvents?.(false)
-      if (process.platform === 'win32' && typeof this.pillWin.getNativeWindowHandle === 'function') {
+      configureLiveWindowNative(this.pillWin, { excludeCapture: true, noActivate: true })
+      if (process.platform === 'win32' && this.pillWin.isVisible() && typeof this.pillWin.getNativeWindowHandle === 'function') {
         ensureTopmost(hwndOf(this.pillWin.getNativeWindowHandle()), false)
       }
     }
@@ -917,13 +919,11 @@ export class LiveTranslationController {
 
   private showLiveWindows(view: BrowserWindow, pill: BrowserWindow): void {
     if (this.deps.isAutotest) return
-    configureLiveWindowNative(view, { excludeCapture: true, noActivate: true })
-    configureLiveWindowNative(pill, { excludeCapture: true, noActivate: true })
-
     view.setIgnoreMouseEvents?.(this.locked)
     view.setAlwaysOnTop(true, 'screen-saver')
     view.setOpacity?.(1)
     if (!view.isVisible()) view.showInactive()
+    configureLiveWindowNative(view, { excludeCapture: true, noActivate: true })
     if (process.platform === 'win32' && typeof view.getNativeWindowHandle === 'function') {
       ensureTopmost(hwndOf(view.getNativeWindowHandle()), true)
     }
@@ -932,6 +932,7 @@ export class LiveTranslationController {
     pill.setAlwaysOnTop(true, 'screen-saver')
     pill.setOpacity?.(1)
     if (!pill.isVisible()) pill.showInactive()
+    configureLiveWindowNative(pill, { excludeCapture: true, noActivate: true })
     if (process.platform === 'win32' && typeof pill.getNativeWindowHandle === 'function') {
       ensureTopmost(hwndOf(pill.getNativeWindowHandle()), true)
     }

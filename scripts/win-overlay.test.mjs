@@ -261,7 +261,8 @@ function overlayHarness(opts = {}) {
   let engineWarms = 0
   const { sameRegionRgba } = loadTs('src/main/capture.ts', {
     electron: { screen },
-    './capture-geometry': loadTs('src/main/capture-geometry.ts')
+    './capture-geometry': loadTs('src/main/capture-geometry.ts'),
+    './winapi': { listWindowsWin32: () => null }
   })
   const defaultCaptureAll = async () => displays.map((display) => ({
     display, width: 1920, height: 1080, scale: 1, rgba: Buffer.alloc(4), windows: []

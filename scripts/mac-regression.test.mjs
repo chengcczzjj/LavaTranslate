@@ -127,7 +127,8 @@ test('macOS capture matches display IDs, scales Retina windows, and excludes its
       dipToScreenRect: () => assert.fail('Windows-only API called on Mac')
     } },
     'node-screenshots': { Monitor: { all: () => [monitor(22, -1000, 1), monitor(11, 0, 2)] }, Window: { all: () => [window(1, 99), window(2, 42)] } },
-    './capture-geometry': loadTs('src/main/capture-geometry.ts')
+    './capture-geometry': loadTs('src/main/capture-geometry.ts'),
+    './winapi': { listWindowsWin32: () => null }
   })
   const caps = await captureAll()
   assert.deepEqual(plain(caps.map((c) => c.width)), [2000, 1000])
@@ -1013,7 +1014,8 @@ test('macOS native capture prioritizes cursor display, streams progressive captu
         }
       })
     },
-    './capture-geometry': loadTs('src/main/capture-geometry.ts')
+    './capture-geometry': loadTs('src/main/capture-geometry.ts'),
+    './winapi': { listWindowsWin32: () => null }
   })
 
   // preloadCapture warms replayd XPC only when screen permission is already granted
