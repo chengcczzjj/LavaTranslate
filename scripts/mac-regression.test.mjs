@@ -434,7 +434,7 @@ test('macOS permission dialog runs before-hook first, tracks modal state, and up
   assert.equal(macos.hasScreenCapturePermission(), true)
 })
 
-function macOverlayHarness({ granted = false } = {}) {
+function macOverlayHarness({ granted = false, displays: customDisplays = null, cursorPoint = { x: 400, y: 300 }, captureImpl = null } = {}) {
   const ipc = new EventEmitter()
   ipc.handle = noop
   const app = Object.assign(new EventEmitter(), {
@@ -458,11 +458,16 @@ function macOverlayHarness({ granted = false } = {}) {
     workArea: { x: 0, y: 25, width: 1440, height: 875 },
     scaleFactor: 2
   }
+  const allDisplays = customDisplays ?? [display]
+  let curPoint = cursorPoint
+  const nearestDisplay = (pt) =>
+    allDisplays.find((d) => pt.x >= d.bounds.x && pt.x < d.bounds.x + d.bounds.width && pt.y >= d.bounds.y && pt.y < d.bounds.y + d.bounds.height) ??
+    allDisplays[0]
   const screen = Object.assign(new EventEmitter(), {
-    getAllDisplays: () => [display],
-    getPrimaryDisplay: () => display,
-    getCursorScreenPoint: () => ({ x: 400, y: 300 }),
-    getDisplayNearestPoint: () => display
+    getAllDisplays: () => allDisplays,
+    getPrimaryDisplay: () => allDisplays[0],
+    getCursorScreenPoint: () => curPoint,
+    getDisplayNearestPoint: (pt) => nearestDisplay(pt)
   })
   const windows = []
   const frames = []
@@ -479,6 +484,9 @@ function macOverlayHarness({ granted = false } = {}) {
       this.destroyed = false
       this.sent = []
       this.aotLevels = []
+      this.setBoundsCalls = 0
+      this.showCalls = 0
+      this.showInactiveCalls = 0
       this.loadedFile = ''
       this.webContents = {
         id: this.id,
@@ -501,14 +509,14 @@ function macOverlayHarness({ granted = false } = {}) {
     }
     setVisibleOnAllWorkspaces() {}
     setMenu() {}
-    setBounds(b) { this.bounds = b }
+    setBounds(b) { this.setBoundsCalls++; this.bounds = b }
     setPosition(x, y) { this.bounds = { ...this.bounds, x, y } }
     getBounds() { return this.bounds }
     setOpacity(v) { this.opacity = v }
     getOpacity() { return this.opacity }
     setIgnoreMouseEvents() {}
-    show() { this.visible = true }
-    showInactive() { this.visible = true }
+    show() { this.showCalls++; this.visible = true }
+    showInactive() { this.showInactiveCalls++; this.visible = true }
     hide() { this.visible = false; this.focused = false }
     focus() { this.focused = true }
     isVisible() { return this.visible }
@@ -526,6 +534,8 @@ function macOverlayHarness({ granted = false } = {}) {
   let dialogOpen = false
   let screenRequests = 0
   let captureCalls = 0
+  let reportDeniedCalls = 0
+  const preloadCalls = []
   const baseSettings = {
     hotkey: 'Alt+Space',
     firstRunDone: true,
@@ -559,10 +569,19 @@ function macOverlayHarness({ granted = false } = {}) {
     },
     '../shared/types': { LANGUAGES: [{ code: 'zh-Hans', name: '简体中文', native: '简体中文' }], providerInfo: () => ({ id: 'gemini', api: 'chat' }) },
     './capture': {
-      captureAll: async () => {
+      captureAll: async (exclude, skipWindows, opts) => {
         captureCalls++
-        return [{ display, width: 2880, height: 1800, scale: 2, rgba: Buffer.alloc(4), windows: [] }]
+        if (captureImpl) return captureImpl(exclude, skipWindows, opts)
+        return allDisplays.map((d) => ({
+          display: d,
+          width: d.bounds.width * d.scaleFactor,
+          height: d.bounds.height * d.scaleFactor,
+          scale: d.scaleFactor,
+          rgba: Buffer.alloc(4),
+          windows: []
+        }))
       },
+      preloadCapture: (canWarm) => { preloadCalls.push(Boolean(canWarm)) },
       cropRgba: noop,
       rgbaToBgra: noop
     },
@@ -585,6 +604,7 @@ function macOverlayHarness({ granted = false } = {}) {
       configureMacOverlay: noop,
       hasScreenCapturePermission: () => granted,
       ensureScreenCapture: async () => { screenRequests++; return granted },
+      reportScreenCaptureDenied: async () => { reportDeniedCalls++ },
       ensureKeyMonitoring: async () => false,
       isPermissionDialogOpen: () => dialogOpen,
       onBeforePermissionDialog: (fn) => { beforeDialog = fn },
@@ -612,11 +632,14 @@ function macOverlayHarness({ granted = false } = {}) {
     windows,
     frames,
     aotLevels,
+    preloadCalls,
     pressHotkey: () => onHotkey(),
+    setCursor: (pt) => { curPoint = pt },
     beforeDialog: () => beforeDialog?.(),
     setDialogOpen: (open) => { dialogOpen = open },
     getScreenRequests: () => screenRequests,
-    getCaptureCalls: () => captureCalls
+    getCaptureCalls: () => captureCalls,
+    getReportDeniedCalls: () => reportDeniedCalls
   }
 }
 
@@ -909,5 +932,240 @@ test('ensureScreenCapture awaits in-flight auto-reset before requesting access, 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('macOS native ScreenCaptureKit source explicitly disables showsCursor in both rect and filter capture paths', () => {
+  const src = readFileSync(resolve(root, 'scripts/mac-capture.m'), 'utf8')
+  const matches = src.match(/cfg\.showsCursor\s*=\s*NO\s*;/g) ?? []
+  assert.equal(matches.length, 2, 'both SCScreenshotConfiguration and SCStreamConfiguration must set showsCursor = NO')
+  assert.equal(/showsCursor\s*=\s*(?:YES|true|1)\b/.test(src), false, 'cursor must never be enabled in macOS capture')
+})
+
+test('macOS native capture prioritizes cursor display, streams progressive captures, retries resized buffers, cleans up sessions, and bypasses node-screenshots', async () => {
+  const displays = [
+    { id: 11, bounds: { x: 0, y: 0, width: 100, height: 80 }, scaleFactor: 2 },
+    { id: 22, bounds: { x: -120, y: 0, width: 120, height: 90 }, scaleFactor: 1 }
+  ]
+  const order = []
+  const endedSessions = []
+  let warmCalls = 0
+  let resizedOnce = false
+  let failTcc = false
+  let abortAfterFirst = false
+
+  const mod = loadTs('src/main/capture.ts', {
+    'node:fs': { existsSync: (p) => String(p).endsWith('liblavacapture.dylib') },
+    electron: {
+      screen: {
+        getAllDisplays: () => displays,
+        dipToScreenRect: () => assert.fail('Windows-only API called on Mac')
+      }
+    },
+    'node-screenshots': new Proxy({}, {
+      get: () => assert.fail('macOS native capture must not load node-screenshots when liblavacapture.dylib is present')
+    }),
+    koffi: {
+      load: () => ({
+        func: (sig) => {
+          if (sig.includes('lava_mac_warm')) {
+            const fn = () => { warmCalls++ }
+            fn.async = (cb) => { warmCalls++; queueMicrotask(() => cb(null)) }
+            return fn
+          }
+          if (sig.includes('lava_mac_end_session')) {
+            return (sid) => { endedSessions.push(sid) }
+          }
+          if (sig.includes('lava_mac_list_windows')) {
+            return (pid, outRects) => {
+              assert.equal(pid, 42)
+              // Two windows in front-to-back order: one on display 11, one on display 22
+              outRects.set([10, 10, 60, 40, -100, 15, 70, 50], 0)
+              return 2
+            }
+          }
+          if (sig.includes('lava_mac_capture_display')) {
+            const fn = () => 0
+            fn.async = (displayId, sessionId, _bx, _by, bw, bh, tw, th, outRgba, outCap, outWh, cb) => {
+              queueMicrotask(() => {
+                if (failTcc) {
+                  cb(null, -4)
+                  return
+                }
+                order.push({ displayId, sessionId, tw, th, outCap })
+                if (displayId === 22 && !resizedOnce) {
+                  resizedOnce = true
+                  outWh[0] = bw * 2
+                  outWh[1] = bh * 2
+                  cb(null, -2)
+                  return
+                }
+                outWh[0] = tw
+                outWh[1] = th
+                outRgba[0] = displayId
+                outRgba[3] = 255
+                cb(null, 0)
+              })
+            }
+            return fn
+          }
+          throw new Error(`Unexpected signature: ${sig}`)
+        }
+      })
+    },
+    './capture-geometry': loadTs('src/main/capture-geometry.ts')
+  })
+
+  // preloadCapture warms replayd XPC only when screen permission is already granted
+  mod.preloadCapture(false)
+  await flush()
+  assert.equal(warmCalls, 0)
+  mod.preloadCapture(true)
+  await flush()
+  assert.equal(warmCalls, 1)
+
+  const streamed = []
+  const caps = await mod.captureAll(new Set(), false, {
+    priorityDisplayId: 22,
+    onDisplay: (cap) => streamed.push(cap.display.id)
+  })
+  // Display 22 (cursor display) was captured FIRST (with automatic -2 resize retry from 120x90 -> 240x180), then display 11
+  assert.deepEqual(order.map((o) => o.displayId), [22, 22, 11])
+  assert.equal(new Set(order.map((o) => o.sessionId)).size, 1, 'all displays in one capture share a single sessionId')
+  assert.deepEqual(endedSessions, [order[0].sessionId], 'session cache is always released after capture')
+  assert.deepEqual(streamed, [22, 11], 'onDisplay streams cursor display first')
+  // Returned array preserves original displays order [11, 22] with scaled Retina windows
+  assert.deepEqual(plain(caps.map((c) => [c.display.id, c.width, c.height])), [[11, 200, 160], [22, 240, 180]])
+  assert.deepEqual(plain(caps[0].windows), [{ x: 20, y: 20, w: 120, h: 80 }])
+  assert.deepEqual(plain(caps[1].windows), [{ x: 40, y: 30, w: 140, h: 100 }])
+  assert.equal(caps[0].rgba[0], 11)
+  assert.equal(caps[1].rgba[0], 22)
+
+  // Aborting after first display skips remaining displays immediately and still ends session
+  order.length = 0
+  streamed.length = 0
+  abortAfterFirst = false
+  await mod.captureAll(new Set(), false, {
+    priorityDisplayId: 22,
+    shouldAbort: () => abortAfterFirst,
+    onDisplay: (cap) => {
+      streamed.push(cap.display.id)
+      abortAfterFirst = true
+    }
+  })
+  assert.deepEqual(order.map((o) => o.displayId), [22])
+  assert.deepEqual(streamed, [22])
+  assert.equal(endedSessions.length, 2)
+
+  // Runtime TCC denial (-4) throws MAC_TCC_DENIED and still cleans up session
+  failTcc = true
+  await assert.rejects(
+    () => mod.captureAll(),
+    (err) => err && err.code === 'MAC_TCC_DENIED'
+  )
+  assert.equal(endedSessions.length, 3)
+})
+
+test('granted Mac single-press hotkey reveals overlay with zero artificial delay, skips redundant setBounds, and still switches cleanly on double-press or TCC denial', async () => {
+  const h = macOverlayHarness({ granted: true })
+  await h.mod.startup
+  const overlayWin = h.windows[0]
+  assert.equal(overlayWin.setBoundsCalls, 0, 'matching initial bounds must not trigger redundant setBounds')
+
+  // Idle startup preload on granted Mac passes canWarmScreen=true
+  await sleep(140)
+  assert.deepEqual(h.preloadCalls, [true])
+
+  // Single hotkey press -> shows IMMEDIATELY upon frame-ready without waiting 260ms
+  h.pressHotkey()
+  await flush()
+  await flush()
+  assert.equal(h.frames.length, 1)
+  h.ipc.emit('overlay:frame-ready', { sender: overlayWin.webContents })
+  assert.equal(overlayWin.isVisible(), true, 'Mac capture overlay must show immediately on frame-ready without 260ms delay')
+  assert.equal(overlayWin.setBoundsCalls, 0, 'showOverlayWindow skips redundant Cocoa setBounds when bounds match')
+  h.ipc.emit('overlay:visible', { sender: overlayWin.webContents })
+  assert.equal(overlayWin.getOpacity(), 1)
+
+  // Second press within DOUBLE_PRESS_MS (400ms) still synchronously hides the visible capture overlay and opens Quick window
+  h.pressHotkey()
+  await flush()
+  assert.equal(overlayWin.isVisible(), false, 'second tap hides capture overlay immediately')
+  const quickWin = h.windows[1]
+  assert.ok(quickWin, 'creates compact quick window')
+  h.ipc.emit('quick:ready', { sender: quickWin.webContents })
+  assert.equal(quickWin.isVisible(), true)
+  h.ipc.emit('quick:close', { sender: quickWin.webContents })
+  assert.equal(quickWin.isVisible(), false)
+
+  // Wait past DOUBLE_PRESS_MS, then verify runtime MAC_TCC_DENIED routes to reportScreenCaptureDenied()
+  await sleep(430)
+  const hDenied = macOverlayHarness({
+    granted: true,
+    captureImpl: async () => {
+      const err = new Error('tcc denied')
+      err.code = 'MAC_TCC_DENIED'
+      throw err
+    }
+  })
+  await hDenied.mod.startup
+  hDenied.pressHotkey()
+  await flush()
+  await flush()
+  assert.equal(hDenied.getReportDeniedCalls(), 1)
+  assert.equal(hDenied.windows[0].isVisible(), false)
+})
+
+test('multi-display Mac presents and focuses cursor display immediately before secondary display finishes capturing', async () => {
+  const d1 = { id: 11, bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 25, width: 1440, height: 875 }, scaleFactor: 2 }
+  const d2 = { id: 22, bounds: { x: 1440, y: 0, width: 1920, height: 1080 }, workArea: { x: 1440, y: 25, width: 1920, height: 1055 }, scaleFactor: 2 }
+  const secondGate = deferred()
+  let seenPriority = null
+
+  const h = macOverlayHarness({
+    granted: true,
+    displays: [d1, d2],
+    cursorPoint: { x: 2000, y: 400 }, // Cursor is on secondary display d2!
+    captureImpl: async (_exclude, _skip, opts) => {
+      seenPriority = opts?.priorityDisplayId
+      const cap2 = { display: d2, width: 3840, height: 2160, scale: 2, rgba: Buffer.alloc(4), windows: [] }
+      opts?.onDisplay?.(cap2)
+      await secondGate.promise
+      const cap1 = { display: d1, width: 2880, height: 1800, scale: 2, rgba: Buffer.alloc(4), windows: [] }
+      opts?.onDisplay?.(cap1)
+      return [cap1, cap2]
+    }
+  })
+  await h.mod.startup
+  const [win1, win2] = h.windows
+
+  h.pressHotkey()
+  await flush()
+  await flush()
+  await flush()
+
+  // While d1 is STILL capturing (secondGate pending), d2 already received its frame and can become interactive immediately!
+  assert.equal(seenPriority, 22)
+  assert.equal(h.frames.length, 1)
+  assert.equal(h.frames[0].displayId, 22)
+  h.ipc.emit('overlay:frame-ready', { sender: win2.webContents })
+  h.ipc.emit('overlay:visible', { sender: win2.webContents })
+  assert.equal(win2.isVisible(), true)
+  assert.equal(win2.isFocused(), true)
+  assert.equal(win2.showCalls, 1)
+  assert.equal(win1.isVisible(), false, 'd1 is still capturing in background')
+
+  // Now d1 finishes capturing -> shows via showInactive() without stealing focus from d2!
+  secondGate.resolve()
+  await flush()
+  await flush()
+  await flush()
+  assert.equal(h.frames.length, 2)
+  assert.equal(h.frames[1].displayId, 11)
+  h.ipc.emit('overlay:frame-ready', { sender: win1.webContents })
+  h.ipc.emit('overlay:visible', { sender: win1.webContents })
+  assert.equal(win1.isVisible(), true)
+  assert.equal(win1.showInactiveCalls, 1, 'non-cursor display must showInactive without stealing focus')
+  assert.equal(win2.isFocused(), true)
+})
+
 
 

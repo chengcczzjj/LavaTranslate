@@ -19,17 +19,37 @@ app.whenReady().then(async () => {
   for (const display of displays) {
     assert.ok(monitors.some((m) => m.id() === display.id), `原生截图库缺少显示器 ${display.id}`)
   }
-  const cg = require('koffi').load('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+  const koffi = require('koffi')
+  const cg = koffi.load('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
   const canListen = cg.func('bool CGPreflightListenEventAccess()')
   // 仅解析函数，避免在自动检查中弹出授权或读取按键。
   cg.func('bool CGEventSourceKeyState(int stateID, uint16_t key)')
   cg.func('bool CGRequestScreenCaptureAccess()')
+
+  const dylibPath = join(root, 'resources/mac/liblavacapture.dylib')
+  const capLib = koffi.load(dylibPath)
+  const selfTest = capLib.func('int32_t lava_mac_self_test()')
+  const listWins = capLib.func('int32_t lava_mac_list_windows(int32_t self_pid, _Out_ int32_t *out_rects, int32_t max_windows)')
+  capLib.func('void lava_mac_warm()')
+  capLib.func('void lava_mac_end_session(uint32_t session_id)')
+  capLib.func('int32_t lava_mac_capture_display(uint32_t display_id, uint32_t session_id, double bx, double by, double bw, double bh, int32_t tw, int32_t th, _Out_ uint8_t *out_rgba, size_t out_cap, _Out_ int32_t *out_wh)')
+  const selfTestRc = selfTest()
+  assert.equal(selfTestRc, 0, `liblavacapture 自测失败: rc=${selfTestRc}`)
+  const rectBuf = new Int32Array(256 * 4)
+  const tWin0 = performance.now()
+  const winCount = listWins(process.pid, rectBuf, 256)
+  const winEnumMs = +(performance.now() - tWin0).toFixed(2)
+  assert.ok(winCount >= 0, `lava_mac_list_windows 失败: ${winCount}`)
+
   console.log('[mac] native dependencies OK', JSON.stringify({
     electron: process.versions.electron,
     arch: process.arch,
     displays: displays.map((d) => ({ id: d.id, bounds: d.bounds, scaleFactor: d.scaleFactor })),
     screenPermission: systemPreferences.getMediaAccessStatus('screen'),
-    inputMonitoring: canListen()
+    inputMonitoring: canListen(),
+    macCaptureSelfTest: 'OK',
+    macWindowCount: winCount,
+    macWindowEnumMs: winEnumMs
   }))
 
   const code = buildSync({ entryPoints: [join(root, 'src/main/ocr.ts')], bundle: true,

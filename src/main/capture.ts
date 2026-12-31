@@ -1,4 +1,6 @@
-// 屏幕截图（node-screenshots：Windows DXGI/GDI、macOS CoreGraphics）与窗口区域枚举
+// 屏幕截图（Windows：node-screenshots DXGI/GDI；macOS：ScreenCaptureKit 无光标原生动态库 + 单次窗口枚举）
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { screen, type Display } from 'electron'
 import type { Monitor as MonitorType, Window as WindowType } from 'node-screenshots'
 import type { Rect } from '../shared/types'
@@ -6,12 +8,121 @@ import { windowOnCapture } from './capture-geometry'
 
 let nsMod: typeof import('node-screenshots') | null = null
 function getScreenshots() {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   return (nsMod ??= require('node-screenshots') as typeof import('node-screenshots'))
 }
 
-/** 启动空闲期预加载原生截图扩展（仅载入动态库，不枚举显示器或抓屏，不会触发系统录屏授权） */
-export function preloadCapture(): void {
+interface MacNativeCapture {
+  warm: {
+    (): void
+    async: (cb: (err: Error | null) => void) => void
+  }
+  endSession: (sessionId: number) => void
+  listWindows: (selfPid: number, outRects: Int32Array, maxWindows: number) => number
+  captureDisplay: {
+    (
+      displayId: number,
+      sessionId: number,
+      bx: number,
+      by: number,
+      bw: number,
+      bh: number,
+      tw: number,
+      th: number,
+      outRgba: Buffer,
+      outCap: number,
+      outWh: Int32Array
+    ): number
+    async: (
+      displayId: number,
+      sessionId: number,
+      bx: number,
+      by: number,
+      bw: number,
+      bh: number,
+      tw: number,
+      th: number,
+      outRgba: Buffer,
+      outCap: number,
+      outWh: Int32Array,
+      cb: (err: Error | null, rc: number) => void
+    ) => void
+  }
+}
+
+let macNative: MacNativeCapture | null | undefined
+let macSessionSeq = 0
+
+function resolveMacCaptureDylib(): string | null {
+  const candidates: string[] = []
+  const resPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  if (typeof resPath === 'string' && resPath) {
+    candidates.push(join(resPath, 'mac', 'liblavacapture.dylib'))
+  }
+  candidates.push(join(__dirname, '../../resources/mac/liblavacapture.dylib'))
+  for (const file of candidates) {
+    if (existsSync(file)) return file
+  }
+  return null
+}
+
+function getMacCapture(): MacNativeCapture | null {
+  if (process.platform !== 'darwin') return null
+  if (macNative !== undefined) return macNative
+  const dylib = resolveMacCaptureDylib()
+  if (!dylib) {
+    macNative = null
+    return null
+  }
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { load } = require('koffi') as typeof import('koffi')
+    const lib = load(dylib)
+    macNative = {
+      warm: lib.func('void lava_mac_warm()') as MacNativeCapture['warm'],
+      endSession: lib.func('void lava_mac_end_session(uint32_t session_id)'),
+      listWindows: lib.func('int32_t lava_mac_list_windows(int32_t self_pid, _Out_ int32_t *out_rects, int32_t max_windows)'),
+      captureDisplay: lib.func(
+        'int32_t lava_mac_capture_display(uint32_t display_id, uint32_t session_id, double bx, double by, double bw, double bh, int32_t tw, int32_t th, _Out_ uint8_t *out_rgba, size_t out_cap, _Out_ int32_t *out_wh)'
+      ) as MacNativeCapture['captureDisplay']
+    }
+  } catch {
+    macNative = null
+  }
+  return macNative
+}
+
+function captureMacDisplayAsync(
+  mac: MacNativeCapture,
+  displayId: number,
+  sessionId: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+  tw: number,
+  th: number,
+  outRgba: Buffer,
+  outWh: Int32Array
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    mac.captureDisplay.async(displayId, sessionId, bx, by, bw, bh, tw, th, outRgba, outRgba.byteLength, outWh, (err, rc) => {
+      if (err) reject(err)
+      else resolve(rc)
+    })
+  })
+}
+
+/** 启动空闲期预加载原生截图扩展；canWarmScreen 为真（已获 macOS 录屏权限）时顺带后台预热 replayd XPC 连接 */
+export function preloadCapture(canWarmScreen = false): void {
+  try {
+    if (process.platform === 'darwin') {
+      const mac = getMacCapture()
+      if (mac) {
+        if (canWarmScreen) mac.warm.async(() => {})
+        return
+      }
+    }
     getScreenshots()
   } catch {
     /* 留待实际截图时按常规流程报错 */
@@ -26,6 +137,15 @@ export interface DisplayCapture {
   rgba: Buffer
   /** 该显示器上可见窗口的区域（物理像素，相对显示器左上角，按 z 序从上到下） */
   windows: Rect[]
+}
+
+export interface CaptureAllOptions {
+  /** 多显示器时优先抓取并回调该显示器（通常为当前鼠标所在屏幕） */
+  priorityDisplayId?: number
+  /** 每抓完一块屏幕即刻回调，供 macOS 多屏在首块屏完成瞬间立即亮屏交互 */
+  onDisplay?: (cap: DisplayCapture) => void
+  /** 多屏串行抓屏间隙检查当前会话是否已取消，避免已关闭的会话继续排队抓剩余屏幕 */
+  shouldAbort?: () => boolean
 }
 
 interface MonitorInfo {
@@ -81,10 +201,118 @@ function matchMonitors(displays: Display[]): Map<number, MonitorInfo> {
   return result
 }
 
+async function captureAllMacNative(
+  mac: MacNativeCapture,
+  displays: Display[],
+  skipWindows: boolean,
+  opts?: CaptureAllOptions
+): Promise<DisplayCapture[] | null> {
+  if (!displays.length) throw new Error('No displays available for screen capture')
+  let wins: Rect[] = []
+  if (!skipWindows) {
+    try {
+      const maxWins = 384
+      const rectBuf = new Int32Array(maxWins * 4)
+      const count = mac.listWindows(process.pid, rectBuf, maxWins)
+      for (let i = 0; i < count; i++) {
+        const o = i * 4
+        wins.push({ x: rectBuf[o], y: rectBuf[o + 1], w: rectBuf[o + 2], h: rectBuf[o + 3] })
+      }
+    } catch {
+      wins = []
+    }
+  }
+
+  // macOS ScreenCaptureKit (replayd) 在并发请求多块屏幕时会内部串行并产生显著排队惩罚；
+  // 按「鼠标所在屏幕优先」顺序逐块抓取，首块屏幕抓完立刻交由上层亮屏交互。
+  const ordered = [...displays]
+  if (opts?.priorityDisplayId !== undefined) {
+    const idx = ordered.findIndex((d) => d.id === opts.priorityDisplayId)
+    if (idx > 0) {
+      const [hit] = ordered.splice(idx, 1)
+      ordered.unshift(hit)
+    }
+  }
+
+  const sessionId = (macSessionSeq = (macSessionSeq + 1) >>> 0 || 1)
+  const byId = new Map<number, DisplayCapture>()
+  try {
+    for (const display of ordered) {
+      if (opts?.shouldAbort?.()) break
+      const b = display.bounds
+      if (b.width <= 0 || b.height <= 0) continue
+      const sf = display.scaleFactor > 0 ? display.scaleFactor : 1
+      let targetW = Math.max(1, Math.round(b.width * sf))
+      let targetH = Math.max(1, Math.round(b.height * sf))
+      let rgba = Buffer.allocUnsafe(targetW * targetH * 4)
+      const wh = new Int32Array(2)
+      let rc = await captureMacDisplayAsync(mac, display.id, sessionId, b.x, b.y, b.width, b.height, targetW, targetH, rgba, wh)
+      if (rc === -2 && wh[0] > 0 && wh[1] > 0) {
+        targetW = wh[0]
+        targetH = wh[1]
+        rgba = Buffer.allocUnsafe(targetW * targetH * 4)
+        rc = await captureMacDisplayAsync(mac, display.id, sessionId, b.x, b.y, b.width, b.height, targetW, targetH, rgba, wh)
+      }
+      if (rc === -4) {
+        const err = new Error('macOS screen capture permission denied') as Error & { code: string }
+        err.code = 'MAC_TCC_DENIED'
+        throw err
+      }
+      if (rc !== 0 || wh[0] <= 0 || wh[1] <= 0) {
+        if (byId.size === 0) return null
+        continue
+      }
+      const actualW = wh[0]
+      const actualH = wh[1]
+      const byteLen = actualW * actualH * 4
+      const finalRgba = byteLen === rgba.byteLength ? rgba : rgba.subarray(0, byteLen)
+      const monRect: Rect = { x: b.x, y: b.y, w: b.width, h: b.height }
+      const imgSize = { width: actualW, height: actualH }
+      const windows: Rect[] = []
+      for (const w of wins) {
+        const rect = windowOnCapture(w, monRect, imgSize)
+        if (rect) windows.push(rect)
+      }
+      const cap: DisplayCapture = {
+        display,
+        width: actualW,
+        height: actualH,
+        scale: actualW / b.width,
+        rgba: finalRgba,
+        windows
+      }
+      byId.set(display.id, cap)
+      if (!opts?.shouldAbort?.()) opts?.onDisplay?.(cap)
+    }
+  } finally {
+    try {
+      mac.endSession(sessionId)
+    } catch {
+      /* 忽略清理异常 */
+    }
+  }
+
+  if (opts?.shouldAbort?.() && byId.size === 0) return []
+  const captures = displays.map((d) => byId.get(d.id)).filter((c): c is DisplayCapture => !!c)
+  return captures.length ? captures : null
+}
+
 /** exclude：不参与窗口吸附的 Windows 句柄（按住空格穿透时，透明遮罩仍在最上面）。 */
-export async function captureAll(exclude: Set<number> = new Set(), skipWindows = false): Promise<DisplayCapture[]> {
-  const { Window } = getScreenshots()
+export async function captureAll(
+  exclude: Set<number> = new Set(),
+  skipWindows = false,
+  opts?: CaptureAllOptions
+): Promise<DisplayCapture[]> {
   const displays = screen.getAllDisplays()
+  if (process.platform === 'darwin') {
+    const mac = getMacCapture()
+    if (mac) {
+      const nativeCaps = await captureAllMacNative(mac, displays, skipWindows, opts)
+      if (nativeCaps !== null) return nativeCaps
+    }
+  }
+
+  const { Window } = getScreenshots()
   const map = matchMonitors(displays)
 
   // 先并行发起底层异步抓屏，利用等待 GPU/系统截图的间隙枚举窗口，隐藏 Window.all() 的同步耗时
@@ -121,6 +349,9 @@ export async function captureAll(exclude: Set<number> = new Set(), skipWindows =
   })
   const captures = (await Promise.all(jobs)).filter((c): c is DisplayCapture => !!c)
   if (!captures.length) throw new Error('No displays available for screen capture')
+  for (const cap of captures) {
+    if (!opts?.shouldAbort?.()) opts?.onDisplay?.(cap)
+  }
   return captures
 }
 

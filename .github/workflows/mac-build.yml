@@ -39,6 +39,7 @@ jobs:
         run: node_modules/.bin/electron scripts/check-mac-update.cjs
       - name: Verify app signature and update files
         run: |
+          test -s dist/mac-arm64/LavaTranslate.app/Contents/Resources/mac/liblavacapture.dylib
           codesign --verify --deep --strict dist/mac-arm64/LavaTranslate.app
           test -s dist/latest-mac.yml
           shasum -a 256 dist/LavaTranslate-Mac-*.dmg dist/LavaTranslate-Mac-*.zip > dist/SHA256SUMS-Mac.txt

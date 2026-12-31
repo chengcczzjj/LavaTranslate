@@ -4,6 +4,8 @@ import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { buildMacCapture } from './build-mac-capture.mjs'
+
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const arch = process.argv[2] ?? 'arm64'
 const signed = process.argv.includes('--signed')
@@ -23,6 +25,11 @@ for (const name of ['det.onnx', 'rec.onnx', 'rec_dict.txt']) {
 }
 if (!existsSync(join(root, 'resources/llama/llama-server'))) {
   console.error('缺少内置推理引擎 resources/llama/llama-server；请先运行 npm run models。')
+  process.exit(1)
+}
+buildMacCapture({ arch })
+if (!existsSync(join(root, 'resources/mac/liblavacapture.dylib'))) {
+  console.error('缺少 macOS 原生截图库 resources/mac/liblavacapture.dylib。')
   process.exit(1)
 }
 const ort = join(root, 'node_modules/onnxruntime-node/bin')

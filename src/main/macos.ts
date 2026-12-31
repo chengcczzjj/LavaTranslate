@@ -326,6 +326,13 @@ export async function ensureScreenCapture(): Promise<boolean> {
   return false
 }
 
+/** 运行期或更新后 ScreenCaptureKit 返回 TCC 拒绝（-3801）时复位缓存并弹出权限修复引导 */
+export async function reportScreenCaptureDenied(): Promise<void> {
+  if (!isMac) return
+  screenGranted = false
+  await explainPermission('ScreenCapture')
+}
+
 /** 只在用户使用空格穿透时申请；普通截图翻译不需要输入监控。 */
 export async function ensureKeyMonitoring(): Promise<boolean> {
   if (!isMac || listenGranted) return true

@@ -84,6 +84,7 @@ import {
   onBeforePermissionDialog,
   openMacSettings,
   prepareMacPermissions,
+  reportScreenCaptureDenied,
   resetMacPermission
 } from './macos'
 import { acceleratorLabel } from '../shared/hotkeys'
@@ -541,6 +542,17 @@ function createOverlay(display: Display): Overlay {
   return overlay
 }
 
+function syncOverlayBounds(win: BrowserWindow, bounds: Electron.Rectangle) {
+  if (isMac && typeof win.getBounds === 'function') {
+    const cur = win.getBounds()
+    if (cur.x === bounds.x && cur.y === bounds.y && cur.width === bounds.width && cur.height === bounds.height) return
+    win.setBounds(bounds)
+    return
+  }
+  win.setBounds(bounds)
+  if (process.platform === 'win32') win.setBounds(bounds)
+}
+
 function syncOverlays() {
   const displays = screen.getAllDisplays()
   const ids = new Set(displays.map((d) => d.id))
@@ -552,10 +564,7 @@ function syncOverlays() {
   for (const d of displays) {
     const o = overlays.get(d.id)
     if (!o) overlays.set(d.id, createOverlay(d))
-    else {
-      o.win.setBounds(d.bounds)
-      if (process.platform === 'win32') o.win.setBounds(d.bounds)
-    }
+    else syncOverlayBounds(o.win, d.bounds)
   }
   reclampQuickWindow()
 }
@@ -573,13 +582,14 @@ let tHotkey = 0
 /** 连按两次快捷键的间隔上限；比键盘自动重复的延迟（约 500ms）短，按住不放不会误触发 */
 const DOUBLE_PRESS_MS = 400
 /**
- * 快捷键单按后延后展示截屏遮罩的时长：截屏与画布绘制仍立即在后台执行，
- * 若在此窗口内按下第二次快捷键则直接弹出输入翻译框，避免先闪一下全屏遮罩。
+ * Windows 快捷键单按后延后展示截屏遮罩的时长（避免连按两次进入快速输入前闪一下遮罩）；
+ * macOS 抓屏后立即展示（0ms 额外等待），消除按完快捷键后的迟滞感，连按两次仍由 DOUBLE_PRESS_MS 立即切到快速输入窗。
  */
-const CAPTURE_REVEAL_DELAY_MS = 260
+const CAPTURE_REVEAL_DELAY_MS = isMac ? 0 : 260
 let lastHotkey = 0
 let captureRevealAt = 0
 let framesShown = false
+let expectedRevealDisplays = 0
 let hiding: Promise<void> | null = null
 
 function relativeWorkArea(display: Display): Rect {
@@ -1044,6 +1054,41 @@ async function openQuick() {
   quickRevealTimer.unref?.()
 }
 
+const isMacTccDenied = (err: unknown) =>
+  isMac && typeof err === 'object' && err !== null && (err as { code?: string }).code === 'MAC_TCC_DENIED'
+
+function sendCaptureFrame(
+  cap: DisplayCapture,
+  s: Settings,
+  cursor: { x: number; y: number },
+  cursorDisplayId: number,
+  refresh: boolean
+) {
+  const o = overlays.get(cap.display.id)
+  if (!o || !isOverlayHealthy(o)) return
+  o.win.webContents.setBackgroundThrottling?.(false)
+  const b = cap.display.bounds
+  const frame: CaptureFrame = {
+    displayId: cap.display.id,
+    width: cap.width,
+    height: cap.height,
+    scale: cap.scale,
+    pixels: cap.rgba,
+    cursor: cap.display.id === cursorDisplayId ? { x: cursor.x - b.x, y: cursor.y - b.y } : null,
+    workArea: relativeWorkArea(cap.display),
+    windows: cap.windows,
+    targetLang: s.targetLang,
+    autoTranslate: s.autoTranslate,
+    displayMode: s.displayMode,
+    hotkey: s.hotkey,
+    replyAssist: s.replyAssist,
+    replyTone: s.replyTone,
+    quick: false,
+    refresh
+  }
+  o.win.webContents.send('overlay:frame', frame)
+}
+
 async function startCapture(fromHotkey = false) {
   if (modalDialogOpen()) {
     if (permissionDialogOpen()) void hideOverlays(true)
@@ -1089,6 +1134,7 @@ async function startCapture(fromHotkey = false) {
       void winSpace.setCaptureSpace(false)
       overlayActive = false
       captureRevealAt = 0
+      expectedRevealDisplays = 0
       prevForeground = 0
       return
     }
@@ -1096,24 +1142,95 @@ async function startCapture(fromHotkey = false) {
     for (const o of overlays.values()) {
       if (isOverlayHealthy(o)) o.win.webContents.setBackgroundThrottling?.(false)
     }
-    const caps = await captureAll()
+    const allDisplays = screen.getAllDisplays()
+    expectedRevealDisplays = allDisplays.length
+    const multiMac = isMac && allDisplays.length > 1
+    const cursorPt = isMac ? screen.getCursorScreenPoint() : null
+    const priorityDisplayId = cursorPt ? screen.getDisplayNearestPoint(cursorPt)?.id : undefined
+    const progressiveIds = new Set<number>()
+    let progressiveStarted = false
+    let progressiveChain = Promise.resolve()
+
+    const caps = await captureAll(
+      undefined,
+      false,
+      isMac
+        ? {
+            priorityDisplayId,
+            shouldAbort: () => generation !== captureGeneration || !overlayActive || modalDialogOpen(),
+            onDisplay: multiMac
+              ? (cap) => {
+                  progressiveChain = progressiveChain.then(async () => {
+                    if (generation !== captureGeneration || !overlayActive || passthrough || modalDialogOpen()) return
+                    const o = overlays.get(cap.display.id)
+                    if (o && !o.loaded) {
+                      await o.ready
+                      if (generation !== captureGeneration || !overlayActive || passthrough || modalDialogOpen()) return
+                    }
+                    if (!progressiveStarted) {
+                      progressiveStarted = true
+                      clearAllShowTimers()
+                      clearCaptureWarmTimer()
+                      revealedDisplays.clear()
+                      captures = new Map()
+                      ocrCache.clear()
+                    }
+                    progressiveIds.add(cap.display.id)
+                    captures.set(cap.display.id, cap)
+                    const curPt = screen.getCursorScreenPoint()
+                    const curDisp = screen.getDisplayNearestPoint(curPt)
+                    sendCaptureFrame(cap, settings.get(), curPt, curDisp.id, false)
+                    framesShown = true
+                  })
+                }
+              : undefined
+          }
+        : undefined
+    )
+    await progressiveChain
     if (generation !== captureGeneration || !overlayActive) return
-    const pending = caps.map((c) => overlays.get(c.display.id)).filter((o): o is Overlay => !!o && !o.loaded)
-    if (pending.length) {
-      await Promise.all(pending.map((o) => o.ready))
-      if (generation !== captureGeneration || !overlayActive) return
+
+    if (progressiveStarted) {
+      const remaining = caps.filter((c) => !progressiveIds.has(c.display.id))
+      if (remaining.length) {
+        const pendingRem = remaining.map((c) => overlays.get(c.display.id)).filter((o): o is Overlay => !!o && !o.loaded)
+        if (pendingRem.length) {
+          await Promise.all(pendingRem.map((o) => o.ready))
+          if (generation !== captureGeneration || !overlayActive) return
+        }
+        const s = settings.get()
+        const curPt = screen.getCursorScreenPoint()
+        const curDisp = screen.getDisplayNearestPoint(curPt)
+        for (const cap of remaining) {
+          captures.set(cap.display.id, cap)
+          sendCaptureFrame(cap, s, curPt, curDisp.id, false)
+        }
+        framesShown = true
+      }
+      if (process.env.LENS_SHOWTEST) console.log('[show] captured', Date.now() - tHotkey, 'ms')
+    } else {
+      const pending = caps.map((c) => overlays.get(c.display.id)).filter((o): o is Overlay => !!o && !o.loaded)
+      if (pending.length) {
+        await Promise.all(pending.map((o) => o.ready))
+        if (generation !== captureGeneration || !overlayActive) return
+      }
+      // 冷唤醒或重建遮罩后给渲染首帧续一次启动租期，避免刚展示就被 watchdog 静默关闭
+      if (process.platform === 'win32' && !AUTOTEST) void winSpace.setCaptureSpace(true, 3000)
+      if (process.env.LENS_SHOWTEST) console.log('[show] captured', Date.now() - tHotkey, 'ms')
+      presentCaptures(caps)
     }
-    // 冷唤醒或重建遮罩后给渲染首帧续一次启动租期，避免刚展示就被 watchdog 静默关闭
-    if (process.platform === 'win32' && !AUTOTEST) void winSpace.setCaptureSpace(true, 3000)
-    if (process.env.LENS_SHOWTEST) console.log('[show] captured', Date.now() - tHotkey, 'ms')
-    presentCaptures(caps)
   } catch (e) {
     if (generation !== captureGeneration || !overlayActive) return
     // 出错一定要复位，否则之后每次按快捷键都只会在"关闭"分支里空转
     void winSpace.setCaptureSpace(false)
     overlayActive = false
     captureRevealAt = 0
+    expectedRevealDisplays = 0
     prevForeground = 0
+    if (isMacTccDenied(e)) {
+      void reportScreenCaptureDenied?.()
+      return
+    }
     logError('capture', e)
     notify(t('notify.captureFailed'), e instanceof Error ? e.message : String(e))
   }
@@ -1122,6 +1239,7 @@ async function startCapture(fromHotkey = false) {
 function presentCaptures(caps: DisplayCapture[], refresh = false) {
   const s = settings.get()
   overlayActive = true
+  expectedRevealDisplays = caps.length
   if (refresh) captureRevealAt = 0
   clearAllShowTimers()
   clearCaptureWarmTimer()
@@ -1131,29 +1249,7 @@ function presentCaptures(caps: DisplayCapture[], refresh = false) {
   const cursor = screen.getCursorScreenPoint()
   const cursorDisplay = screen.getDisplayNearestPoint(cursor)
   for (const cap of caps) {
-    const o = overlays.get(cap.display.id)
-    if (!o || !isOverlayHealthy(o)) continue
-    o.win.webContents.setBackgroundThrottling?.(false)
-    const b = cap.display.bounds
-    const frame: CaptureFrame = {
-      displayId: cap.display.id,
-      width: cap.width,
-      height: cap.height,
-      scale: cap.scale,
-      pixels: cap.rgba,
-      cursor: cap.display.id === cursorDisplay.id ? { x: cursor.x - b.x, y: cursor.y - b.y } : null,
-      workArea: relativeWorkArea(cap.display),
-      windows: cap.windows,
-      targetLang: s.targetLang,
-      autoTranslate: s.autoTranslate,
-      displayMode: s.displayMode,
-      hotkey: s.hotkey,
-      replyAssist: s.replyAssist,
-      replyTone: s.replyTone,
-      quick: false,
-      refresh
-    }
-    o.win.webContents.send('overlay:frame', frame)
+    sendCaptureFrame(cap, s, cursor, cursorDisplay.id, refresh)
   }
   framesShown = true
 }
@@ -1182,6 +1278,13 @@ function revealOverlay(o: Overlay, fallback = false) {
     const target = overlays.get(id)
     if (target && isOverlayHealthy(target)) expected++
   }
+  if (expectedRevealDisplays > expected) {
+    let healthyAll = 0
+    for (const target of overlays.values()) {
+      if (isOverlayHealthy(target)) healthyAll++
+    }
+    expected = Math.max(expected, Math.min(expectedRevealDisplays, healthyAll))
+  }
   scheduleCaptureBackendWarm(captureGeneration, revealedDisplays.size >= Math.max(1, expected) ? 320 : 400)
 }
 
@@ -1189,10 +1292,7 @@ function showOverlayWindow(o: Overlay, notifySpace = true) {
   clearShowTimer(o.displayId)
   if (!overlayActive || !framesShown || passthrough || modalDialogOpen() || !isOverlayHealthy(o)) return
   const display = screen.getAllDisplays().find((d) => d.id === o.displayId)
-  if (display) {
-    o.win.setBounds(display.bounds)
-    o.win.setBounds(display.bounds)
-  }
+  if (display) syncOverlayBounds(o.win, display.bounds)
   if (typeof o.win.isMinimized === 'function' && o.win.isMinimized()) o.win.restore()
   // 先解除鼠标穿透再设 opacity=0，避免 Windows 下清除 WS_EX_TRANSPARENT 时误清 WS_EX_LAYERED。
   o.win.setIgnoreMouseEvents(false)
@@ -1363,6 +1463,7 @@ function hideOverlays(immediate = false, restoreFocus = false) {
   captureGeneration++
   hideGeneration++
   captureRevealAt = 0
+  expectedRevealDisplays = 0
   clearAllShowTimers()
   clearCaptureWarmTimer()
   revealedDisplays.clear()
@@ -1532,7 +1633,8 @@ async function endPassthrough(p: NonNullable<typeof passthrough>) {
         ? [...overlays.values()].filter(isOverlayWindowAlive).map((o) => hwndOf(o.win.getNativeWindowHandle()))
         : []
     )
-    let caps = await captureAll(excluded)
+    const capOpts = isMac ? { priorityDisplayId: p.displayId, shouldAbort: () => passthrough !== p } : undefined
+    let caps = await captureAll(excluded, false, capOpts)
     if (passthrough !== p) return
 
     // 轻量翻页/滚轮落稳检测：避免用户刚点「下一页」或滚轮惯性尚未停稳就被 +60ms 的旧画面/半滚画面锁死
@@ -1558,13 +1660,13 @@ async function endPassthrough(p: NonNullable<typeof passthrough>) {
           // 首帧仍与穿透前完全一致：可能刚点击翻页按钮正在异步渲染，补等一拍确认
           await new Promise((resolve) => setTimeout(resolve, 120))
           if (passthrough !== p) return
-          caps = mergeCaptureWindows(await captureAll(excluded, true), caps)
+          caps = mergeCaptureWindows(await captureAll(excluded, true, capOpts), caps)
           if (passthrough !== p) return
         } else {
           // 首帧已变化：再补检一次滚轮平滑滚动是否仍在运动，待画面稳定后再上屏翻译
           await new Promise((resolve) => setTimeout(resolve, 90))
           if (passthrough !== p) return
-          const settle1 = mergeCaptureWindows(await captureAll(excluded, true), caps)
+          const settle1 = mergeCaptureWindows(await captureAll(excluded, true, capOpts), caps)
           if (passthrough !== p) return
           const nextCap = settle1.find((c) => c.display.id === p.displayId)
           if (
@@ -1575,7 +1677,7 @@ async function endPassthrough(p: NonNullable<typeof passthrough>) {
           ) {
             await new Promise((resolve) => setTimeout(resolve, 90))
             if (passthrough !== p) return
-            caps = mergeCaptureWindows(await captureAll(excluded, true), caps)
+            caps = mergeCaptureWindows(await captureAll(excluded, true, capOpts), caps)
             if (passthrough !== p) return
           } else {
             caps = settle1
@@ -1589,9 +1691,13 @@ async function endPassthrough(p: NonNullable<typeof passthrough>) {
     presentCaptures(caps, true)
   } catch (e) {
     if (passthrough !== p) return
-    logError('capture', e)
     passthrough = null
-    void hideOverlays(true)
+    await hideOverlays(true)
+    if (isMacTccDenied(e)) {
+      void reportScreenCaptureDenied?.()
+      return
+    }
+    logError('capture', e)
   }
 }
 
@@ -2499,7 +2605,7 @@ export const startup = app.whenReady().then(async () => {
       idlePreloadTimer = null
       if (quitting) return
       if (process.platform === 'win32') warmWin32?.()
-      preloadCapture?.()
+      preloadCapture?.(isMac && screenPermissionGranted())
     }, 120)
     idlePreloadTimer.unref?.()
   }

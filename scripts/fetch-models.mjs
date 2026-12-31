@@ -249,4 +249,11 @@ async function ensureLlamaServer() {
 }
 
 if (!process.argv.includes('--llama-only')) await ensureOcrModels()
-if (!process.argv.includes('--ocr-only')) await ensureLlamaServer()
+if (!process.argv.includes('--ocr-only')) {
+  await ensureLlamaServer()
+  if (process.platform === 'darwin') {
+    const { buildMacCapture } = await import('./build-mac-capture.mjs')
+    buildMacCapture({ ifMac: true, arch: process.arch === 'arm64' ? 'arm64' : 'x86_64' })
+  }
+}
+

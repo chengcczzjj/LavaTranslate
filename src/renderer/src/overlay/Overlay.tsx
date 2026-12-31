@@ -1273,7 +1273,7 @@ export function Overlay() {
           transition={
             stage === 'drawing' || drag.current?.kind === 'move' || drag.current?.kind === 'resize'
               ? { duration: 0 }
-              : { type: 'spring', stiffness: 520, damping: 42, opacity: { duration: 0.22 } }
+              : { type: 'spring', stiffness: 520, damping: 42, opacity: { duration: isMac ? 0.14 : 0.22 } }
           }
         />
       )}
@@ -1508,7 +1508,7 @@ export function Overlay() {
             initial={{ opacity: 0, y: -10, x: '-50%' }}
             animate={{ opacity: 1, y: 0, x: '-50%' }}
             exit={{ opacity: 0, y: -8, x: '-50%', transition: { duration: 0.15 } }}
-            transition={{ delay: 0.12, type: 'spring', stiffness: 420, damping: 32 }}
+            transition={{ delay: isMac ? 0.02 : 0.12, type: 'spring', stiffness: 420, damping: 32 }}
           >
             <span className="hint-mark" />
             <span>{i.t('ov.hintDrag')}</span>
