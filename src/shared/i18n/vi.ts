@@ -408,7 +408,32 @@ const vi: Messages = {
   'local.tipTitle': 'Dịch cục bộ · Tài nguyên & Dung lượng',
   'local.tipEngine': 'Bộ suy luận: Đã tích hợp sẵn (~12 MB), không cần cài thêm driver hay môi trường.',
   'local.tipDisk': 'Tải thêm: Tải một lần tệp mô hình 1.26 GB, hỗ trợ tải tiếp khi đứt mạng, có thể xóa bất cứ lúc nào.',
-  'local.tipMem': 'Bộ nhớ: Chiếm ~1.4–1.6 GB VRAM/RAM khi đang dịch và tự giải phóng về 0 MB sau 5 phút không dùng.'
+  'local.tipMem': 'Bộ nhớ: Chiếm ~1.4–1.6 GB VRAM/RAM khi đang dịch và tự giải phóng về 0 MB sau 5 phút không dùng.',
+
+  'tray.liveUnlock': 'Mở khóa vùng dịch trực tiếp',
+  'tray.liveLock': 'Khóa vùng dịch trực tiếp',
+  'tray.liveStop': 'Tắt dịch trực tiếp',
+  'tb.live': 'Dịch trực tiếp vùng này',
+  'live.toolbarLabel': 'Thanh điều khiển dịch trực tiếp',
+  'live.lockAndRun': 'Khóa',
+  'live.lockTip': 'Khóa vị trí và cho phép chuột bấm xuyên qua',
+  'live.unlockTip': 'Mở khóa để di chuyển vùng, đổi chế độ hiển thị hoặc chỉnh cài đặt',
+  'live.modeDetached': 'Thanh phụ đề',
+  'live.modeOverlay': 'Đè tại chỗ',
+  'live.modeSwitchTip': 'Chuyển đổi giữa thanh phụ đề rời và đè trực tiếp lên chữ gốc',
+  'live.bilingual': 'Song ngữ',
+  'live.bilingualTip': 'Hiển thị cả văn bản gốc và bản dịch trên thanh phụ đề',
+  'live.fontDec': 'Giảm cỡ chữ',
+  'live.fontInc': 'Tăng cỡ chữ',
+  'live.slowTyping': 'Chữ chậm',
+  'live.slowTypingTip': 'Chờ lâu hơn cho hội thoại game hiện từng chữ chậm',
+  'live.pause': 'Tạm dừng dịch trực tiếp',
+  'live.resume': 'Tiếp tục dịch trực tiếp',
+  'live.closeTip': 'Đóng dịch trực tiếp',
+  'live.waiting': 'Đang theo dõi phụ đề trong vùng này…',
+  'live.pausedBadge': 'Đã tạm dừng dịch trực tiếp',
+  'live.regionHint': 'Kéo để chỉnh vùng theo dõi · Nhấp đúp để khóa',
+  'live.subtitleHint': 'Kéo để di chuyển thanh phụ đề · Kéo cạnh bên để chỉnh độ rộng'
 }
 
 export default vi

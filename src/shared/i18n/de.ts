@@ -408,7 +408,32 @@ const de: Messages = {
   'local.tipTitle': 'Lokale Übersetzung · Ressourcen & Speicher',
   'local.tipEngine': 'Engine: In der App enthalten (~12 MB), keine Treiberinstallation nötig.',
   'local.tipDisk': 'Download: Einmalig 1.26 GB mit Fortsetzung; jederzeit löschbar.',
-  'local.tipMem': 'Speicher: ~1.4–1.6 GB VRAM/RAM beim Übersetzen, nach 5 Min. Leerlauf automatisch 0 MB.'
+  'local.tipMem': 'Speicher: ~1.4–1.6 GB VRAM/RAM beim Übersetzen, nach 5 Min. Leerlauf automatisch 0 MB.',
+
+  'tray.liveUnlock': 'Live-Übersetzungsbereich entsperren',
+  'tray.liveLock': 'Live-Übersetzungsbereich sperren',
+  'tray.liveStop': 'Live-Übersetzung beenden',
+  'tb.live': 'Diesen Bereich live übersetzen',
+  'live.toolbarLabel': 'Live-Übersetzungssteuerung',
+  'live.lockAndRun': 'Sperren',
+  'live.lockTip': 'Position sperren und Mausklicks durchlassen',
+  'live.unlockTip': 'Entsperren, um Bereich zu verschieben oder Modus zu wechseln',
+  'live.modeDetached': 'Untertitel',
+  'live.modeOverlay': 'Überlagern',
+  'live.modeSwitchTip': 'Zwischen Untertitelleiste und direkter Überlagerung wechseln',
+  'live.bilingual': 'Zweisprachig',
+  'live.bilingualTip': 'Originaltext und Übersetzung gemeinsam anzeigen',
+  'live.fontDec': 'Schrift kleiner',
+  'live.fontInc': 'Schrift größer',
+  'live.slowTyping': 'Langsam',
+  'live.slowTypingTip': 'Länger auf langsamen Schreibmaschinentext in Spielen warten',
+  'live.pause': 'Live-Übersetzung pausieren',
+  'live.resume': 'Live-Übersetzung fortsetzen',
+  'live.closeTip': 'Live-Übersetzung schließen',
+  'live.waiting': 'Überwache diesen Bereich auf Untertitel…',
+  'live.pausedBadge': 'Live-Übersetzung pausiert',
+  'live.regionHint': 'Ziehen zum Anpassen · Doppelklick zum Sperren',
+  'live.subtitleHint': 'Ziehen zum Verschieben · Seitenränder ziehen für Breite'
 }
 
 export default de

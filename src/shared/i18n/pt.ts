@@ -408,7 +408,32 @@ const pt: Messages = {
   'local.tipTitle': 'Tradução local · Uso de recursos e espaço',
   'local.tipEngine': 'Motor: Integrado ao aplicativo (~12 MB), sem drivers ou configuração extra.',
   'local.tipDisk': 'Download: Arquivo único de 1.26 GB com retomada; pode ser excluído a qualquer momento.',
-  'local.tipMem': 'Memória: Usa ~1.4–1.6 GB de VRAM/RAM ao traduzir e volta a 0 MB após 5 min inativo.'
+  'local.tipMem': 'Memória: Usa ~1.4–1.6 GB de VRAM/RAM ao traduzir e volta a 0 MB após 5 min inativo.',
+
+  'tray.liveUnlock': 'Desbloquear área de tradução ao vivo',
+  'tray.liveLock': 'Bloquear área de tradução ao vivo',
+  'tray.liveStop': 'Parar tradução ao vivo',
+  'tb.live': 'Traduzir esta área em tempo real',
+  'live.toolbarLabel': 'Controles de tradução em tempo real',
+  'live.lockAndRun': 'Bloquear',
+  'live.lockTip': 'Fixar posição e permitir passagem dos cliques do mouse',
+  'live.unlockTip': 'Desbloquear para mover a área, alternar modo ou ajustar opções',
+  'live.modeDetached': 'Legenda',
+  'live.modeOverlay': 'No local',
+  'live.modeSwitchTip': 'Alternar entre barra de legenda flutuante e sobreposição no local',
+  'live.bilingual': 'Bilíngue',
+  'live.bilingualTip': 'Mostrar texto original e tradução juntos na barra',
+  'live.fontDec': 'Diminuir fonte',
+  'live.fontInc': 'Aumentar fonte',
+  'live.slowTyping': 'Texto lento',
+  'live.slowTypingTip': 'Aguardar mais tempo para diálogos de jogos exibidos lentamente',
+  'live.pause': 'Pausar tradução ao vivo',
+  'live.resume': 'Retomar tradução ao vivo',
+  'live.closeTip': 'Fechar tradução ao vivo',
+  'live.waiting': 'Monitorando legendas nesta área…',
+  'live.pausedBadge': 'Tradução em tempo real pausada',
+  'live.regionHint': 'Arraste para ajustar a área · Clique duplo para bloquear',
+  'live.subtitleHint': 'Arraste para mover a barra · Arraste as laterais para ajustar a largura'
 }
 
 export default pt

@@ -22,9 +22,18 @@ export class OcrClient {
     return this.provider
   }
 
+  private pinned = false
+
   /** 后台加载模型；重复调用不会重复加载 */
   async init(): Promise<void> {
     await this.call({})
+  }
+
+  /** 实时翻译激活期间锁定保活；懒记录状态并在 worker 启动或崩溃重拉起时自动同步 */
+  setPinned(on: boolean): void {
+    this.pinned = on
+    if (!this.worker) return
+    void this.call({ pin: on }).catch(() => {})
   }
 
   /** 模型还没加载好时会等它加载完再识别；signal 取消后不再识别，返回空结果 */
@@ -78,6 +87,7 @@ export class OcrClient {
     }
     worker.on('error', lost)
     worker.on('exit', (code) => lost(new Error(`OCR worker exited (${code})`)))
+    if (this.pinned) worker.postMessage({ id: ++this.seq, pin: true } satisfies OcrRequest)
     return worker
   }
 }

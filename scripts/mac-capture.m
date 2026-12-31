@@ -542,6 +542,174 @@ int32_t lava_mac_capture_display(
   }
 }
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability"
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+
+// 实时区域动态翻译专用：仅截取显示器内的局部 sourceRect（点坐标，相对该显示器左上角），
+// 并在 SCContentFilter 层按 self_pid 剔除本进程所有悬浮窗（规避 macOS 15/26 ScreenCaptureKit 忽略 NSWindow.sharingType 的问题）。
+__attribute__((visibility("default")))
+int32_t lava_mac_capture_region(
+    uint32_t display_id,
+    uint32_t session_id,
+    int32_t self_pid,
+    double roi_x,
+    double roi_y,
+    double roi_w,
+    double roi_h,
+    int32_t target_w,
+    int32_t target_h,
+    uint8_t *out_rgba,
+    size_t out_cap,
+    int32_t *out_wh
+) {
+  @autoreleasepool {
+    if (!out_wh || roi_w <= 0 || roi_h <= 0) return -1;
+    out_wh[0] = 0;
+    out_wh[1] = 0;
+
+    if (@available(macOS 14.0, *)) {
+      Class scMgrCls = NSClassFromString(@"SCScreenshotManager");
+      Class scContentCls = NSClassFromString(@"SCShareableContent");
+      if (scMgrCls && scContentCls &&
+          [scMgrCls respondsToSelector:@selector(captureImageWithFilter:configuration:completionHandler:)]) {
+        SCShareableContent *content = nil;
+        if (session_id != 0) {
+          os_unfair_lock_lock(&g_session_lock);
+          if (g_cached_session_id == session_id && g_cached_shareable_content != nil) {
+            content = (SCShareableContent *)g_cached_shareable_content;
+          }
+          os_unfair_lock_unlock(&g_session_lock);
+        }
+
+        if (!content) {
+          __block SCShareableContent *fetched = nil;
+          __block NSError *fetchErr = nil;
+          dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+          [SCShareableContent getShareableContentExcludingDesktopWindows:NO
+                                                     onScreenWindowsOnly:YES
+                                                       completionHandler:^(SCShareableContent * _Nullable res,
+                                                                           NSError * _Nullable error) {
+            fetched = res;
+            fetchErr = error;
+            dispatch_semaphore_signal(sem);
+          }];
+          if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4000 * NSEC_PER_MSEC))) != 0) {
+            return -1;
+          }
+          if (fetchErr && [fetchErr.domain isEqualToString:@"com.apple.ScreenCaptureKit.SCStreamErrorDomain"] && fetchErr.code == -3801) {
+            return -4;
+          }
+          if (!fetched) return -1;
+          content = fetched;
+          if (session_id != 0) {
+            id old = nil;
+            os_unfair_lock_lock(&g_session_lock);
+            old = g_cached_shareable_content;
+            g_cached_session_id = session_id;
+            g_cached_shareable_content = content;
+            os_unfair_lock_unlock(&g_session_lock);
+            (void)old;
+          }
+        }
+
+        SCDisplay *target = nil;
+        for (SCDisplay *d in content.displays) {
+          if (d.displayID == display_id) {
+            target = d;
+            break;
+          }
+        }
+        if (!target) return -1;
+
+        NSMutableArray<SCRunningApplication *> *ownApps = [NSMutableArray array];
+        if (self_pid > 0) {
+          for (SCRunningApplication *app in content.applications) {
+            if (app.processID == self_pid) {
+              [ownApps addObject:app];
+            }
+          }
+        }
+
+        SCContentFilter *filter = nil;
+        if (ownApps.count > 0) {
+          // 按应用级排除：即使实时会话期间新建/展开控制胶囊窗，也同样被 WindowServer 自动剔除
+          filter = [[SCContentFilter alloc] initWithDisplay:target excludingApplications:ownApps exceptingWindows:@[]];
+        } else {
+          NSMutableArray<SCWindow *> *ownWins = [NSMutableArray array];
+          if (self_pid > 0) {
+            for (SCWindow *w in content.windows) {
+              if (w.owningApplication && w.owningApplication.processID == self_pid) {
+                [ownWins addObject:w];
+              }
+            }
+          }
+          filter = [[SCContentFilter alloc] initWithDisplay:target excludingWindows:ownWins];
+        }
+
+        SCStreamConfiguration *cfg = [[SCStreamConfiguration alloc] init];
+        cfg.sourceRect = CGRectMake(roi_x, roi_y, roi_w, roi_h);
+        cfg.width = (size_t)(target_w > 0 ? target_w : llround(roi_w * 2.0));
+        cfg.height = (size_t)(target_h > 0 ? target_h : llround(roi_h * 2.0));
+        cfg.pixelFormat = kCVPixelFormatType_32BGRA;
+        cfg.showsCursor = NO;
+        cfg.colorSpaceName = kCGColorSpaceSRGB;
+        if ([cfg respondsToSelector:@selector(setCaptureResolution:)]) {
+          cfg.captureResolution = SCCaptureResolutionBest;
+        }
+
+        __block CGImageRef captured = NULL;
+        __block NSError *capErr = nil;
+        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+        [SCScreenshotManager captureImageWithFilter:filter
+                                      configuration:cfg
+                                  completionHandler:^(CGImageRef _Nullable sampleBuffer, NSError * _Nullable error) {
+          if (error) {
+            capErr = error;
+          } else if (sampleBuffer) {
+            captured = CGImageRetain(sampleBuffer);
+          }
+          dispatch_semaphore_signal(sem);
+        }];
+
+        if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3000 * NSEC_PER_MSEC))) != 0) {
+          return -1;
+        }
+        if (capErr && [capErr.domain isEqualToString:@"com.apple.ScreenCaptureKit.SCStreamErrorDomain"] && capErr.code == -3801) {
+          if (captured) CGImageRelease(captured);
+          return -4;
+        }
+        if (!captured) return -1;
+        int rc = unpack_cgimage_to_rgba(captured, out_rgba, out_cap, out_wh);
+        CGImageRelease(captured);
+        return rc;
+      }
+    }
+
+    // macOS 13 旧系统兜底：使用全局坐标截取选区
+    CGRect dispBounds = CGDisplayBounds(display_id);
+    CGRect globalRect = CGRectMake(dispBounds.origin.x + roi_x, dispBounds.origin.y + roi_y, roi_w, roi_h);
+    static LavaCGWindowListCreateImageFn legacyFn = NULL;
+    static dispatch_once_t fnOnce;
+    dispatch_once(&fnOnce, ^{
+      legacyFn = (LavaCGWindowListCreateImageFn)dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+    });
+    if (!legacyFn) return -1;
+    CGImageRef captured = legacyFn(
+        globalRect,
+        kCGWindowListOptionOnScreenOnly,
+        kCGNullWindowID,
+        (CGWindowImageOption)(1 << 4)
+    );
+    if (!captured) return -1;
+    int rc = unpack_cgimage_to_rgba(captured, out_rgba, out_cap, out_wh);
+    CGImageRelease(captured);
+    return rc;
+  }
+}
+
+#pragma clang diagnostic pop
+
 // CI 自测入口（scripts/check-mac.cjs 调用，不触发录屏权限弹窗）：
 // 校验带行尾填充（bytesPerRow=128 > 17*4）的 BGRA CGImage 经 vImagePermuteChannels_ARGB8888 转换后像素 100% 精确，且 ScreenCaptureKit 可用。
 __attribute__((visibility("default")))

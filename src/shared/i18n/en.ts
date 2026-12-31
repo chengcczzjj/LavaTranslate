@@ -408,7 +408,32 @@ const en: Messages = {
   'local.tipTitle': 'Local Translation · Footprint & Resource Notes',
   'local.tipEngine': 'Engine: Bundled inside the app (~12 MB), zero extra drivers or setup required.',
   'local.tipDisk': 'Download: One-time 1.26 GB weight file with resume support; delete anytime to reclaim disk space.',
-  'local.tipMem': 'Memory: Uses ~1.4–1.6 GB VRAM/RAM while translating and auto-unloads to 0 MB after 5 min idle.'
+  'local.tipMem': 'Memory: Uses ~1.4–1.6 GB VRAM/RAM while translating and auto-unloads to 0 MB after 5 min idle.',
+
+  'tray.liveUnlock': 'Unlock live translation area',
+  'tray.liveLock': 'Lock live translation area',
+  'tray.liveStop': 'Stop live translation',
+  'tb.live': 'Live translate this area',
+  'live.toolbarLabel': 'Live translation controls',
+  'live.lockAndRun': 'Lock',
+  'live.lockTip': 'Lock position and pass mouse clicks through',
+  'live.unlockTip': 'Unlock to move area, switch display mode, or adjust settings',
+  'live.modeDetached': 'Subtitle bar',
+  'live.modeOverlay': 'In-place',
+  'live.modeSwitchTip': 'Switch between floating subtitle bar and in-place overlay',
+  'live.bilingual': 'Bilingual',
+  'live.bilingualTip': 'Show both source text and translation on the subtitle bar',
+  'live.fontDec': 'Smaller font',
+  'live.fontInc': 'Larger font',
+  'live.slowTyping': 'Slow text',
+  'live.slowTypingTip': 'Wait longer for slow typewriter game dialogue to finish appearing',
+  'live.pause': 'Pause live translation',
+  'live.resume': 'Resume live translation',
+  'live.closeTip': 'Close live translation',
+  'live.waiting': 'Watching this area for subtitles…',
+  'live.pausedBadge': 'Live translation paused',
+  'live.regionHint': 'Drag to adjust capture area · Double-click to lock',
+  'live.subtitleHint': 'Drag to move subtitle bar · Drag side edges to resize'
 }
 
 export default en

@@ -8,6 +8,8 @@ export interface OcrRequest {
   img?: RgbaImage
   /** 共享内存取消标记：加载或推理占着线程时收不到消息，但能直接读到它 */
   cancel?: Int32Array
+  /** 实时翻译激活期间置 true 暂停 5 分钟闲置释放；关闭实时翻译时置 false 恢复闲置释放 */
+  pin?: boolean
 }
 
 export interface OcrReply {

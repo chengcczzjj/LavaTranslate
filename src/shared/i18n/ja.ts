@@ -408,7 +408,32 @@ const ja: Messages = {
   'local.tipTitle': 'ローカルオフライン翻訳 · リソース使用量',
   'local.tipEngine': '推論エンジン：アプリに内蔵済み（約 12 MB）、追加環境構築は不要',
   'local.tipDisk': '追加ダウンロード：初回のみ 1.26 GB（レジューム対応・いつでも削除可能）',
-  'local.tipMem': 'メモリ使用量：翻訳中は約 1.4〜1.6 GB の VRAM/RAM を使用し、5 分間アイドルで 0 MB に自動解放'
+  'local.tipMem': 'メモリ使用量：翻訳中は約 1.4〜1.6 GB の VRAM/RAM を使用し、5 分間アイドルで 0 MB に自動解放',
+
+  'tray.liveUnlock': 'リアルタイム翻訳のロック解除',
+  'tray.liveLock': 'リアルタイム翻訳領域をロック',
+  'tray.liveStop': 'リアルタイム翻訳を終了',
+  'tb.live': 'この領域をリアルタイム翻訳',
+  'live.toolbarLabel': 'リアルタイム翻訳コントロール',
+  'live.lockAndRun': 'ロック',
+  'live.lockTip': '位置を固定しマウス操作を透過して翻訳を開始',
+  'live.unlockTip': 'ロック解除して範囲移動・表示切替・設定変更',
+  'live.modeDetached': '字幕バー',
+  'live.modeOverlay': 'その場置換',
+  'live.modeSwitchTip': '「分離型字幕バー」と「領域内オーバーレイ」を切り替え',
+  'live.bilingual': '二言語',
+  'live.bilingualTip': '字幕バーに原文と訳文を同時表示',
+  'live.fontDec': '文字を小さく',
+  'live.fontInc': '文字を大きく',
+  'live.slowTyping': '低速文字',
+  'live.slowTypingTip': 'ゆっくり表示されるゲームの台詞を待ってから翻訳',
+  'live.pause': '一時停止',
+  'live.resume': '再開',
+  'live.closeTip': 'リアルタイム翻訳を閉じる',
+  'live.waiting': 'この領域の字幕を待機中…',
+  'live.pausedBadge': 'リアルタイム翻訳は一時停止中',
+  'live.regionHint': 'ドラッグで監視範囲を調整 · ダブルクリックでロック',
+  'live.subtitleHint': 'ドラッグで字幕バーを移動 · 左右端で幅を調整'
 }
 
 export default ja

@@ -423,7 +423,33 @@ const zhHans = {
   'local.tipTitle': '本地离线翻译 · 资源与占用说明',
   'local.tipEngine': '推理引擎：已随软件内置（约 12 MB），无需安装环境或配置驱动',
   'local.tipDisk': '额外下载：首次开启需下载 1.26 GB 模型权重，支持断点续传，可随时一键删除',
-  'local.tipMem': '运行占用：翻译时约占 1.4–1.6 GB 显存（无独显自动走核显/CPU 内存）；闲置 5 分钟自动释放回 0 MB'
+  'local.tipMem': '运行占用：翻译时约占 1.4–1.6 GB 显存（无独显自动走核显/CPU 内存）；闲置 5 分钟自动释放回 0 MB',
+
+  // 实时区域动态翻译
+  'tray.liveUnlock': '解锁调整实时翻译',
+  'tray.liveLock': '锁定实时翻译区域',
+  'tray.liveStop': '关闭实时翻译',
+  'tb.live': '实时翻译此区域',
+  'live.toolbarLabel': '实时翻译控制栏',
+  'live.lockAndRun': '锁定',
+  'live.lockTip': '锁定区域并穿透鼠标（继续实时翻译）',
+  'live.unlockTip': '解锁以移动选区、切换模式或修改设置',
+  'live.modeDetached': '悬浮字幕',
+  'live.modeOverlay': '原位覆盖',
+  'live.modeSwitchTip': '切换「分离式悬浮字幕」与「选区内原位覆盖」',
+  'live.bilingual': '双语',
+  'live.bilingualTip': '在悬浮字幕条同时显示原文与译文',
+  'live.fontDec': '减小字号',
+  'live.fontInc': '增大字号',
+  'live.slowTyping': '慢速字',
+  'live.slowTypingTip': '适配慢速逐字蹦出的游戏对话框（延长停稳等待）',
+  'live.pause': '暂停实时翻译',
+  'live.resume': '继续实时翻译',
+  'live.closeTip': '关闭实时翻译',
+  'live.waiting': '正在实时监听此区域字幕…',
+  'live.pausedBadge': '实时翻译已暂停',
+  'live.regionHint': '拖动调整监控区域 · 双击锁定',
+  'live.subtitleHint': '拖动移动字幕条位置 · 拉动左右边缘调宽'
 }
 
 export type MsgKey = keyof typeof zhHans

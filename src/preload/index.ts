@@ -2,6 +2,12 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type {
   CaptureFrame,
   EngineStatus,
+  LiveConfigPatch,
+  LivePillLayoutMsg,
+  LivePointerBeginMsg,
+  LiveRenderUpdate,
+  LiveSessionState,
+  LiveStartPayload,
   LocalModelState,
   ModelInfo,
   OpenAISource,
@@ -66,6 +72,8 @@ function bufferedChannel<T>(channel: string, resetChannels: string[]) {
 const onBufferedFrame = bufferedChannel<CaptureFrame>('overlay:frame', ['overlay:reset', 'overlay:quick'])
 const onBufferedShown = bufferedChannel<void>('overlay:shown', ['overlay:reset', 'overlay:quick'])
 const onBufferedQuickShow = bufferedChannel<QuickShowMsg>('quick:show', ['quick:reset'])
+const onBufferedLiveState = bufferedChannel<LiveSessionState>('live:state', ['live:reset'])
+const onBufferedLiveRender = bufferedChannel<LiveRenderUpdate>('live:render', ['live:reset'])
 
 const api = {
   // 界面语言：加载时同步取（首帧就是对的语言），之后变化由主进程推送
@@ -99,6 +107,19 @@ const api = {
   quickLayout: (msg: QuickLayoutMsg) => ipcRenderer.send('quick:layout', msg),
   quickDrag: (on: boolean) => ipcRenderer.send('quick:drag', on),
   quickClose: () => ipcRenderer.send('quick:close'),
+
+  // 实时区域动态翻译（双窗：LiveViewWin 渲染层 + LivePillWin 迷你小锁胶囊层）
+  liveStart: (payload: LiveStartPayload) => ipcRenderer.send('live:start', payload),
+  liveReady: () => ipcRenderer.send('live:ready'),
+  livePatch: (patch: LiveConfigPatch) => ipcRenderer.send('live:patch', patch),
+  livePillLayout: (msg: LivePillLayoutMsg) => ipcRenderer.send('live:pill-layout', msg),
+  liveSubtitleHeight: (height: number) => ipcRenderer.send('live:subtitle-height', height),
+  livePointerBegin: (msg: LivePointerBeginMsg) => ipcRenderer.send('live:pointer-begin', msg),
+  livePointerEnd: () => ipcRenderer.send('live:pointer-end'),
+  liveClose: () => ipcRenderer.send('live:close'),
+  onLiveState: (cb: (state: LiveSessionState) => void) => onBufferedLiveState(cb),
+  onLiveRender: (cb: (update: LiveRenderUpdate) => void) => onBufferedLiveRender(cb),
+  onLiveReset: (cb: () => void) => on('live:reset', cb),
 
   // 翻译
   translate: (msg: TranslateRequestMsg) => ipcRenderer.send('translate:start', msg),

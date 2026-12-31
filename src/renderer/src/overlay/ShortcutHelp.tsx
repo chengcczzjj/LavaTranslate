@@ -56,6 +56,7 @@ export function ShortcutHelp() {
     [shortcutLabel('Ctrl S'), t('tb.save')],
     [isMac ? '⌘ T' : 'F3', t('tb.pin')],
     [isMac ? '⌥ ⌘ T' : 'Alt F3', t('tb.pinOriginal')],
+    [isMac ? '⌘ L' : 'F4', t('tb.live')],
     ['Enter', t('sc.enterDo')],
     [t('sc.clickText'), t('sc.clickTextDo')],
     [t('sc.dbl'), t('sc.dblDo')],

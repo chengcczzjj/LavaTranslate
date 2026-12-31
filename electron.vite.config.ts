@@ -23,7 +23,8 @@ export default defineConfig({
           overlay: resolve(__dirname, 'src/renderer/overlay.html'),
           quick: resolve(__dirname, 'src/renderer/quick.html'),
           settings: resolve(__dirname, 'src/renderer/settings.html'),
-          pin: resolve(__dirname, 'src/renderer/pin.html')
+          pin: resolve(__dirname, 'src/renderer/pin.html'),
+          live: resolve(__dirname, 'src/renderer/live.html')
         }
       }
     }

@@ -408,7 +408,32 @@ const es: Messages = {
   'local.tipTitle': 'Traducción local · Uso de recursos',
   'local.tipEngine': 'Motor: Integrado en la aplicación (~12 MB), sin configuración adicional.',
   'local.tipDisk': 'Descarga: Archivo único de 1.26 GB con reanudación; puedes eliminarlo en cualquier momento.',
-  'local.tipMem': 'Memoria: Usa ~1.4–1.6 GB de VRAM/RAM al traducir y baja a 0 MB tras 5 min sin uso.'
+  'local.tipMem': 'Memoria: Usa ~1.4–1.6 GB de VRAM/RAM al traducir y baja a 0 MB tras 5 min sin uso.',
+
+  'tray.liveUnlock': 'Desbloquear área de traducción en vivo',
+  'tray.liveLock': 'Bloquear área de traducción en vivo',
+  'tray.liveStop': 'Detener traducción en vivo',
+  'tb.live': 'Traducir esta área en tiempo real',
+  'live.toolbarLabel': 'Controles de traducción en vivo',
+  'live.lockAndRun': 'Bloquear',
+  'live.lockTip': 'Fijar posición y dejar pasar los clics del ratón',
+  'live.unlockTip': 'Desbloquear para mover el área, cambiar de modo o ajustar opciones',
+  'live.modeDetached': 'Subtítulos',
+  'live.modeOverlay': 'En el sitio',
+  'live.modeSwitchTip': 'Alternar entre barra de subtítulos flotante y superposición directa',
+  'live.bilingual': 'Bilingüe',
+  'live.bilingualTip': 'Mostrar texto original y traducción juntos en la barra',
+  'live.fontDec': 'Reducir fuente',
+  'live.fontInc': 'Aumentar fuente',
+  'live.slowTyping': 'Texto lento',
+  'live.slowTypingTip': 'Esperar más tiempo a diálogos que aparecen letra a letra lentamente',
+  'live.pause': 'Pausar traducción en vivo',
+  'live.resume': 'Reanudar traducción en vivo',
+  'live.closeTip': 'Cerrar traducción en vivo',
+  'live.waiting': 'Esperando subtítulos en esta área…',
+  'live.pausedBadge': 'Traducción en vivo en pausa',
+  'live.regionHint': 'Arrastra para ajustar el área · Doble clic para bloquear',
+  'live.subtitleHint': 'Arrastra para mover la barra · Arrastra los bordes laterales para el ancho'
 }
 
 export default es

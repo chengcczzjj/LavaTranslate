@@ -940,6 +940,21 @@ export function Overlay() {
     [sel, blocks, lines, colors, lang, target, scale, altPeek]
   )
 
+  /** 一键转入固定区域实时动态翻译：全屏黑屏遮罩立即撤去，选区固定穿透监测，已有识别/译文首帧直接继承上屏 */
+  const startLive = useCallback(() => {
+    const m = live.current.meta ?? meta
+    if (!sel || !m) return
+    window.lens.liveStart({
+      displayId: m.displayId,
+      rect: sel,
+      targetLang: target,
+      initialLines: lines.length ? lines : undefined,
+      initialBlocks: !altPeek && blocks.length ? blocks : undefined,
+      initialColors: Object.keys(colors).length ? colors : undefined,
+      initialScale: scale
+    })
+  }, [sel, meta, target, lines, altPeek, blocks, colors, scale])
+
   const retry = useCallback(() => {
     if (sel) startTranslate(sel, { reuseOcr: lines.length > 0, manual: true })
   }, [sel, startTranslate, lines.length])
@@ -1050,6 +1065,9 @@ export function Overlay() {
       } else if (e.key === 'F3' || (primaryModifier(e) && k === 't')) {
         e.preventDefault()
         pin(e.altKey)
+      } else if (e.key === 'F4' || (primaryModifier(e) && k === 'l')) {
+        e.preventDefault()
+        startLive()
       } else if ((primaryModifier(e) && k === 'r') || e.key === 'F5') {
         e.preventDefault()
         retry()
@@ -1066,7 +1084,7 @@ export function Overlay() {
     }
     window.addEventListener('keydown', down)
     return () => window.removeEventListener('keydown', down)
-  }, [stage, mode, blocks, translatedText, copyAll, copyImage, copyOriginal, saveImage, pin, retry, changeMode, toggleReply])
+  }, [stage, mode, blocks, translatedText, copyAll, copyImage, copyOriginal, saveImage, pin, startLive, retry, changeMode, toggleReply])
 
   // Windows captures plain Space at the keyboard hook while selecting. Release it
   // for editable fields and quick translation so typing keeps its usual behavior.
@@ -1484,6 +1502,7 @@ export function Overlay() {
             onCopySource={copyOriginal}
             onCopyImage={copyImage}
             onPin={pin}
+            onLive={startLive}
             onSave={saveImage}
             onRetry={retry}
             onSettings={openSettingsCb}

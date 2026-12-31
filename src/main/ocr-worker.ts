@@ -26,12 +26,13 @@ async function native<T>(op: () => Promise<T>): Promise<T> {
 
 const ocr = new PaddleOcr(modelDir, native)
 
-port.on('message', async ({ id, img, cancel }: OcrRequest) => {
+port.on('message', async ({ id, img, cancel, pin }: OcrRequest) => {
   let lines: OcrLine[] | undefined
   let error: string | undefined
   try {
+    if (typeof pin === 'boolean') ocr.setPinned(pin)
     if (img) lines = await ocr.recognize(img, () => !!cancel && Atomics.load(cancel, 0) === 1)
-    else await ocr.init()
+    else if (pin === undefined) await ocr.init()
   } catch (e) {
     error = e instanceof Error ? e.message : String(e)
   }

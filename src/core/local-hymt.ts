@@ -2,7 +2,15 @@
 // - 无视觉编码器、无默认 system_prompt，采用本地几何聚合成段 + 官方单轮提示词协议；
 // - 多段文本采用 ⟦序号⟧ 批量流式输出，缺漏段自动单段兜底，100% 保证不丢行、不串段；
 // - 回复助手 / 快速输入拆为两次确定性单轮翻译（正向流式 + ⟲ + 回译流式）。
-import { LANGUAGES, type Language, type OcrLine, type TranslatedBlock, type TranslateEvent } from '../shared/types'
+import {
+  LANGUAGES,
+  type Language,
+  type OcrLine,
+  type SubtitleStreamEvent,
+  type SubtitleTranslateRequest,
+  type TranslatedBlock,
+  type TranslateEvent
+} from '../shared/types'
 import { pfetch } from './platform'
 import { TranslateError, type Engine, type ReplyRequest, type TranslateRequest, type TranslateResult } from './translator'
 
@@ -159,6 +167,22 @@ function canMergeVertical(a: OcrLine, b: OcrLine): boolean {
   return overlapY > Math.min(a.box.h, b.box.h) * 0.35 && topDiff <= avgW * 2.5
 }
 
+function canMergeInlineSplit(a: OcrLine, b: OcrLine): boolean {
+  if (a.vertical || b.vertical) return false
+  if (shouldKeepText(a.text) || shouldKeepText(b.text)) return false
+  const hMin = Math.min(a.box.h, b.box.h)
+  const hMax = Math.max(a.box.h, b.box.h)
+  if (hMin <= 0 || hMax / hMin > 1.32) return false
+  const avgH = (a.box.h + b.box.h) / 2
+  const overlapY = Math.min(a.box.y + a.box.h, b.box.y + b.box.h) - Math.max(a.box.y, b.box.y)
+  if (overlapY < hMin * 0.65) return false
+  const gapX = b.box.x - (a.box.x + a.box.w)
+  if (gapX < -avgH * 0.25 || gapX > avgH * 0.95) return false
+  const aTrim = a.text.trim()
+  if (/[.!?。！？]$/.test(aTrim)) return false
+  return a.box.w >= avgH * 4 || aTrim.includes(' ')
+}
+
 /** 将本地 OCR 行按版面几何聚合成语义块，无需视觉大模型即可保持自然整句翻译与原位排版 */
 export function groupOcrLines(lines: OcrLine[]): GroupedBlock[] {
   const valid = lines.filter((l) => l.text.trim().length > 0)
@@ -174,7 +198,7 @@ export function groupOcrLines(lines: OcrLine[]): GroupedBlock[] {
       prevGroup &&
       prevLine &&
       prevGroup.length < 10 &&
-      (canMergeHorizontal(prevLine, line) || canMergeVertical(prevLine, line))
+      (canMergeInlineSplit(prevLine, line) || canMergeHorizontal(prevLine, line) || canMergeVertical(prevLine, line))
     ) {
       prevGroup.push(line)
     } else {
@@ -758,5 +782,110 @@ export class LocalHyMtEngine implements Engine {
         onDelta(needTradBack ? this.opts.toTraditional!(delta) : delta)
       })
     }
+  }
+
+  /**
+   * 实时区域动态字幕极速翻译：
+   * - 将固定翻译指令放在最前以最大化 llama-server cache_prompt KV 前缀命中；
+   * - 单段字幕逐 token 实时流式回调 partial，分离式字幕条首字 <100ms 即刻上屏；
+   * - 多段区域走 ⟦序号⟧ 批量流式 + 漏段单段兜底。
+   */
+  async translateSubtitle(
+    req: SubtitleTranslateRequest,
+    onEvent: (e: SubtitleStreamEvent) => void,
+    signal?: AbortSignal
+  ): Promise<TranslateResult> {
+    const sig = signal ?? new AbortController().signal
+    if (!req.items.length) return { firstTokenMs: 0 }
+    const t0 = Date.now()
+    let firstTokenMs: number | undefined
+    let totalIn = 0
+    let totalOut = 0
+    let hasUsage = false
+    const markFirst = () => {
+      if (firstTokenMs === undefined) firstTokenMs = Date.now() - t0
+    }
+    const addUsage = (u?: { input: number; output: number }) => {
+      if (!u) return
+      hasUsage = true
+      totalIn += u.input
+      totalOut += u.output
+    }
+    const ctxText = req.history?.length
+      ? req.history
+          .slice(-2)
+          .map((h) => h.source.replace(/\r?\n/g, ' '))
+          .join('\n')
+      : undefined
+
+    const runOne = async (item: { index: number; source: string }) => {
+      const prompt = buildSinglePrompt(item.source, req.target, {
+        styleHint: req.styleHint,
+        keepProperNouns: req.keepProperNouns ?? false,
+        context: ctxText
+      })
+      let acc = ''
+      const res = await this.streamCompletion(prompt, this.estimateMaxTokens(item.source.length), sig, (delta) => {
+        markFirst()
+        acc += delta
+        const partial = this.finalizeText(acc, item.source, req.target.code)
+        if (partial) onEvent({ type: 'partial', index: item.index, text: partial })
+      })
+      addUsage(res.usage)
+      const finalText = this.finalizeText(res.text, item.source, req.target.code)
+      if (!finalText) throw new TranslateError('模型没有返回可用的译文，请重试', 'unknown', { id: 'err.noOutput' })
+      onEvent({ type: 'segment', index: item.index, translation: finalText })
+    }
+
+    if (req.items.length === 1) {
+      await runOne(req.items[0])
+      return { firstTokenMs, usage: hasUsage ? { input: totalIn, output: totalOut } : undefined }
+    }
+
+    const numbered = req.items.map((it, idx) => ({ tag: idx + 1, item: it }))
+    const prompt = buildBatchPrompt(
+      numbered.map((n) => ({ index: n.tag, source: n.item.source })),
+      req.target,
+      {
+        styleHint: req.styleHint,
+        keepProperNouns: req.keepProperNouns ?? false
+      }
+    )
+    const batchChars = req.items.reduce((s, it) => s + it.source.length, 0)
+    const emitted = new Set<number>()
+    let acc = ''
+    const res = await this.streamCompletion(prompt, this.estimateMaxTokens(batchChars + req.items.length * 8), sig, (delta) => {
+      markFirst()
+      acc += delta
+      const completed = extractTaggedSegments(acc, true)
+      for (const [tag, raw] of completed) {
+        if (tag >= 1 && tag <= numbered.length && !emitted.has(tag)) {
+          const targetItem = numbered[tag - 1].item
+          const cleaned = this.finalizeText(raw, targetItem.source, req.target.code)
+          if (cleaned) {
+            emitted.add(tag)
+            onEvent({ type: 'segment', index: targetItem.index, translation: cleaned })
+          }
+        }
+      }
+    })
+    addUsage(res.usage)
+
+    const finalMap = extractTaggedSegments(res.text, false)
+    for (const n of numbered) {
+      if (emitted.has(n.tag)) continue
+      const hit = finalMap.get(n.tag)
+      const cleaned = hit ? this.finalizeText(hit, n.item.source, req.target.code) : ''
+      if (cleaned) {
+        emitted.add(n.tag)
+        onEvent({ type: 'segment', index: n.item.index, translation: cleaned })
+      }
+    }
+    for (const n of numbered) {
+      if (!emitted.has(n.tag)) {
+        await runOne(n.item)
+      }
+    }
+    return { firstTokenMs, usage: hasUsage ? { input: totalIn, output: totalOut } : undefined }
   }
 }

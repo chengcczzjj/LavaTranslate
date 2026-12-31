@@ -775,12 +775,22 @@ export class LocalModelManager {
     }
   }
 
+  private pinned = false
+
+  /** 实时翻译激活期间锁定保活，防止长过场无台词满 5 分钟误卸载显存；关闭实时模式后恢复 5 分钟闲置释放 */
+  setPinned(on: boolean) {
+    if (this.pinned === on) return
+    this.pinned = on
+    if (on) this.clearIdleTimer()
+    else this.touchActivity()
+  }
+
   touchActivity() {
     this.clearIdleTimer()
-    if (!this.child || this.activeRequests > 0) return
+    if (!this.child || this.activeRequests > 0 || this.pinned) return
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null
-      if (this.activeRequests === 0) this.unload()
+      if (this.activeRequests === 0 && !this.pinned) this.unload()
     }, this.idleMs)
     this.idleTimer.unref?.()
   }
@@ -942,6 +952,7 @@ export class LocalModelManager {
       }
     )
     const origTranslate = inner.translate.bind(inner)
+    const origTranslateSubtitle = inner.translateSubtitle.bind(inner)
     const origReply = inner.reply.bind(inner)
     inner.translate = (req, onEvent, signal) =>
       this.withActiveRequest(async () => {
@@ -949,6 +960,13 @@ export class LocalModelManager {
           tradFn = await ensureTraditionalConverter()
         }
         return origTranslate(req, onEvent, signal)
+      })
+    inner.translateSubtitle = (req, onEvent, signal) =>
+      this.withActiveRequest(async () => {
+        if (!tradFn && isTraditionalTarget(req.target.code)) {
+          tradFn = await ensureTraditionalConverter()
+        }
+        return origTranslateSubtitle(req, onEvent, signal)
       })
     inner.reply = (req, onDelta, signal) =>
       this.withActiveRequest(async () => {
@@ -973,6 +991,7 @@ export class LocalModelManager {
   }
 
   dispose() {
+    this.pinned = false
     this.cancelDownload()
     this.unload()
   }

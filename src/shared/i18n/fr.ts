@@ -408,7 +408,32 @@ const fr: Messages = {
   'local.tipTitle': 'Traduction locale · Ressources et mémoire',
   'local.tipEngine': 'Moteur : Intégré à l’application (~12 MB), aucune installation requise.',
   'local.tipDisk': 'Disque : Téléchargement unique de 1.26 GB avec reprise ; supprimable à tout moment.',
-  'local.tipMem': 'Mémoire : ~1.4–1.6 GB de VRAM/RAM pendant la traduction, libérés à 0 MB après 5 min d’inactivité.'
+  'local.tipMem': 'Mémoire : ~1.4–1.6 GB de VRAM/RAM pendant la traduction, libérés à 0 MB après 5 min d’inactivité.',
+
+  'tray.liveUnlock': 'Déverrouiller la zone de traduction en direct',
+  'tray.liveLock': 'Verrouiller la zone de traduction en direct',
+  'tray.liveStop': 'Arrêter la traduction en direct',
+  'tb.live': 'Traduire cette zone en direct',
+  'live.toolbarLabel': 'Contrôles de traduction en direct',
+  'live.lockAndRun': 'Verrouiller',
+  'live.lockTip': 'Verrouiller la position et laisser passer les clics de souris',
+  'live.unlockTip': 'Déverrouiller pour déplacer la zone ou changer le mode d’affichage',
+  'live.modeDetached': 'Sous-titres',
+  'live.modeOverlay': 'Sur place',
+  'live.modeSwitchTip': 'Basculer entre la barre de sous-titres flottante et le remplacement sur place',
+  'live.bilingual': 'Bilingue',
+  'live.bilingualTip': 'Afficher le texte source et la traduction ensemble',
+  'live.fontDec': 'Réduire la police',
+  'live.fontInc': 'Agrandir la police',
+  'live.slowTyping': 'Texte lent',
+  'live.slowTypingTip': 'Attendre plus longtemps pour les dialogues de jeux affichés lentement',
+  'live.pause': 'Mettre en pause',
+  'live.resume': 'Reprendre',
+  'live.closeTip': 'Fermer la traduction en direct',
+  'live.waiting': 'En attente de sous-titres dans cette zone…',
+  'live.pausedBadge': 'Traduction en direct en pause',
+  'live.regionHint': 'Glisser pour ajuster la zone · Double-cliquer pour verrouiller',
+  'live.subtitleHint': 'Glisser pour déplacer · Tirer les bords latéraux pour la largeur'
 }
 
 export default fr

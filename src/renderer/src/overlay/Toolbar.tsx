@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import {
+  Captions,
   Check,
   ChevronDown,
   Columns2,
@@ -42,6 +43,7 @@ export interface ToolbarProps {
   onCopySource: () => void
   onCopyImage: () => void
   onPin: (original: boolean) => void
+  onLive: () => void
   onSave: () => void
   onRetry: () => void
   onSettings: () => void
@@ -157,6 +159,11 @@ export const Toolbar = memo(forwardRef<HTMLDivElement, ToolbarProps & { style: R
       <Tip label={p.paused ? t('tb.pinOriginal') : t('tb.pin')} keys={isMac ? '⌘ T' : 'F3'}>
         <button className="tb-btn" disabled={!p.progress.done && !p.paused} onClick={(e) => p.onPin(e.altKey)}>
           <Pin size={16} />
+        </button>
+      </Tip>
+      <Tip label={t('tb.live')} keys={isMac ? '⌘ L' : 'F4'}>
+        <button type="button" className="tb-btn tb-live" aria-label={t('tb.live')} onClick={p.onLive}>
+          <Captions size={16} aria-hidden="true" />
         </button>
       </Tip>
       <Tip label={t('tb.save')} keys={shortcutLabel('Ctrl S')}>

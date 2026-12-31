@@ -408,7 +408,32 @@ const ko: Messages = {
   'local.tipTitle': '로컬 오프라인 번역 · 리소스 및 점유 안내',
   'local.tipEngine': '추론 엔진: 앱에 내장됨 (약 12 MB), 별도 드라이버나 환경 설치 불필요',
   'local.tipDisk': '추가 다운로드: 최초 1.26 GB 모델 파일 다운로드 (이어받기 지원, 언제든 삭제 가능)',
-  'local.tipMem': '실행 점유: 번역 시 약 1.4–1.6 GB VRAM/RAM 사용, 5분 유휴 시 0 MB로 자동 해제'
+  'local.tipMem': '실행 점유: 번역 시 약 1.4–1.6 GB VRAM/RAM 사용, 5분 유휴 시 0 MB로 자동 해제',
+
+  'tray.liveUnlock': '실시간 번역 영역 잠금 해제',
+  'tray.liveLock': '실시간 번역 영역 잠금',
+  'tray.liveStop': '실시간 번역 종료',
+  'tb.live': '이 영역 실시간 번역',
+  'live.toolbarLabel': '실시간 번역 제어판',
+  'live.lockAndRun': '잠금',
+  'live.lockTip': '위치를 고정하고 마우스 클릭 통과 (실시간 번역 실행)',
+  'live.unlockTip': '잠금을 해제하여 영역 이동, 표시 모드 전환 또는 설정 변경',
+  'live.modeDetached': '자막 바',
+  'live.modeOverlay': '원위치 덮기',
+  'live.modeSwitchTip': '분리형 자막 바와 영역 내 오버레이 간 전환',
+  'live.bilingual': '이중 언어',
+  'live.bilingualTip': '자막 바에 원문과 번역문을 함께 표시',
+  'live.fontDec': '글자 작게',
+  'live.fontInc': '글자 크게',
+  'live.slowTyping': '느린 대사',
+  'live.slowTypingTip': '느리게 한 글자씩 출력되는 게임 대사를 기다린 후 번역',
+  'live.pause': '실시간 번역 일시정지',
+  'live.resume': '실시간 번역 재개',
+  'live.closeTip': '실시간 번역 닫기',
+  'live.waiting': '이 영역의 자막을 감지하는 중…',
+  'live.pausedBadge': '실시간 번역 일시정지됨',
+  'live.regionHint': '드래그하여 감지 영역 조정 · 더블클릭하여 잠금',
+  'live.subtitleHint': '드래그하여 자막 바 이동 · 좌우 가장자리로 너비 조절'
 }
 
 export default ko

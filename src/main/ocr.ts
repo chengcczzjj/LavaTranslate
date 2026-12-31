@@ -58,6 +58,7 @@ export class PaddleOcr {
   private releasing: Promise<void> | null = null
   private initialized = false
   private activeCount = 0
+  private pinned = false
   private idleTimer: ReturnType<typeof setTimeout> | null = null
   /** 复用的前后处理缓冲区，消除每次截图高达上百 MB 的 TypedArray 分配与缺页中断；空闲时随会话一并释放 */
   private detBuf: ArrayBuffer | null = null
@@ -84,6 +85,13 @@ export class PaddleOcr {
     return this.provider
   }
 
+  /** 实时翻译会话期间保持 ORT 会话常驻，关闭实时会话后恢复 5 分钟空闲释放 */
+  setPinned(on: boolean) {
+    this.pinned = on
+    if (on) this.clearIdleTimer()
+    else if (this.initialized && this.activeCount === 0) this.scheduleIdleRelease()
+  }
+
   private clearIdleTimer() {
     if (!this.idleTimer) return
     if (typeof clearTimeout === 'function') clearTimeout(this.idleTimer)
@@ -92,10 +100,10 @@ export class PaddleOcr {
 
   private scheduleIdleRelease() {
     this.clearIdleTimer()
-    if (typeof setTimeout !== 'function') return
+    if (this.pinned || typeof setTimeout !== 'function') return
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null
-      if (this.activeCount === 0) void this.release()
+      if (this.activeCount === 0 && !this.pinned) void this.release()
     }, IDLE_RELEASE_MS)
     this.idleTimer.unref?.()
   }

@@ -1,7 +1,16 @@
 // 模型翻译：所有服务（含 Claude、ChatGPT 会员）都走 OpenAI 兼容接口（Responses 或 Chat Completions），
 // 共用同一套提示词与 JSONL 流式解析；网络由宿主注入（platform.ts），截图界面一打开就预连接。桌面与安卓共用
 import type OpenAI from 'openai'
-import type { ErrorCode, Language, OcrLine, TranslatedBlock, TranslateEvent } from '../shared/types'
+import type {
+  ErrorCode,
+  Language,
+  OcrLine,
+  SubtitleContextEntry,
+  SubtitleStreamEvent,
+  SubtitleTranslateRequest,
+  TranslatedBlock,
+  TranslateEvent
+} from '../shared/types'
 import { env, pfetch, preconnect } from './platform'
 
 type OpenAICtor = typeof import('openai').default
@@ -69,6 +78,8 @@ export interface Engine {
   /** 截图界面一打开就调用：提前建立连接 */
   warm(): void
   translate(req: TranslateRequest, emit: Emit, signal: AbortSignal): Promise<TranslateResult>
+  /** 实时区域字幕纯文本极速流式翻译（无截图上传、支持前文指代语境与逐词流式输出） */
+  translateSubtitle?(req: SubtitleTranslateRequest, onEvent: (e: SubtitleStreamEvent) => void, signal: AbortSignal): Promise<TranslateResult>
   /** 流式输出：译文，一行 ⟲，再是回译 */
   reply(req: ReplyRequest, onText: (delta: string) => void, signal: AbortSignal): Promise<void>
   dispose(): void
@@ -155,6 +166,79 @@ export function replyText(r: ReplyRequest) {
   ]
     .filter(Boolean)
     .join('\n\n')
+}
+
+// ------------------------------------------------------------------ 实时字幕纯文本极速提示词
+export function subtitleSystemPrompt(target: Language, keepProperNouns = false, multi = false): string {
+  const nounRule = keepProperNouns
+    ? 'Keep proper names of people, brands, companies, apps, websites, and games untranslated; translate ordinary object names, dialogue, and UI labels naturally.'
+    : 'Translate ALL non-target-language words, including English/foreign names, titles, brands, and #hashtags, into the target language.'
+  const formatRule = multi
+    ? `Each input line begins with a tag ⟦N⟧. Output ONLY the translated lines in the exact same order, keeping each leading ⟦N⟧ tag unchanged on its own line. Do not merge lines, wrap in quotes, or add any explanation.`
+    : `Output ONLY the translated text itself — no quotes, no prefixes, no markdown, no explanation.`
+  return [
+    `You are a low-latency real-time subtitle and game dialogue translator into ${target.native} (${target.code}).`,
+    `Fix minor OCR typos silently from context. Translate naturally, concisely, and idiomatically for spoken dialogue or UI subtitles. ${nounRule}`,
+    `If previous lines are provided as context, use them ONLY to resolve omitted subjects, pronouns, character names, and register — NEVER translate or repeat the context.`,
+    formatRule
+  ].join('\n')
+}
+
+export function subtitleUserText(
+  items: { index: number; source: string }[],
+  target: Language,
+  styleHint: string | undefined,
+  history: SubtitleContextEntry[] | undefined,
+  multi: boolean
+): string {
+  const parts: string[] = []
+  if (history?.length) {
+    const ctxLines = history.slice(-2).map((h) => `${h.source.replace(/\r?\n/g, ' ')} => ${h.translation.replace(/\r?\n/g, ' ')}`)
+    parts.push(`Previous lines (context only — DO NOT output):\n${ctxLines.join('\n')}`)
+  }
+  if (styleHint?.trim()) {
+    parts.push(`Style preference: ${styleHint.trim()}`)
+  }
+  if (multi) {
+    const body = items.map((it) => `⟦${it.index}⟧ ${it.source.replace(/\r?\n/g, ' ')}`).join('\n')
+    parts.push(`Translate each ⟦N⟧ line into ${target.native}:\n${body}`)
+  } else {
+    parts.push(`Translate into ${target.native}:\n${items[0]?.source ?? ''}`)
+  }
+  return parts.join('\n\n')
+}
+
+export function cleanSubtitleStreamText(raw: string, source: string): string {
+  let out = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/i, '').trim()
+  out = out.replace(/^(?:翻译结果|译文|Translation)\s*[:：]\s*/i, '').trim()
+  if (
+    out.length >= 2 &&
+    ((out.startsWith('“') && out.endsWith('”') && !source.startsWith('“') && !out.slice(1, -1).includes('”')) ||
+      (out.startsWith('"') && out.endsWith('"') && !source.startsWith('"') && !out.slice(1, -1).includes('"')))
+  ) {
+    out = out.slice(1, -1).trim()
+  }
+  return out
+}
+
+export function parseNumberedSegments(raw: string, completedOnly: boolean): Map<number, string> {
+  const result = new Map<number, string>()
+  const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, '')
+  const re = /⟦(\d+)⟧\s*/g
+  const matches: { id: number; start: number; contentStart: number }[] = []
+  let m: RegExpExecArray | null
+  while ((m = re.exec(cleaned)) !== null) {
+    matches.push({ id: Number(m[1]), start: m.index, contentStart: m.index + m[0].length })
+  }
+  if (!matches.length) return result
+  const limit = completedOnly ? matches.length - 1 : matches.length
+  for (let i = 0; i < limit; i++) {
+    const cur = matches[i]
+    const end = i + 1 < matches.length ? matches[i + 1].start : cleaned.length
+    const text = cleaned.slice(cur.contentStart, end).trim()
+    if (text && !result.has(cur.id)) result.set(cur.id, text)
+  }
+  return result
 }
 
 // ------------------------------------------------------------------ 流式解析
@@ -557,6 +641,106 @@ export class OpenAIEngine implements Engine {
   async reply(req: ReplyRequest, onText: (d: string) => void, signal: AbortSignal): Promise<void> {
     try {
       await this.run(REPLY_PROMPT, [{ type: 'text', text: replyText(req) }], signal, onText)
+    } catch (e) {
+      this.fail(e, signal)
+    }
+  }
+
+  async translateSubtitle(
+    req: SubtitleTranslateRequest,
+    onEvent: (e: SubtitleStreamEvent) => void,
+    signal: AbortSignal
+  ): Promise<TranslateResult> {
+    if (!req.items.length) return { firstTokenMs: 0 }
+    const t0 = Date.now()
+    let firstTokenMs: number | undefined
+    let totalIn = 0
+    let totalOut = 0
+    let hasUsage = false
+    const addUsage = (u?: TranslateResult['usage']) => {
+      if (!u) return
+      hasUsage = true
+      totalIn += u.input
+      totalOut += u.output
+    }
+
+    const runSingle = async (item: { index: number; source: string }) => {
+      let acc = ''
+      const u = await this.run(
+        subtitleSystemPrompt(req.target, req.keepProperNouns, false),
+        [{ type: 'text', text: subtitleUserText([item], req.target, req.styleHint, req.history, false) }],
+        signal,
+        (delta) => {
+          if (firstTokenMs === undefined) firstTokenMs = Date.now() - t0
+          acc += delta
+          const partial = cleanSubtitleStreamText(acc, item.source)
+          if (partial) onEvent({ type: 'partial', index: item.index, text: partial })
+        }
+      )
+      addUsage(u)
+      const finalText = cleanSubtitleStreamText(acc, item.source)
+      if (!finalText) throw new TranslateError('模型没有返回可用的译文，请重试或换个模型', 'unknown', { id: 'err.noOutput' })
+      onEvent({ type: 'segment', index: item.index, translation: finalText })
+    }
+
+    try {
+      if (req.items.length === 1) {
+        await runSingle(req.items[0])
+        return { firstTokenMs, usage: hasUsage ? { input: totalIn, output: totalOut } : undefined }
+      }
+
+      const numbered = req.items.map((it, idx) => ({ tag: idx + 1, item: it }))
+      const emitted = new Set<number>()
+      let acc = ''
+      const u = await this.run(
+        subtitleSystemPrompt(req.target, req.keepProperNouns, true),
+        [
+          {
+            type: 'text',
+            text: subtitleUserText(
+              numbered.map((n) => ({ index: n.tag, source: n.item.source })),
+              req.target,
+              req.styleHint,
+              req.history,
+              true
+            )
+          }
+        ],
+        signal,
+        (delta) => {
+          if (firstTokenMs === undefined) firstTokenMs = Date.now() - t0
+          acc += delta
+          const completed = parseNumberedSegments(acc, true)
+          for (const [tag, raw] of completed) {
+            if (tag >= 1 && tag <= numbered.length && !emitted.has(tag)) {
+              const targetItem = numbered[tag - 1].item
+              const cleaned = cleanSubtitleStreamText(raw, targetItem.source)
+              if (cleaned) {
+                emitted.add(tag)
+                onEvent({ type: 'segment', index: targetItem.index, translation: cleaned })
+              }
+            }
+          }
+        }
+      )
+      addUsage(u)
+
+      const allParsed = parseNumberedSegments(acc, false)
+      for (const n of numbered) {
+        if (emitted.has(n.tag)) continue
+        const hit = allParsed.get(n.tag)
+        const cleaned = hit ? cleanSubtitleStreamText(hit, n.item.source) : ''
+        if (cleaned) {
+          emitted.add(n.tag)
+          onEvent({ type: 'segment', index: n.item.index, translation: cleaned })
+        }
+      }
+      for (const n of numbered) {
+        if (!emitted.has(n.tag)) {
+          await runSingle(n.item)
+        }
+      }
+      return { firstTokenMs, usage: hasUsage ? { input: totalIn, output: totalOut } : undefined }
     } catch (e) {
       this.fail(e, signal)
     }

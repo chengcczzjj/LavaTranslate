@@ -408,7 +408,32 @@ const it: Messages = {
   'local.tipTitle': 'Traduzione locale · Risorse e memoria',
   'local.tipEngine': 'Motore: Integrato nell’app (~12 MB), nessun driver o configurazione aggiuntiva.',
   'local.tipDisk': 'Download: File pesi da 1.26 GB con ripresa del download; eliminabile in qualsiasi momento.',
-  'local.tipMem': 'Memoria: Usa ~1.4–1.6 GB di VRAM/RAM durante la traduzione e torna a 0 MB dopo 5 min di inattività.'
+  'local.tipMem': 'Memoria: Usa ~1.4–1.6 GB di VRAM/RAM durante la traduzione e torna a 0 MB dopo 5 min di inattività.',
+
+  'tray.liveUnlock': 'Sblocca area traduzione in tempo reale',
+  'tray.liveLock': 'Blocca area traduzione in tempo reale',
+  'tray.liveStop': 'Ferma traduzione in tempo reale',
+  'tb.live': 'Traduci quest’area in tempo reale',
+  'live.toolbarLabel': 'Controlli traduzione in tempo reale',
+  'live.lockAndRun': 'Blocca',
+  'live.lockTip': 'Blocca posizione e lascia passare i clic del mouse',
+  'live.unlockTip': 'Sblocca per spostare l’area, cambiare modalità o modificare le opzioni',
+  'live.modeDetached': 'Sottotitoli',
+  'live.modeOverlay': 'Sul posto',
+  'live.modeSwitchTip': 'Alterna tra barra sottotitoli flottante e sovrapposizione diretta',
+  'live.bilingual': 'Bilingue',
+  'live.bilingualTip': 'Mostra testo originale e traduzione insieme',
+  'live.fontDec': 'Riduci carattere',
+  'live.fontInc': 'Aumenta carattere',
+  'live.slowTyping': 'Testo lento',
+  'live.slowTypingTip': 'Attendi più a lungo per dialoghi di gioco a comparsa lenta',
+  'live.pause': 'Pausa traduzione in tempo reale',
+  'live.resume': 'Riprendi traduzione in tempo reale',
+  'live.closeTip': 'Chiudi traduzione in tempo reale',
+  'live.waiting': 'In ascolto dei sottotitoli in quest’area…',
+  'live.pausedBadge': 'Traduzione in tempo reale in pausa',
+  'live.regionHint': 'Trascina per regolare l’area · Doppio clic per bloccare',
+  'live.subtitleHint': 'Trascina per spostare la barra · Trascina i lati per la larghezza'
 }
 
 export default it

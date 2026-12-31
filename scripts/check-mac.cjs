@@ -33,6 +33,7 @@ app.whenReady().then(async () => {
   capLib.func('void lava_mac_warm()')
   capLib.func('void lava_mac_end_session(uint32_t session_id)')
   capLib.func('int32_t lava_mac_capture_display(uint32_t display_id, uint32_t session_id, double bx, double by, double bw, double bh, int32_t tw, int32_t th, _Out_ uint8_t *out_rgba, size_t out_cap, _Out_ int32_t *out_wh)')
+  capLib.func('int32_t lava_mac_capture_region(uint32_t display_id, uint32_t session_id, int32_t self_pid, double rx, double ry, double rw, double rh, int32_t tw, int32_t th, _Out_ uint8_t *out_rgba, size_t out_cap, _Out_ int32_t *out_wh)')
   const selfTestRc = selfTest()
   assert.equal(selfTestRc, 0, `liblavacapture 自测失败: rc=${selfTestRc}`)
   const rectBuf = new Int32Array(256 * 4)

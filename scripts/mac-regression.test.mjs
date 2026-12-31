@@ -933,11 +933,13 @@ test('ensureScreenCapture awaits in-flight auto-reset before requesting access, 
   }
 })
 
-test('macOS native ScreenCaptureKit source explicitly disables showsCursor in both rect and filter capture paths', () => {
+test('macOS native ScreenCaptureKit source explicitly disables showsCursor in rect, filter, and live region capture paths', () => {
   const src = readFileSync(resolve(root, 'scripts/mac-capture.m'), 'utf8')
   const matches = src.match(/cfg\.showsCursor\s*=\s*NO\s*;/g) ?? []
-  assert.equal(matches.length, 2, 'both SCScreenshotConfiguration and SCStreamConfiguration must set showsCursor = NO')
+  assert.equal(matches.length, 3, 'all ScreenCaptureKit configurations (rect, filter, and region) must set showsCursor = NO')
   assert.equal(/showsCursor\s*=\s*(?:YES|true|1)\b/.test(src), false, 'cursor must never be enabled in macOS capture')
+  assert.match(src, /cfg\.sourceRect\s*=\s*CGRectMake/, 'live region capture must set SCStreamConfiguration.sourceRect')
+  assert.match(src, /initWithDisplay:target excludingApplications:ownApps/, 'live region capture must exclude self_pid application windows')
 })
 
 test('macOS native capture prioritizes cursor display, streams progressive captures, retries resized buffers, cleans up sessions, and bypasses node-screenshots', async () => {

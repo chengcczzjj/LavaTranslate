@@ -408,7 +408,32 @@ const zhHant: Messages = {
   'local.tipTitle': '本機離線翻譯 · 資源與佔用說明',
   'local.tipEngine': '推論引擎：已隨軟體內建（約 12 MB），無需額外安裝環境',
   'local.tipDisk': '額外下載：首次開啟需下載 1.26 GB 模型權重，支援斷點續傳，可隨時一鍵刪除',
-  'local.tipMem': '執行佔用：翻譯時約佔 1.4–1.6 GB 顯示記憶體（無獨顯自動改用內顯/CPU 記憶體）；閒置 5 分鐘自動釋放回 0 MB'
+  'local.tipMem': '執行佔用：翻譯時約佔 1.4–1.6 GB 顯示記憶體（無獨顯自動改用內顯/CPU 記憶體）；閒置 5 分鐘自動釋放回 0 MB',
+
+  'tray.liveUnlock': '解鎖調整即時翻譯',
+  'tray.liveLock': '鎖定即時翻譯區域',
+  'tray.liveStop': '關閉即時翻譯',
+  'tb.live': '即時翻譯此區域',
+  'live.toolbarLabel': '即時翻譯控制列',
+  'live.lockAndRun': '鎖定',
+  'live.lockTip': '鎖定區域並穿透滑鼠（繼續即時翻譯）',
+  'live.unlockTip': '解鎖以移動選區、切換模式或修改設定',
+  'live.modeDetached': '懸浮字幕',
+  'live.modeOverlay': '原位覆蓋',
+  'live.modeSwitchTip': '切換「分離式懸浮字幕」與「選區內原位覆蓋」',
+  'live.bilingual': '雙語',
+  'live.bilingualTip': '在懸浮字幕列同時顯示原文與譯文',
+  'live.fontDec': '縮小字級',
+  'live.fontInc': '放大字級',
+  'live.slowTyping': '慢速字',
+  'live.slowTypingTip': '適配慢速逐字浮現的遊戲對話框（延長停穩等待）',
+  'live.pause': '暫停即時翻譯',
+  'live.resume': '繼續即時翻譯',
+  'live.closeTip': '關閉即時翻譯',
+  'live.waiting': '正在即時監聽此區域字幕…',
+  'live.pausedBadge': '即時翻譯已暫停',
+  'live.regionHint': '拖曳調整監控區域 · 連按兩下鎖定',
+  'live.subtitleHint': '拖曳移動字幕列位置 · 拉動左右邊緣調寬'
 }
 
 export default zhHant

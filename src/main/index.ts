@@ -27,6 +27,10 @@ import {
   providerInfo,
   type CaptureFrame,
   type EngineStatus,
+  type LiveConfigPatch,
+  type LivePillLayoutMsg,
+  type LivePointerBeginMsg,
+  type LiveStartPayload,
   type LocalModelState,
   type OcrLine,
   type ModelInfo,
@@ -215,7 +219,7 @@ function scheduleSaveModelCaps() {
 }
 
 // ------------------------------------------------------------------ 页面加载
-function loadPage(win: BrowserWindow, page: 'overlay' | 'quick' | 'settings' | 'pin') {
+function loadPage(win: BrowserWindow, page: 'overlay' | 'quick' | 'settings' | 'pin' | 'live', query?: Record<string, string>) {
   win.webContents.on('did-fail-load', (_event, code, description) => logError(`${page} load`, `${code}: ${description}`))
   win.webContents.on('preload-error', (_event, _path, error) => logError(`${page} preload`, error))
   win.webContents.on('render-process-gone', (_event, details) => {
@@ -225,12 +229,14 @@ function loadPage(win: BrowserWindow, page: 'overlay' | 'quick' | 'settings' | '
       recreateOverlayFor(win)
     }
     if (page === 'quick') destroyQuickWindow(win)
+    if (page === 'live') liveController?.stop()
     if (page === 'settings') void registerHotkey(settings.get().hotkey)
   })
   win.on('unresponsive', () => {
     logError(`${page} unresponsive`, 'window became unresponsive')
     if (page === 'overlay') void hideOverlays(true)
     if (page === 'quick') hideQuickWindow()
+    if (page === 'live') liveController?.stop()
     if (page === 'settings') void registerHotkey(settings.get().hotkey)
   })
   if (isMac) {
@@ -239,8 +245,14 @@ function loadPage(win: BrowserWindow, page: 'overlay' | 'quick' | 'settings' | '
       win.webContents.on('console-message', (event) => console.log('[renderer]', page, event.message))
     }
   }
-  if (isDev && process.env.ELECTRON_RENDERER_URL) win.loadURL(`${process.env.ELECTRON_RENDERER_URL}/${page}.html`)
-  else win.loadFile(join(__dirname, `../renderer/${page}.html`))
+  if (isDev && process.env.ELECTRON_RENDERER_URL) {
+    const qs = query ? `?${new URLSearchParams(query).toString()}` : ''
+    win.loadURL(`${process.env.ELECTRON_RENDERER_URL}/${page}.html${qs}`)
+  } else if (query) {
+    win.loadFile(join(__dirname, `../renderer/${page}.html`), { query })
+  } else {
+    win.loadFile(join(__dirname, `../renderer/${page}.html`))
+  }
 }
 
 // ------------------------------------------------------------------ 引擎
@@ -524,7 +536,7 @@ function createOverlay(display: Display): Overlay {
   configureMacOverlay(win)
   if (isMac) win.webContents.on('before-input-event', (_event, input) => {
     // 这些组合键交给截图界面处理；其余仍由 macOS 的标准应用菜单处理。
-    win.webContents.setIgnoreMenuShortcuts(input.meta && ['c', 's', 'r', 't'].includes(input.key.toLowerCase()))
+    win.webContents.setIgnoreMenuShortcuts(input.meta && ['c', 's', 'r', 't', 'l'].includes(input.key.toLowerCase()))
   })
   win.setMenu(null)
   win.on('close', (e) => {
@@ -2155,6 +2167,73 @@ ipcMain.on('pin:zoom', (e, factor: number) => {
   win.setBounds({ x: Math.round(cursor.x - fx * w), y: Math.round(cursor.y - fy * h), width: w, height: h })
 })
 
+// ------------------------------------------------------------------ 实时区域动态翻译（按需懒加载，零冷启动开销）
+type LiveCtrl = import('./live').LiveTranslationController
+let liveController: LiveCtrl | null = null
+let liveControllerLoading: Promise<LiveCtrl> | null = null
+
+async function ensureLiveController(): Promise<LiveCtrl> {
+  if (liveController) return liveController
+  liveControllerLoading ??= import('./live').then((m) => {
+    liveController = new m.LiveTranslationController({
+      preload,
+      appIcon,
+      isAutotest: AUTOTEST,
+      loadPage: (win, page, query) => loadPage(win, page, query),
+      getSettings: () => settings.get(),
+      getEngine: () => engine ?? buildEngine(settings.get()),
+      engineDetail: () => engineStatus().detail,
+      ensureFreshToken: () => ensureFreshToken(),
+      chatgptAuthProblem: (err) => chatgptAuthProblem(err),
+      errorText: (err) => errorText(err),
+      t: (id, vars) => t(id, vars),
+      ocr,
+      setLocalPinned: (on) => localModel?.setPinned?.(on),
+      isOverlayActive: () => overlayActive,
+      hideOverlays: () => hideOverlays(true, true),
+      onActiveChanged: () => updateTray(),
+      scheduleSaveModelCaps: () => scheduleSaveModelCaps(),
+      logError: (ctx, err) => logError(ctx, err)
+    })
+    return liveController
+  })
+  return liveControllerLoading
+}
+
+ipcMain.on('live:start', (_e, payload: LiveStartPayload) => {
+  void ensureLiveController().then((ctrl) => ctrl.start(payload)).catch((err) => logError('live:start', err))
+})
+
+ipcMain.on('live:ready', (e) => {
+  liveController?.markRendererReady(e.sender.id)
+})
+
+ipcMain.on('live:patch', (_e, patch: LiveConfigPatch) => {
+  if (patch.targetLang) settings.update({ targetLang: patch.targetLang })
+  liveController?.applyPatch(patch)
+  if (typeof patch.locked === 'boolean') updateTray()
+})
+
+ipcMain.on('live:pill-layout', (_e, msg: LivePillLayoutMsg) => {
+  liveController?.onPillLayout(msg)
+})
+
+ipcMain.on('live:subtitle-height', (_e, height: number) => {
+  liveController?.onSubtitleHeight(height)
+})
+
+ipcMain.on('live:pointer-begin', (_e, msg: LivePointerBeginMsg) => {
+  liveController?.beginPointer(msg)
+})
+
+ipcMain.on('live:pointer-end', () => {
+  liveController?.endPointer()
+})
+
+ipcMain.on('live:close', () => {
+  liveController?.stop()
+})
+
 // ------------------------------------------------------------------ 设置窗口
 function openSettings() {
   void hideOverlays(true)
@@ -2444,11 +2523,26 @@ function trayMenu(): Electron.MenuItemConstructorOptions[] {
   // 子菜单标题带上英文：误选了看不懂的语言也找得回来
   const langLabel = uiLang() === 'en' ? t('tray.language') : `${t('tray.language')} · Language`
   const pick = (code: string) => () => void settings.update({ uiLang: code })
+  const liveActive = liveController?.isActive() ?? false
+  const liveLocked = liveController?.isLocked() ?? true
   return [
     // 快捷键用 accelerator 显示（右对齐）；不在这里注册，全局热键另有 globalShortcut。
     // 这一层不放勾选项：有勾选项时 Windows 会在左侧预留一整列空白（语言的单选在子菜单里，不影响这一层）
     { label: t('tray.capture'), accelerator: s.hotkey, registerAccelerator: false, click: () => void startCapture() },
     { label: t('tray.quick'), click: () => startQuick() },
+    ...(liveActive
+      ? ([
+          { type: 'separator' },
+          {
+            label: t(liveLocked ? 'tray.liveUnlock' : 'tray.liveLock'),
+            click: () => liveController?.toggleLock()
+          },
+          {
+            label: t('tray.liveStop'),
+            click: () => liveController?.stop()
+          }
+        ] satisfies Electron.MenuItemConstructorOptions[])
+      : []),
     { type: 'separator' },
     { label: t('tray.settings'), click: openSettings },
     {
@@ -2851,6 +2945,7 @@ app.on('before-quit', () => {
   clearQuickRevealTimer()
   clearQuickWarmTimer()
   stopQuickDrag()
+  liveController?.destroy()
   flushModelCaps()
   engine?.dispose()
   localModel?.dispose()

@@ -323,3 +323,108 @@ export interface TranslateRequestMsg {
   /** 用户主动点击翻译；仅此操作可以覆盖「只识别」设置。 */
   manual?: boolean
 }
+
+// ------------------------------------------------------------------ 实时区域动态翻译
+/** 实时翻译展示形态：分离式悬浮字幕条 | 选区内原位覆盖 */
+export type LiveDisplayMode = 'detached' | 'overlay'
+
+export interface SubtitleContextEntry {
+  source: string
+  translation: string
+}
+
+export interface SubtitleTranslateRequest {
+  items: { index: number; source: string }[]
+  target: Language
+  styleHint: string
+  keepProperNouns?: boolean
+  history?: SubtitleContextEntry[]
+}
+
+export type SubtitleStreamEvent =
+  | { type: 'partial'; index: number; text: string }
+  | { type: 'segment'; index: number; translation: string }
+
+/** 从截图遮罩工具条一键切入实时区域翻译时的初始参数 */
+export interface LiveStartPayload {
+  displayId: number
+  /** 选区在对应显示器内的 CSS 像素坐标（相对 display.bounds 左上角） */
+  rect: Rect
+  targetLang: string
+  /** 若截图阶段已有识别/翻译结果，首帧无缝带入，零等待展示 */
+  initialLines?: OcrLine[]
+  initialBlocks?: TranslatedBlock[]
+  initialColors?: Record<number, BlockColors>
+  initialScale?: number
+}
+
+/** 实时会话状态：主进程 ⇄ 渲染窗 & 小锁控制胶囊窗 */
+export interface LiveSessionState {
+  sessionId: number
+  /** 锁定穿透态（true = 选区与字幕 100% 鼠标穿透且正在监测；false = 解锁可拖拽/缩放监控框与独立字幕条） */
+  locked: boolean
+  /** 用户主动暂停抓帧与翻译 */
+  paused: boolean
+  mode: LiveDisplayMode
+  targetLang: string
+  /** 分离式字幕条是否同时显示识别原文（双语对照） */
+  bilingual: boolean
+  /** 分离式字幕条译文字号（px，14~32） */
+  fontSize: number
+  /** 慢速打字机防抖（开启后前缀增长等待从 220ms 放宽至 450ms，适配慢速复古 RPG） */
+  slowTyping: boolean
+  /** 监控选区在全局屏幕 DIP 坐标系中的位置 */
+  region: Rect
+  /** 分离式悬浮字幕条在全局屏幕 DIP 坐标系中的位置 */
+  subtitle: Rect
+  /** 当前展示窗（LiveViewWin）在全局屏幕 DIP 坐标系中的窗口 origin，供内部相对定位 */
+  viewBounds: Rect
+  phase: Phase
+  error: string | null
+}
+
+/** 实时画面与译文推送：主进程 → LiveViewWin */
+export interface LiveRenderUpdate {
+  sessionId: number
+  seq: number
+  scale: number
+  regionSize: { w: number; h: number }
+  /** 原位覆盖采样颜色所需的当帧局部 RGBA（仅在完整帧触发更新时携带） */
+  pixels?: Uint8Array
+  pixelWidth?: number
+  pixelHeight?: number
+  lines: OcrLine[]
+  blocks: TranslatedBlock[]
+  /** 预设颜色表（如从截图首帧直接带入时使用） */
+  presetColors?: Record<number, BlockColors>
+  sourceText: string
+  translatedText: string
+  streaming: boolean
+  targetLang: string
+}
+
+/** 小锁胶囊控制窗上报内部实际宽高（含语言下拉菜单展开高度） */
+export interface LivePillLayoutMsg {
+  width: number
+  height: number
+}
+
+export type LiveDragTarget = 'region' | 'subtitle' | 'pill'
+export type LiveResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
+
+export interface LivePointerBeginMsg {
+  kind: 'move' | 'resize'
+  target: LiveDragTarget
+  edge?: LiveResizeEdge
+}
+
+export interface LiveConfigPatch {
+  locked?: boolean
+  paused?: boolean
+  mode?: LiveDisplayMode
+  targetLang?: string
+  bilingual?: boolean
+  fontSize?: number
+  slowTyping?: boolean
+}
+
