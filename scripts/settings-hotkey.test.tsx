@@ -109,13 +109,13 @@ export async function checkSettingsHotkey(platform: 'Win32' | 'MacIntel') {
     assert(!host.querySelector('.offline-survey'), 'offline survey must be removed from home')
     assert(host.querySelector('.local-card')?.textContent?.includes('开启本地翻译'), 'home must render local translation card')
 
-    // Home Tile 1 is Region Translation and jumps straight to TranslatePage live pre-config section
+    // Home Tile 1 is Subtitle Translation and jumps straight to TranslatePage live pre-config section
     const firstTile = host.querySelector('.tiles .tile')
-    assert(firstTile?.getAttribute('data-tile') === 'live', 'first home tile must be Region Translation')
-    assert(firstTile?.textContent?.includes('区域翻译') && firstTile?.textContent?.includes('悬浮字幕'), 'first tile must display Region Translation and default live mode')
+    assert(firstTile?.getAttribute('data-tile') === 'live', 'first home tile must be Subtitle Translation')
+    assert(firstTile?.textContent?.includes('字幕翻译') && firstTile?.textContent?.includes('悬浮字幕'), 'first tile must display Subtitle Translation and default live mode')
     click('[data-tile="live"]')
     await wait(() => !!host.querySelector('#live-settings-section'))
-    assert(host.querySelector('.live-intro-card')?.textContent?.includes('区域翻译（实时动态字幕）'), 'translate page must render Region Live Translation guide card')
+    assert(host.querySelector('.live-intro-card')?.textContent?.includes('字幕翻译'), 'translate page must render Subtitle Translation guide card')
     const liveModeCards = host.querySelectorAll<HTMLButtonElement>('#live-settings-section .mode-card')
     assert(liveModeCards.length === 2, 'live settings must expose detached and overlay mode cards')
     liveModeCards[1].click()
