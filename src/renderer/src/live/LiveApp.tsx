@@ -20,11 +20,10 @@ import {
   type LiveResizeEdge,
   type LiveSessionState
 } from '@shared/types'
-import { TranslationLayer } from '../components/TranslationLayer'
 import { sampleColors } from '../lib/colors'
 import { isRtl } from '../lib/fit'
 import { useI18n } from '../lib/i18n'
-import { sampleTextRegions } from '../lib/text-regions'
+import { estimateLiveOverlayStyle } from './overlay-style'
 
 const ALL_EDGES: LiveResizeEdge[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
 const SUB_EDGES: LiveResizeEdge[] = ['w', 'e']
@@ -36,7 +35,7 @@ export function LiveApp() {
 }
 
 // ==================================================================
-// 渲染窗（监控选区框 + 选区内原位覆盖层 / 分离式悬浮字幕条）
+// 渲染窗（监控选区框 + 选区等字号完整覆盖层 / 分离式悬浮字幕条）
 // ==================================================================
 function LiveView() {
   const { t } = useI18n()
@@ -45,6 +44,8 @@ function LiveView() {
   const [flashing, setFlashing] = useState(false)
   const [welcomeHint, setWelcomeHint] = useState(false)
   const subRef = useRef<HTMLDivElement>(null)
+  const overlayRef = useRef<HTMLDivElement>(null)
+  const lastOverlayFontRef = useRef<{ sessionId: number; fontSize: number }>({ sessionId: -1, fontSize: 20 })
   const colorsCache = useRef<{ sessionId: number; key: string; map: Record<number, BlockColors> }>({
     sessionId: -1,
     key: '',
@@ -77,6 +78,7 @@ function LiveView() {
       setState(null)
       setRender(null)
       colorsCache.current = { sessionId: -1, key: '', map: {} }
+      lastOverlayFontRef.current = { sessionId: -1, fontSize: 20 }
     })
     window.lens.liveReady()
     return () => {
@@ -112,25 +114,6 @@ function LiveView() {
     }
   }, [])
 
-  // 分离式字幕条高度自适应上报主进程，防止多行长句溢出窗口裁剪边界
-  useLayoutEffect(() => {
-    if (!state || state.mode !== 'detached') return
-    const el = subRef.current
-    if (!el) return
-    let lastH = 0
-    const sync = () => {
-      const h = el.offsetHeight
-      if (h > 0 && Math.abs(h - lastH) >= 2) {
-        lastH = h
-        window.lens.liveSubtitleHeight(h)
-      }
-    }
-    sync()
-    const ro = new ResizeObserver(sync)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [state?.sessionId, state?.mode, state?.bilingual, state?.fontSize, render?.seq])
-
   const colors = useMemo((): Record<number, BlockColors> => {
     if (!render || !render.lines.length) return {}
     if (render.presetColors && Object.keys(render.presetColors).length > 0) {
@@ -149,7 +132,6 @@ function LiveView() {
       for (const l of render.lines) {
         cs[l.id] = sampleColors(px, W, H, l.box, l.box.h)
       }
-      sampleTextRegions(px, W, H, { x: 0, y: 0, w: W, h: H }, render.lines, cs)
       colorsCache.current = { sessionId: render.sessionId, key: lineKey, map: cs }
       return cs
     }
@@ -173,18 +155,89 @@ function LiveView() {
     return fallback
   }, [render])
 
+  const activeRender = state && render && render.sessionId === state.sessionId ? render : null
+
+  const overlayText = useMemo(() => {
+    if (!activeRender) return ''
+    if (activeRender.translatedText && activeRender.translatedText.trim()) {
+      return activeRender.translatedText.trim()
+    }
+    return activeRender.blocks
+      .filter((b) => !b.keep && b.translation && b.translation.trim())
+      .map((b) => b.translation.trim())
+      .join('\n')
+  }, [activeRender])
+
+  const overlayParagraphs = useMemo(
+    () => (overlayText ? overlayText.split(/\n+/).filter((p) => p.trim().length > 0) : []),
+    [overlayText]
+  )
+
+  const overlayStyle = useMemo(() => {
+    const sid = state?.sessionId ?? -1
+    const fallbackFs =
+      lastOverlayFontRef.current.sessionId === sid
+        ? lastOverlayFontRef.current.fontSize
+        : (state?.fontSize ?? 20)
+    const st = estimateLiveOverlayStyle({
+      lines: activeRender?.lines ?? [],
+      colors,
+      scale: activeRender?.scale || 1,
+      targetLang: state?.targetLang ?? 'zh-Hans',
+      regionWidthCss: state?.region.w ?? 360,
+      paragraphCount: overlayParagraphs.length || 1,
+      fallbackFontSize: fallbackFs
+    })
+    if (activeRender && activeRender.lines.length > 0) {
+      lastOverlayFontRef.current = { sessionId: sid, fontSize: st.fontSize }
+    }
+    return st
+  }, [activeRender, colors, state?.sessionId, state?.targetLang, state?.region.w, state?.fontSize, overlayParagraphs.length])
+
+  // 分离式字幕条与覆盖模式完整卡片均实时上报实际高度，防止同字号多行长译文被透明窗口边界截断
+  useLayoutEffect(() => {
+    if (!state) return
+    const el = state.mode === 'detached' ? subRef.current : overlayRef.current
+    if (!el) return
+    let lastH = 0
+    const sync = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height || el.offsetHeight)
+      if (h > 0 && Math.abs(h - lastH) >= 2) {
+        lastH = h
+        window.lens.liveSubtitleHeight(h)
+      }
+    }
+    sync()
+    const ro = new ResizeObserver(sync)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [
+    state?.sessionId,
+    state?.mode,
+    state?.bilingual,
+    state?.fontSize,
+    state?.region.w,
+    state?.region.h,
+    state?.error,
+    overlayText,
+    overlayStyle.fontSize,
+    render?.seq
+  ])
+
   if (!state) return null
 
   const regLeft = state.region.x - state.viewBounds.x
   const regTop = state.region.y - state.viewBounds.y
+  const ovRect = state.overlayRect ?? state.region
+  const ovLeft = ovRect.x - state.viewBounds.x
+  const ovTop = ovRect.y - state.viewBounds.y
   const subLeft = state.subtitle.x - state.viewBounds.x
   const subTop = state.subtitle.y - state.viewBounds.y
 
-  const activeRender = render && render.sessionId === state.sessionId ? render : null
-  const hasOverlayBlocks = state.mode === 'overlay' && !!activeRender && activeRender.blocks.length > 0
+  const showOverlayBox = state.mode === 'overlay' && (overlayParagraphs.length > 0 || Boolean(state.error))
   // 锁定态下鼠标悬停小锁胶囊或按住小锁拖拽移动时，实时亮起橙色虚线框标示翻译选区范围
   const showDashedPreview = state.locked && Boolean(state.pillHovered || state.dragging)
-  const showCorners = state.locked && !showDashedPreview && !(hasOverlayBlocks && !flashing)
+  const showCorners = state.locked && !showDashedPreview && !(showOverlayBox && !flashing)
   const rtl = isRtl(state.targetLang)
 
   const hasSubText = !!activeRender && Boolean(activeRender.translatedText.trim())
@@ -193,7 +246,42 @@ function LiveView() {
 
   return (
     <div className="live-view-root">
-      {/* 1. 监控选区框（以及原位覆盖模式下的 TranslationLayer） */}
+      {/* 1a. 覆盖区域模式：识别原文字号，以同等字号直接覆盖选区并完整展示全部译文（不缩放挤压、不省略截断） */}
+      {showOverlayBox && (
+        <div
+          ref={overlayRef}
+          className={`live-overlay-box ${overlayStyle.isDarkBg ? 'is-dark' : 'is-light'}`}
+          dir={rtl ? 'rtl' : 'ltr'}
+          style={{
+            left: ovLeft,
+            top: ovTop,
+            width: state.region.w,
+            minHeight: state.region.h,
+            backgroundColor: overlayStyle.bg,
+            color: overlayStyle.fg,
+            fontFamily: overlayStyle.family,
+            fontSize: overlayStyle.fontSize,
+            fontWeight: overlayStyle.weight,
+            textAlign: overlayStyle.align
+          }}
+        >
+          {state.error ? (
+            <div className="live-sub-error">{state.error}</div>
+          ) : (
+            overlayParagraphs.map((para, idx) => {
+              const isLast = idx === overlayParagraphs.length - 1
+              return (
+                <div key={idx} className="live-overlay-para">
+                  {para}
+                  {isLast && activeRender?.streaming && <span className="live-sub-cursor" aria-hidden="true" />}
+                </div>
+              )
+            })
+          )}
+        </div>
+      )}
+
+      {/* 1b. 监控选区框（角标、悬停虚线框与解锁缩放手柄始终位于覆盖层上方） */}
       <div
         className={`live-region ${state.locked ? 'is-locked' : 'is-unlocked'}${showDashedPreview ? ' is-preview' : ''}${flashing ? ' is-flashing' : ''}`}
         style={{ left: regLeft, top: regTop, width: state.region.w, height: state.region.h }}
@@ -225,22 +313,6 @@ function LiveView() {
         )}
 
         {!state.locked && <div className="live-region-badge">{t('live.regionHint')}</div>}
-
-        {state.mode === 'overlay' && activeRender && activeRender.blocks.length > 0 && (
-          <div className="live-overlay-layer">
-            <TranslationLayer
-              lines={activeRender.lines}
-              blocks={activeRender.blocks}
-              colors={colors}
-              scale={activeRender.scale || 1}
-              width={state.region.w}
-              height={state.region.h}
-              targetLang={state.targetLang}
-              peek={false}
-              pending={null}
-            />
-          </div>
-        )}
 
         {!state.locked &&
           ALL_EDGES.map((edge) => (

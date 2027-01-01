@@ -387,6 +387,8 @@ export interface LiveSessionState {
   slowTyping: boolean
   /** 监控选区在全局屏幕 DIP 坐标系中的位置 */
   region: Rect
+  /** 原位覆盖模式下实际覆盖卡片在全局屏幕 DIP 坐标系中的位置（最小高度等于 region.h，长译文按原字号自动完整展开） */
+  overlayRect?: Rect
   /** 分离式悬浮字幕条在全局屏幕 DIP 坐标系中的位置 */
   subtitle: Rect
   /** 当前展示窗（LiveViewWin）在全局屏幕 DIP 坐标系中的窗口 origin，供内部相对定位 */

@@ -442,7 +442,7 @@ const fr: Messages = {
   "tr.liveMode": "Mode en direct par défaut",
   "tr.liveModeDesc": "Style d’affichage initial de la traduction en direct (modifiable à tout moment)",
   "tr.liveDetachedDesc": "Affiche les sous-titres en continu dans une barre flottante dédiée (idéal pour vidéos et streams)",
-  "tr.liveOverlayDesc": "Remplace le texte directement dans la zone avec ses couleurs d’origine (idéal pour chats et jeux)",
+  "tr.liveOverlayDesc": "Détecte la taille de police de la zone et affiche toute la traduction complète à la même taille (idéal pour sous-titres intégrés, dialogues de jeux et chats)",
   "tr.liveBilingual": "Sous-titres flottants bilingues",
   "tr.liveBilingualDesc": "Afficher le texte original reconnu au-dessus de la traduction dans la barre flottante",
   "tr.liveFontSize": "Taille des sous-titres flottants",

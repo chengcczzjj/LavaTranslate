@@ -150,6 +150,7 @@ export class LiveTranslationController {
   private slowTyping = false
 
   private region: Rect = { x: 100, y: 100, w: 480, h: 120 }
+  private overlayHeight = 0
   private subtitle: Rect = { x: 100, y: 230, w: 480, h: DEFAULT_SUB_H }
   private subtitleCustomPos = false
   private viewBounds: Rect = { x: 80, y: 80, w: 520, h: 260 }
@@ -224,6 +225,7 @@ export class LiveTranslationController {
     const rw = Math.max(MIN_REGION_W, Math.round(payload.rect.w))
     const rh = Math.max(MIN_REGION_H, Math.round(payload.rect.h))
     this.region = { x: rx, y: ry, w: rw, h: rh }
+    this.overlayHeight = 0
     this.subtitle = defaultSubtitleRect(this.region, wa)
     this.subtitleCustomPos = false
     this.pillHovered = false
@@ -288,6 +290,7 @@ export class LiveTranslationController {
   stop(): void {
     if (!this.active && !this.viewWin && !this.pillWin) return
     this.active = false
+    this.overlayHeight = 0
     this.pillHovered = false
     this.dragging = false
     this.sessionId++
@@ -342,6 +345,7 @@ export class LiveTranslationController {
 
     if (patch.mode && patch.mode !== this.mode) {
       this.mode = patch.mode
+      this.overlayHeight = 0
       modeChanged = true
     }
 
@@ -451,6 +455,18 @@ export class LiveTranslationController {
 
   onSubtitleHeight(height: number): void {
     if (!this.active || !Number.isFinite(height)) return
+    if (this.mode === 'overlay') {
+      const disp = this.matchingRegionDisplay()
+      const maxH = Math.max(this.region.h, disp.bounds.height - 12)
+      const h = Math.round(clamp(height, this.region.h, maxH))
+      const curEffective = Math.max(this.region.h, this.overlayHeight)
+      if (Math.abs(h - curEffective) < 2) return
+      this.overlayHeight = h
+      this.recomputeViewBounds()
+      this.syncWindowsGeometry(false)
+      this.broadcastState()
+      return
+    }
     const h = Math.round(clamp(height, MIN_SUB_H, 320))
     if (Math.abs(h - this.subtitle.h) < 2) return
     this.subtitle = { ...this.subtitle, h }
@@ -525,6 +541,7 @@ export class LiveTranslationController {
       // msg.target === 'region' 或 'pill'：小锁胶囊与翻译选区始终一体联动，绝不单独漂移脱离
       if (msg.target === 'region' && msg.kind === 'resize' && msg.edge) {
         this.region = applyResize(startRegion, dx, dy, msg.edge, MIN_REGION_W, MIN_REGION_H, disp.bounds, false)
+        this.overlayHeight = 0
       } else {
         const nx = clamp(startRegion.x + dx, disp.bounds.x, disp.bounds.x + disp.bounds.width - startRegion.w)
         const ny = clamp(startRegion.y + dy, disp.bounds.y, disp.bounds.y + disp.bounds.height - startRegion.h)
@@ -638,6 +655,9 @@ export class LiveTranslationController {
         this.abortTranslation()
         this.phase = 'idle'
         this.error = null
+        this.overlayHeight = 0
+        this.recomputeViewBounds()
+        this.syncWindowsGeometry(false)
         this.lastSnapshot = {
           scale: cap.scale,
           lines: [],
@@ -659,6 +679,9 @@ export class LiveTranslationController {
           this.abortTranslation()
           this.phase = 'idle'
           this.error = null
+          this.overlayHeight = 0
+          this.recomputeViewBounds()
+          this.syncWindowsGeometry(false)
           this.lastSnapshot = {
             scale: cap.scale,
             lines: [],
@@ -797,9 +820,8 @@ export class LiveTranslationController {
     this.error = null
     this.broadcastState()
 
-    // 原位覆盖模式下立刻按新帧坐标刷新（已命中的整块记忆 0ms 就位，同时清掉旧画面错位色块）；
-    // 分离悬浮字幕条模式下，若无缓存块则保留上一句字幕直到新句第 1 个流式 token 到达，彻底消除空框闪烁！
-    if (this.mode === 'overlay' || resolved.size > 0) {
+    // 若已有命中的整块会话记忆则 0ms 立刻先行渲染；否则保留上一句展示直到新句第 1 个流式 token 到达，消除空框与露底闪烁
+    if (resolved.size > 0) {
       this.pushRenderUpdate({
         scale: frame.scale,
         pixels: frame.rgba,
@@ -853,7 +875,7 @@ export class LiveTranslationController {
             if (ev.type === 'partial') {
               partials.set(ev.index, ev.text)
               const now = Date.now()
-              if (this.mode === 'detached' && now - lastPartialPush >= 32) {
+              if (now - lastPartialPush >= 32) {
                 lastPartialPush = now
                 pushSnapshot(true)
               }
@@ -915,37 +937,63 @@ export class LiveTranslationController {
   }
 
   // ------------------------------------------------------------------ 窗口创建与几何同步
-  private recomputeViewBounds(): void {
-    const base = this.mode === 'detached' ? unionRect(this.region, this.subtitle) : this.region
-    this.viewBounds = padRect(base, VIEW_PAD)
-  }
-
-  private computePillBounds(): Rect {
-    const disp = screen.getDisplayMatching({
+  private matchingRegionDisplay(): Display {
+    return screen.getDisplayMatching({
       x: Math.round(this.region.x),
       y: Math.round(this.region.y),
       width: Math.max(1, Math.round(this.region.w)),
       height: Math.max(1, Math.round(this.region.h))
     })
+  }
+
+  /**
+   * 覆盖区域模式下实际渲染卡片的屏幕坐标：
+   * 最小高度始终覆盖整个选区 region.h；当按原文字号渲染的完整译文高度超出 region.h 时，
+   * 自动向下展开（若紧贴屏幕底边则自动向上收拢保证既完全遮盖原字幕又 100% 在屏幕内完整可见）。
+   */
+  private currentOverlayRect(): Rect {
+    const h = Math.max(this.region.h, this.overlayHeight)
+    if (h <= this.region.h) return { ...this.region }
+    const disp = this.matchingRegionDisplay()
+    const maxBottom = disp.bounds.y + disp.bounds.height - 6
+    const y =
+      this.region.y + h > maxBottom
+        ? Math.round(Math.max(disp.bounds.y + 6, maxBottom - h))
+        : this.region.y
+    return { x: this.region.x, y, w: this.region.w, h }
+  }
+
+  private recomputeViewBounds(): void {
+    const extra = this.mode === 'detached' ? this.subtitle : this.currentOverlayRect()
+    const base = unionRect(this.region, extra)
+    this.viewBounds = padRect(base, VIEW_PAD)
+  }
+
+  private computePillBounds(): Rect {
+    const disp = this.matchingRegionDisplay()
     const wa = displayWorkArea(disp)
     const pw = Math.min(this.pillSize.w, Math.max(64, wa.w - 8))
     const ph = this.pillSize.h
     const x = Math.round(clamp(this.region.x + this.region.w - pw, wa.x + 4, wa.x + wa.w - pw - 4))
     const hasDetachedSub = this.mode === 'detached'
+    const ovRect = hasDetachedSub ? this.region : this.currentOverlayRect()
 
     const fitsAt = (cy: number): boolean => {
       if (cy < wa.y + 4 || cy + ph > wa.y + wa.h - 4) return false
       const cand: Rect = { x, y: cy, w: pw, h: ph }
       if (rectsOverlap(cand, this.region, 2)) return false
+      if (!hasDetachedSub && rectsOverlap(cand, ovRect, 2)) return false
       if (hasDetachedSub && rectsOverlap(cand, this.subtitle, 4)) return false
       return true
     }
 
-    // 1) 首选停靠在翻译选区右上角上方 6px
-    let y = this.region.y - ph - 6
+    // 1) 首选停靠在翻译选区（或向上托起的覆盖框）右上角上方 6px
+    const topAnchorY = Math.min(this.region.y, ovRect.y)
+    const botAnchorY = Math.max(this.region.y + this.region.h, ovRect.y + ovRect.h)
+    let y = topAnchorY - ph - 6
     if (!fitsAt(y)) {
-      // 2) 选区贴顶或上方有自定义字幕条时，停靠在选区下方（若下方有悬浮字幕条则顺延到字幕条下方）
-      const yBelowReg = this.region.y + this.region.h + 6
+      // 2) 选区贴顶或上方有自定义字幕条时，停靠在选区/覆盖框下方（若下方有悬浮字幕条则顺延到字幕条下方）
+      const yBelowReg = botAnchorY + 6
       const yBelowSub = this.subtitle.y + this.subtitle.h + 6
       const yAboveSub = this.subtitle.y - ph - 6
       if (fitsAt(yBelowReg)) {
@@ -955,7 +1003,7 @@ export class LiveTranslationController {
       } else if (hasDetachedSub && fitsAt(yAboveSub)) {
         y = yAboveSub
       } else {
-        y = clamp(this.region.y - ph - 6 < wa.y + 4 ? yBelowReg : this.region.y - ph - 6, wa.y + 4, wa.y + wa.h - ph - 4)
+        y = clamp(topAnchorY - ph - 6 < wa.y + 4 ? yBelowReg : topAnchorY - ph - 6, wa.y + 4, wa.y + wa.h - ph - 4)
       }
     }
 
@@ -1202,6 +1250,7 @@ export class LiveTranslationController {
       fontSize: this.fontSize,
       slowTyping: this.slowTyping,
       region: { ...this.region },
+      overlayRect: this.currentOverlayRect(),
       subtitle: { ...this.subtitle },
       viewBounds: { ...this.viewBounds },
       pillHovered: this.pillHovered,

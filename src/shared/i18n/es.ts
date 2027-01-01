@@ -442,7 +442,7 @@ const es: Messages = {
   "tr.liveMode": "Modo predeterminado en vivo",
   "tr.liveModeDesc": "Estilo inicial al iniciar la traducción de región en vivo (cambiable al instante)",
   "tr.liveDetachedDesc": "Muestra subtítulos fluidos en una barra flotante independiente (ideal para vídeos y directos)",
-  "tr.liveOverlayDesc": "Sustituye el texto directamente dentro de la región manteniendo sus colores (ideal para chats y juegos)",
+  "tr.liveOverlayDesc": "Detecta el tamaño de letra de la región y muestra toda la traducción completa con ese mismo tamaño (ideal para subtítulos incrustados, diálogos de juegos y chats)",
   "tr.liveBilingual": "Subtítulos flotantes bilingües",
   "tr.liveBilingualDesc": "Muestra el texto original reconocido junto con la traducción en la barra flotante",
   "tr.liveFontSize": "Tamaño de letra de subtítulos",

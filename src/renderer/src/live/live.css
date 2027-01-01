@@ -11,6 +11,7 @@
 /* ---------------- 监控选区框 ---------------- */
 .live-region {
   position: absolute;
+  z-index: 4;
   border-radius: 6px;
 }
 
@@ -113,13 +114,38 @@
 .live-handle.w { left: -5px; top: 50%; width: 11px; height: 24px; transform: translateY(-50%); cursor: ew-resize; }
 .live-handle.e { right: -5px; top: 50%; width: 11px; height: 24px; transform: translateY(-50%); cursor: ew-resize; }
 
-.live-overlay-layer {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  border-radius: 5px;
+/* ---------------- 选区覆盖模式（按原文字号完整展示全部译文） ---------------- */
+.live-overlay-box {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  padding: 5px 12px;
+  border-radius: 6px;
+  backdrop-filter: blur(10px) saturate(125%);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.28em;
+  line-height: 1.38;
   pointer-events: none;
+}
+
+.live-overlay-box.is-dark {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72);
+}
+
+.live-overlay-box.is-light {
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+}
+
+.live-overlay-para {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  text-wrap: pretty;
 }
 
 /* ---------------- 分离式悬浮字幕条 ---------------- */

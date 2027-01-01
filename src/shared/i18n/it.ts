@@ -442,7 +442,7 @@ const it: Messages = {
   "tr.liveMode": "Modalità predefinita dal vivo",
   "tr.liveModeDesc": "Stile iniziale della traduzione in tempo reale (modificabile in ogni momento)",
   "tr.liveDetachedDesc": "Mostra i sottotitoli in una barra flottante separata (ideale per video e live)",
-  "tr.liveOverlayDesc": "Sostituisce il testo direttamente nell’area rispettando i colori originali (ideale per chat e giochi)",
+  "tr.liveOverlayDesc": "Rileva la dimensione del testo nell’area e mostra l’intera traduzione completa con la stessa dimensione (ideale per sottotitoli integrati, dialoghi di gioco e chat)",
   "tr.liveBilingual": "Sottotitoli flottanti bilingui",
   "tr.liveBilingualDesc": "Mostra anche il testo originale riconosciuto sopra la traduzione",
   "tr.liveFontSize": "Dimensione testo sottotitoli",

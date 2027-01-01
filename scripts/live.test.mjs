@@ -862,6 +862,212 @@ test('LiveTranslationController v2.1.2: pre-configured defaults, pill hover dash
   ctl.destroy()
 })
 
+test('v2.1.3 live overlay mode: detects covered-region source font size (1x/2x HiDPI + noise resistance) and dynamically expands overlayRect & viewBounds without truncation', async () => {
+  const { estimateLiveOverlayStyle } = bundleModule('src/renderer/src/live/overlay-style.ts', {}, { Intl })
+
+  // 1. 像素级笔画高度精确识别字号，并用字符数加权中位数过滤 2 字符杂点干扰
+  const mkStrokeColors = (w, inkT, inkB, bg = '#151822', fg = '#f2f4f8', center = true) => ({
+    bg,
+    fg,
+    bold: false,
+    center,
+    right: false,
+    freeL: 80,
+    freeR: 80,
+    inkTop: new Array(w).fill(inkT),
+    inkBot: new Array(w).fill(inkB - 1)
+  })
+
+  // 24px 英文主字幕（同时含大写上伸与 g/y 下伸，inkFactor = 0.95 -> 笔画高度 ≈ 22.8px -> 3..26 = 23px）+ 1 个 11px 角标杂点
+  const mainLine = makeLine(1, 'The storm is approaching fast, stay close to the campfire!', 70, 12, 460, 29, 0.98)
+  const noiseLine = makeLine(2, 'HD', 8, 4, 24, 13, 0.85)
+  const style1x = estimateLiveOverlayStyle({
+    lines: [noiseLine, mainLine],
+    colors: {
+      1: mkStrokeColors(460, 3, 26, '#141824', '#f5f6fa', true),
+      2: mkStrokeColors(24, 2, 11, '#141824', '#99a0b0', false)
+    },
+    scale: 1,
+    targetLang: 'zh-Hans',
+    regionWidthCss: 600,
+    paragraphCount: 1
+  })
+  // 23 / 0.95 = 24.21px，英文 -> 中文视觉补偿 ×0.92 ≈ 22.25px（绝不会被 11px 角标拉小）
+  assert.ok(style1x.fontSize >= 21.5 && style1x.fontSize <= 23.5, `expected ~22.25px, got ${style1x.fontSize}`)
+  assert.equal(style1x.align, 'center', 'centered movie subtitle should stay center-aligned')
+
+  // 2x Retina 缩放下日文对话（48px 物理笔画 / 0.87 ≈ 55.17px 物理字号 -> 除以 scale=2 ≈ 27.5px CSS 字号）
+  const jpLine = makeLine(10, '夜明け前に北の砦へ向かわなければならない', 20, 18, 760, 58, 0.99)
+  const style2x = estimateLiveOverlayStyle({
+    lines: [jpLine],
+    colors: {
+      10: mkStrokeColors(760, 5, 53, '#f4efe2', '#888278', false) // 故意给低对比灰字，验证自动提亮深色字
+    },
+    scale: 2,
+    targetLang: 'zh-Hans',
+    regionWidthCss: 480,
+    paragraphCount: 2
+  })
+  assert.ok(style2x.fontSize >= 26.5 && style2x.fontSize <= 28.5, `expected ~27.5px on 2x scale, got ${style2x.fontSize}`)
+  assert.equal(style2x.isDarkBg, false, 'light parchment dialogue box must use light theme')
+  assert.equal(style2x.align, 'start', 'left-aligned dialogue box must align to reading start')
+  assert.notEqual(style2x.fg.toLowerCase(), '#888278', 'low-contrast foreground must be boosted for readability')
+
+  // 2. LiveTranslationController overlay 模式：流式 partial 实时推送 + 多行同字号长译文超框自动扩高（含贴底上移防裁切）
+  const createdWindows = []
+  const display = {
+    id: 1,
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+    scaleFactor: 1
+  }
+  let frameSeq = 1
+  let ocrLines = [makeLine(1, 'A very long dramatic line near bottom of screen', 30, 8, 440, 28, 0.98)]
+
+  class FakeBrowserWindow extends EventEmitter {
+    constructor(opts) {
+      super()
+      this.bounds = { x: opts.x, y: opts.y, width: opts.width, height: opts.height }
+      this.visible = false
+      this.destroyed = false
+      this.ignoreMouse = null
+      this.sent = []
+      const id = createdWindows.length + 1
+      this.webContents = Object.assign(new EventEmitter(), {
+        id,
+        isCrashed: () => false,
+        send: (channel, payload) => this.sent.push({ channel, payload })
+      })
+      createdWindows.push(this)
+    }
+    isDestroyed() { return this.destroyed }
+    destroy() { this.destroyed = true; this.emit('closed') }
+    isVisible() { return this.visible }
+    showInactive() { this.visible = true }
+    hide() { this.visible = false }
+    setMenu() {}
+    setOpacity() {}
+    setAlwaysOnTop() {}
+    moveTop() {}
+    setIgnoreMouseEvents(ignore) { this.ignoreMouse = ignore }
+    getBounds() { return { ...this.bounds } }
+    setBounds(b) { this.bounds = { ...b } }
+    getNativeWindowHandle() { return Buffer.alloc(8, this.role === 'pill' ? 2 : 1) }
+  }
+
+  const { LiveTranslationController } = bundleModule('src/main/live.ts', {
+    electron: {
+      BrowserWindow: FakeBrowserWindow,
+      screen: {
+        getAllDisplays: () => [display],
+        getPrimaryDisplay: () => display,
+        getDisplayMatching: () => display,
+        getDisplayNearestPoint: () => display,
+        getCursorScreenPoint: () => ({ x: 400, y: 400 })
+      }
+    },
+    './live-capture': {
+      configureLiveWindowNative: noop,
+      LiveRegionCapturer: class {
+        refreshSession() {}
+        dispose() {}
+        async capture(rect) {
+          const v = (frameSeq++ * 43) % 230
+          return { display, width: rect.w, height: rect.h, scale: 1, rgba: makeFrame(rect.w, rect.h, [v, 28, 36]) }
+        }
+      }
+    },
+    './ocr-language': { matchesTargetLanguage },
+    './winapi': { ensureTopmost: noop, hideWindowNative: noop, hwndOf: (b) => b[0], mouseButtonDown: () => false },
+    './macos': { configureMacOverlay: noop, isMac: false, macMouseButtonDown: () => null, reportScreenCaptureDenied: noop }
+  })
+
+  let ctl
+  const fakeEngine = {
+    name: 'overlay-stream-engine',
+    warm: noop,
+    dispose: noop,
+    translate: async () => ({ firstTokenMs: 1 }),
+    translateSubtitle: async (req, onEvent) => {
+      for (const it of req.items) {
+        onEvent({ type: 'partial', index: it.index, text: '这是一段保持原字号、' })
+        await new Promise((r) => setTimeout(r, 40))
+        onEvent({ type: 'segment', index: it.index, translation: '这是一段保持原字号、绝不缩小也不截断的三行完整长句译文！' })
+      }
+      return { firstTokenMs: 4 }
+    }
+  }
+
+  ctl = new LiveTranslationController({
+    preload: '/preload.js',
+    appIcon: '/icon.png',
+    isAutotest: false,
+    loadPage: (win, _page, query) => {
+      win.role = query?.role
+      setImmediate(() => ctl.markRendererReady(win.webContents.id))
+    },
+    getSettings: () => ({
+      targetLang: 'zh-Hans',
+      styleHint: '',
+      keepProperNouns: false,
+      liveMode: 'overlay',
+      liveBilingual: false,
+      liveFontSize: 20,
+      liveSlowTyping: false
+    }),
+    getEngine: () => fakeEngine,
+    engineDetail: () => 'test',
+    ensureFreshToken: async () => null,
+    chatgptAuthProblem: async () => null,
+    errorText: (e) => String(e),
+    t: (id) => id,
+    ocr: { setPinned: noop, recognize: async () => ocrLines },
+    setLocalPinned: noop,
+    isOverlayActive: () => false,
+    hideOverlays: async () => {},
+    onActiveChanged: noop,
+    scheduleSaveModelCaps: noop,
+    logError: noop
+  })
+
+  // 选区紧贴 1080p 屏幕底部：y=990, h=46（底部仅剩 44px）
+  await ctl.start({
+    displayId: 1,
+    rect: { x: 300, y: 990, w: 500, h: 46 },
+    targetLang: 'zh-Hans'
+  })
+
+  const viewWin = createdWindows.find((w) => w.role === 'view')
+  const pillWin = createdWindows.find((w) => w.role === 'pill')
+  const latestState = () => viewWin.sent.filter((m) => m.channel === 'live:state').at(-1)?.payload
+
+  await waitFor(() =>
+    viewWin.sent.some((m) => m.channel === 'live:render' && m.payload.streaming === true && m.payload.translatedText.includes('保持原字号'))
+  )
+  await waitFor(() =>
+    viewWin.sent.filter((m) => m.channel === 'live:render').at(-1)?.payload.translatedText ===
+    '这是一段保持原字号、绝不缩小也不截断的三行完整长句译文！'
+  )
+
+  // 模拟渲染层测量出同字号 3 行完整译文高度为 138px（远大于选区高度 46px）
+  ctl.onSubtitleHeight(138)
+  const expanded = latestState()
+  assert.equal(expanded.overlayRect.h, 138, 'overlayRect must expand to fit full equal-fontsize multiline translation')
+  assert.equal(expanded.overlayRect.y, 1080 - 6 - 138, 'near bottom edge, expanded overlayRect must shift upward so bottom line is never clipped off-screen')
+  assert.ok(expanded.overlayRect.y <= expanded.region.y && expanded.overlayRect.y + expanded.overlayRect.h >= expanded.region.y + expanded.region.h, 'shifted overlayRect must still completely cover original subtitle region')
+  assert.ok(viewWin.getBounds().height >= 138 + 40, 'LiveViewWin BrowserWindow height must expand so OS window never clips multiline overlay')
+
+  const pb = pillWin.getBounds()
+  assert.ok(pb.y + pb.height <= expanded.overlayRect.y - 4, 'lock pill must automatically dock above upwardly-expanded overlayRect without overlap')
+
+  // 画面切回原生中文字幕 -> 清空译文并将 overlayRect 收回原选区高度 46px
+  ocrLines = [makeLine(2, '原生中文画面，无需遮挡。', 30, 8, 320, 28, 0.99)]
+  await waitFor(() => viewWin.sent.filter((m) => m.channel === 'live:render').at(-1)?.payload.translatedText === '')
+  assert.equal(latestState().overlayRect.h, 46, 'clearing overlay text must shrink overlayRect back to region height')
+
+  ctl.destroy()
+})
+
 test('OcrClient.setPinned and PaddleOcr worker keep-alive prevent idle model unload and survive worker crash recovery', async () => {
   const workers = []
   class Worker extends EventEmitter {

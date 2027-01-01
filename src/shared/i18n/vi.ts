@@ -442,7 +442,7 @@ const vi: Messages = {
   "tr.liveMode": "Chế độ dịch vùng mặc định",
   "tr.liveModeDesc": "Kiểu hiển thị ban đầu khi bật dịch trực tiếp (có thể chuyển đổi bất cứ lúc nào)",
   "tr.liveDetachedDesc": "Hiển thị phụ đề mượt trên thanh kính mờ nổi riêng biệt (hợp xem video, livestream)",
-  "tr.liveOverlayDesc": "Đè bản dịch ngay tại vị trí chữ gốc theo đúng màu nền (hợp khung chat cuộn, giao diện game)",
+  "tr.liveOverlayDesc": "Tự nhận diện cỡ chữ gốc trong vùng phủ và hiển thị trọn vẹn toàn bộ bản dịch ở cùng cỡ chữ đó (hợp phụ đề cứng, hộp thoại game và khung chat)",
   "tr.liveBilingual": "Phụ đề nổi song ngữ",
   "tr.liveBilingualDesc": "Hiển thị cả văn bản gốc nhận diện được phía trên bản dịch ở thanh phụ đề nổi",
   "tr.liveFontSize": "Cỡ chữ phụ đề nổi",

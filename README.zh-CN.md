@@ -32,14 +32,15 @@
 
 | 平台 | 下载入口 | 第一次翻译 |
 | --- | --- | --- |
-| Windows 10/11 · x64 | [Windows 安装程序（.exe），v2.1.2](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.1.2/LavaTranslate-Setup-2.1.2.exe) | 双击托盘图标打开设置：可直接打开「**开启本地翻译**」（免 API Key），或登录 ChatGPT / 粘贴任意 API Key。按 **Win + 空格** 框选屏幕即可翻译（按 **F4** 开启实时字幕）。 |
-| macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v2.1.2](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.1.2/LavaTranslate-Mac-2.1.2-arm64.dmg) | 从菜单栏图标打开「设置」，启用本地离线翻译或配置云端服务。按 **Option + 空格**，按提示授予录屏权限后即可框选（按 **⌘ L** 开启实时字幕）。 |
+| Windows 10/11 · x64 | [Windows 安装程序（.exe），v2.1.3](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.1.3/LavaTranslate-Setup-2.1.3.exe) | 双击托盘图标打开设置：可直接打开「**开启本地翻译**」（免 API Key），或登录 ChatGPT / 粘贴任意 API Key。按 **Win + 空格** 框选屏幕即可翻译（按 **F4** 开启实时字幕）。 |
+| macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v2.1.3](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.1.3/LavaTranslate-Mac-2.1.3-arm64.dmg) | 从菜单栏图标打开「设置」，启用本地离线翻译或配置云端服务。按 **Option + 空格**，按提示授予录屏权限后即可框选（按 **⌘ L** 开启实时字幕）。 |
 | 安卓 10 及以上 · arm64 | [安卓测试包（调试签名 APK），v2.0.0](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.0.0/LavaTranslate-Android-2.0.0-arm64-test.apk) · [v1.4.7 正式签名版](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.7/LavaTranslate-Android-1.4.7.apk) | 打开应用填写 API Key 并允许悬浮窗权限，点「**开始翻译**」同意录屏即可（调试签名测试包无法覆盖 1.4.7，需先卸载旧版）。 |
 
 Windows 安装程序尚未签名。如果 SmartScreen 显示「未知发布者」，确认文件来自上方发布链接后，点「更多信息 → 仍要运行」即可。
 
 ### 近期版本改动
 
+- **Windows 和 Mac 2.1.3** — 升级实时区域翻译「**原位覆盖**」渲染策略：不再受限于原文窄框排版、字号缩小或省略截断，改为**自动识别覆盖区域原文的实际字号（结合像素笔画高度与语种字形比例），以同等字号直接覆盖选区并流式完整展示全部译文**；当同字号多行长译文超出选区高度时，覆盖卡片与透明承载窗自动自适应延展（贴近屏幕底边时自动上移收拢），确保译文 100% 完整可读。[版本说明](docs/releases/v2.1.3.md)
 - **Windows 和 Mac 2.1.2** — 全面升级区域实时翻译操控体验与设置中心：**悬停小锁胶囊即刻亮起翻译区域虚线框**，**按住小锁拖拽直接整体联动移动翻译区域与字幕条**（取消小锁单独脱离漂移，并接入 Win32 / macOS 硬件级鼠标松手检测与置顶保序，彻底解决免激活小窗松手丢事件或被遮挡点不动的问题）；同时在设置「概览」首页新增**区域翻译**快捷磁贴，点击直达「设置 → 翻译 → 区域翻译」使用说明与默认模式/双语/字号/慢速防抖预设。[版本说明](docs/releases/v2.1.2.md)
 - **Windows 和 Mac 2.1.1** — 修复 Windows 打包版触发截屏时报 `Cannot find module './winapi'` 的问题，加固 Windows 实时字幕窗无黑框透明防自拍属性（`WDA_EXCLUDEFROMCAPTURE`），并在 CI 新增 `app.asar` 打包产物 `require(...)` 完整性门禁。[版本说明](docs/releases/v2.1.1.md)
 - **Windows 和 Mac 2.1.0** — 新增桌面端**固定区域实时动态字幕翻译**（框选后点 `F4` / `⌘ L` 一键进入，黑幕即刻消失并默认 `🔒` 100% 鼠标穿透，点免抢焦迷你小锁 `🔓` 即可拖拽调框、切换双语/字号及零延迟互切「**悬浮字幕**」与「**原位覆盖**」）；内置自适应三段式画面稳定器同时覆盖视频硬切字幕、RPG 打字机逐字防抖与滚动弹幕/聊天 `0 ms` 块级复用，并配备云端/本地 `Hy-MT3-1.8B` 纯文本低延迟流式通道及双端原生自排除局部抓屏。[版本说明](docs/releases/v2.1.0.md)
@@ -124,7 +125,7 @@ LavaTranslate 支持识别中日直立竖排以及书脊、招牌等整行旋转
   - **单击 `🔓` 解锁微调**：轻点小锁展开工具条，支持拉动选区八向手柄自由缩放大小、单独拖动或拉宽悬浮字幕条，以及随时切换目标语种、暂停/继续或一键关闭（双击选区也可快速重新锁定）。
 - **「悬浮字幕」与「原位覆盖」双形态零延迟互切（支持设置页提前预设）**：
   - **悬浮字幕（默认）**：监控区域保持完全透明，在选区下方独立的半透明毛玻璃字幕条中流式吐字，支持一键开启**双语对照**与**字号无级缩放（14–34 px）**，非常适合电影、生肉视频与直播。
-  - **原位覆盖**：自动采样选区内每行原文的底色与字色，直接在原位置就地替换成译文（双端均采用系统级自排除局部抓屏：Windows GDI `BitBlt` + `WDA_EXCLUDEFROMCAPTURE`，macOS `ScreenCaptureKit` `sourceRect` + 进程级排除，**绝不把自己的译文当成原文重复识别**），非常适合滚动弹幕、多行群聊与游戏 UI。
+  - **原位覆盖（等字号完整直显）**：自动识别覆盖区域内原文的实际字号与底色/字色，不再受原窄框槽位挤压或省略号截断，**直接以同等字号覆盖选区并流式完整展示全部译文**（长句多行超出选区高度时自动自适应延展；双端均采用系统级自排除局部抓屏：Windows GDI `BitBlt` + `WDA_EXCLUDEFROMCAPTURE`，macOS `ScreenCaptureKit` `sourceRect` + 进程级排除，**绝不把自己的译文当成原文重复识别**），非常适合内嵌硬字幕、游戏对话框与滚动群聊。
   - 打开「**设置 → 概览 → 区域翻译**」（或「**设置 → 翻译 → 区域翻译**」）即可查看完整操作说明，并提前预设默认展示模式、双语对照、默认字号与慢速打字防抖。
 - **三段式自适应画面稳定器，一套引擎通吃三种动态场景**：
   1. **视频硬切字幕（`0 ms` 瞬时响应）**：`< 0.1 ms` 降采样像素差分 + 文字描边梯度门控（自动忽略字幕未变而背后 60fps 镜头剧烈晃动的废帧）+ `400 ms` 句间空帧防闪保持，切句平滑不闪烁。

@@ -458,7 +458,7 @@ const zhHans = {
   "tr.liveMode": "区域翻译默认模式",
   "tr.liveModeDesc": "开启实时区域翻译时的默认展示形态，运行中也可随时一键切换",
   "tr.liveDetachedDesc": "选区透明穿透，在下方独立毛玻璃字幕条流式显示译文（适合视频、电影、直播）",
-  "tr.liveOverlayDesc": "在选区内按原文字色块就地替换译文（适合滚动弹幕、聊天列表、游戏界面）",
+  "tr.liveOverlayDesc": "自动识别覆盖区域原文字号，以同等字号直接覆盖并完整显示全部译文（适合内嵌字幕、游戏对话框、聊天窗口）",
   "tr.liveBilingual": "悬浮字幕双语对照",
   "tr.liveBilingualDesc": "悬浮字幕模式下同时显示识别出的外语原文与译文",
   "tr.liveFontSize": "悬浮字幕默认字号",

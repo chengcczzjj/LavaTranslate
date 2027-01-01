@@ -442,7 +442,7 @@ const en: Messages = {
   "tr.liveMode": "Default live display mode",
   "tr.liveModeDesc": "Initial display style when starting live region translation (can be switched anytime)",
   "tr.liveDetachedDesc": "Stream captions in a floating frosted-glass subtitle bar below a transparent region (ideal for videos & streams)",
-  "tr.liveOverlayDesc": "Replace text directly inside the pinned region using matched background colors (ideal for live chat & game UI)",
+  "tr.liveOverlayDesc": "Detects the source font size in the covered region and displays the full translation completely at that same size (ideal for embedded subtitles, game dialogue & chat)",
   "tr.liveBilingual": "Bilingual floating subtitles",
   "tr.liveBilingualDesc": "Show recognized original text above the translation on the floating subtitle bar",
   "tr.liveFontSize": "Floating subtitle font size",

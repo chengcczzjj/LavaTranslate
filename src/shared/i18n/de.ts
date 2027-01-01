@@ -442,7 +442,7 @@ const de: Messages = {
   "tr.liveMode": "Standardmodus für Live-Bereich",
   "tr.liveModeDesc": "Anzeigestil beim Start der Live-Übersetzung (jederzeit umschaltbar)",
   "tr.liveDetachedDesc": "Untertitel in einer schwebenden Milchglas-Leiste unter dem Bereich streamen (für Videos & Streams)",
-  "tr.liveOverlayDesc": "Text direkt im überwachten Bereich farblich passend überlagern (für Chats & Spiele-UI)",
+  "tr.liveOverlayDesc": "Erkennt die Schriftgröße im Bereich und zeigt die gesamte Übersetzung vollständig in derselben Größe an (ideal für Untertitel, Spieledialoge & Chats)",
   "tr.liveBilingual": "Zweisprachige Untertitelleiste",
   "tr.liveBilingualDesc": "Erkannten Originaltext über der Übersetzung in der Untertitelleiste anzeigen",
   "tr.liveFontSize": "Schriftgröße der Untertitelleiste",

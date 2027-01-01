@@ -442,7 +442,7 @@ const ja: Messages = {
   "tr.liveMode": "領域翻訳の既定モード",
   "tr.liveModeDesc": "リアルタイム翻訳開始時の表示スタイル（実行中もワンクリックで切替可能）",
   "tr.liveDetachedDesc": "監視領域は透明のまま、独立した字幕バーにストリーミング表示（動画・配信向き）",
-  "tr.liveOverlayDesc": "領域内の元の文字色を再現してその場に上書き表示（チャット・ゲーム画面向き）",
+  "tr.liveOverlayDesc": "対象領域の元の文字サイズを自動認識し、同じ文字サイズで翻訳全文を省略せずそのまま上書き表示（字幕・ゲームの会話枠・チャット向き）",
   "tr.liveBilingual": "フローティング字幕の対訳表示",
   "tr.liveBilingualDesc": "字幕バーに認識した原文と訳文を同時に表示します",
   "tr.liveFontSize": "フローティング字幕の文字サイズ",

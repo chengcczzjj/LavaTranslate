@@ -442,7 +442,7 @@ const ko: Messages = {
   "tr.liveMode": "영역 번역 기본 모드",
   "tr.liveModeDesc": "실시간 영역 번역 시작 시 기본 표시 방식 (실행 중 언제든 전환 가능)",
   "tr.liveDetachedDesc": "감지 영역은 투명하게 유지하고 별도 플로팅 자막 바에 스트리밍 표시 (영상·방송용)",
-  "tr.liveOverlayDesc": "영역 내 원본 배경색에 맞춰 제자리에 번역문 덮어쓰기 (채팅·게임 UI용)",
+  "tr.liveOverlayDesc": "영역 내 원본 글자 크기를 자동 인식하여 동일한 글자 크기로 번역문 전체를 잘림 없이 덮어쓰기 (내장 자막·게임 대화창·채팅용)",
   "tr.liveBilingual": "플로팅 자막 원문 병기",
   "tr.liveBilingualDesc": "플로팅 자막 바에 인식된 원문과 번역문을 함께 표시합니다",
   "tr.liveFontSize": "플로팅 자막 글자 크기",

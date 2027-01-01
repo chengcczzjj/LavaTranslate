@@ -442,7 +442,7 @@ const zhHant: Messages = {
   "tr.liveMode": "區域翻譯預設模式",
   "tr.liveModeDesc": "開啟即時區域翻譯時的預設展示形態，執行中也可隨時一鍵切換",
   "tr.liveDetachedDesc": "選區透明穿透，在下方獨立毛玻璃字幕列串流顯示譯文（適合影片、電影、直播）",
-  "tr.liveOverlayDesc": "在選區內按原文字色塊就地替換譯文（適合滾動彈幕、聊天列表、遊戲介面）",
+  "tr.liveOverlayDesc": "自動辨識覆蓋區域原文字級，以同等字級直接覆蓋並完整顯示全部譯文（適合內嵌字幕、遊戲對話框、聊天視窗）",
   "tr.liveBilingual": "懸浮字幕雙語對照",
   "tr.liveBilingualDesc": "懸浮字幕模式下同時顯示辨識出的外語原文與譯文",
   "tr.liveFontSize": "懸浮字幕預設字級",

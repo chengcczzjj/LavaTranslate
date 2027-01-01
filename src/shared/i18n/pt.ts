@@ -442,7 +442,7 @@ const pt: Messages = {
   "tr.liveMode": "Modo padrão ao vivo",
   "tr.liveModeDesc": "Estilo inicial ao iniciar a tradução em tempo real (pode alternar a qualquer momento)",
   "tr.liveDetachedDesc": "Exibe legendas contínuas numa barra flutuante separada (ideal para vídeos e lives)",
-  "tr.liveOverlayDesc": "Substitui o texto diretamente dentro da região mantendo as cores originais (ideal para chats e jogos)",
+  "tr.liveOverlayDesc": "Detecta o tamanho da fonte na região e exibe toda a tradução completa com o mesmo tamanho (ideal para legendas embutidas, diálogos de jogos e chats)",
   "tr.liveBilingual": "Legendas flutuantes bilíngues",
   "tr.liveBilingualDesc": "Mostrar o texto original reconhecido acima da tradução na barra flutuante",
   "tr.liveFontSize": "Tamanho da fonte das legendas",
