@@ -34,7 +34,7 @@
 | --- | --- | --- |
 | Windows 10/11 · x64 | [Windows 安装程序（.exe），v2.1.3](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.1.3/LavaTranslate-Setup-2.1.3.exe) | 双击托盘图标打开设置：可直接打开「**开启本地翻译**」（免 API Key），或登录 ChatGPT / 粘贴任意 API Key。按 **Win + 空格** 框选屏幕即可翻译（按 **F4** 开启实时字幕）。 |
 | macOS · Apple Silicon（M 系列） | [Mac 安装包（.dmg），v2.1.3](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.1.3/LavaTranslate-Mac-2.1.3-arm64.dmg) | 从菜单栏图标打开「设置」，启用本地离线翻译或配置云端服务。按 **Option + 空格**，按提示授予录屏权限后即可框选（按 **⌘ L** 开启实时字幕）。 |
-| 安卓 10 及以上 · arm64 | [安卓测试包（调试签名 APK），v2.0.0](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.0.0/LavaTranslate-Android-2.0.0-arm64-test.apk) · [v1.4.7 正式签名版](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.7/LavaTranslate-Android-1.4.7.apk) | 打开应用填写 API Key 并允许悬浮窗权限，点「**开始翻译**」同意录屏即可（调试签名测试包无法覆盖 1.4.7，需先卸载旧版）。 |
+| 安卓 10 及以上 · arm64 | [安卓测试包（调试签名 APK），v2.1.3](https://github.com/chengcczzjj/LavaTranslate/releases/download/v2.1.3/LavaTranslate-Android-2.1.3-arm64-test.apk) · [v1.4.7 正式签名版](https://github.com/chengcczzjj/LavaTranslate/releases/download/v1.4.7/LavaTranslate-Android-1.4.7.apk) | 打开应用填写 API Key 并允许悬浮窗权限，点「**打开悬浮球**」同意录屏，再点悬浮球即可翻译当前屏幕（测试包使用调试签名，安装前需先卸载旧版）。 |
 
 Windows 安装程序尚未签名。如果 SmartScreen 显示「未知发布者」，确认文件来自上方发布链接后，点「更多信息 → 仍要运行」即可。
 
