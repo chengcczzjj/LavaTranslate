@@ -29,4 +29,4 @@ This silent loop shows LavaTranslate in action using sample translations and Win
 | 0:40 | [Translate a station sign offline after a one-time model download](../../README.md#local-offline-translation-desktop) | Settings → Translation service | Settings → Translation service |
 | 0:47 | [Choose ChatGPT or a saved API provider](../../README.md#setup-local-offline-chatgpt-sign-in-or-any-api-key) | Settings | Settings |
 
-**0:51 · [Android](../../README.md#android)** — Scroll to a new message and pause to translate it automatically. This example uses Accessibility on Android 11 or later.
+**0:51 · [Android](../../README.md#android)** — Scroll to a new message and pause to translate it automatically (turn on **Auto-translate** first). Recorded with an earlier interface; see [Android](../../README.md#android) for how it works now.
