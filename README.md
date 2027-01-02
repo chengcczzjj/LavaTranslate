@@ -295,12 +295,14 @@ Use `npm run pack:mac` for a local `.app` or `npm run dist:mac` for a DMG and ZI
 
 Get the APK from [Download and install](#download-and-install).
 
-- **One button to start.** Open the app, tap **开始翻译 (Start translating)** and accept Android's screen-recording prompt. The "翻译屏幕 (Translate screen)" Quick Settings tile does the same.
-- **Scroll as usual; it translates when you stop.** Translations sit over the original text while scrolling and taps go through to the app. They step aside as soon as you touch the screen, and the page is translated again once it settles. Every screen is recognized and translated afresh; old translations are never reused.
-- **Floating orb.** Its color and progress ring show the current state, with a short label next to it. Tap to pause or resume; long-press for the menu (translate again, reply, copy, language, settings, quit).
+- **One button to start.** Open the app, tap **打开悬浮球 (Show the orb)** and accept Android's screen-recording prompt; a small orb appears at the edge of the screen. The "翻译屏幕 (Translate screen)" Quick Settings tile translates the current screen directly.
+- **Tap to translate.** Tap the orb to translate the current screen. Translations blend into the page with its own layout and colors. Touch the screen or tap the orb again to dismiss them; scrolling and taps go through to the app. Every screen is recognized and translated afresh; old translations are never reused.
+- **Auto-translate (optional, off by default).** Turn it on from the orb's menu or the app's home page, then scroll as usual: new content is translated whenever you stop. Tap the orb to pause or resume.
+- **Floating orb.** Its ring shows progress, and the orb turns orange when the translation is ready. Long-press for the menu (translate again, auto-translate, language, reply, copy, settings, close). Choose small, medium or large.
+- **One-time guide.** Each feature is explained once, the first time you use it. Turn the guide off or replay it in **更多设置 (More settings)**.
 - **Reply assistant.** Write in your own language to get a reply in the other person's language with a back-translation. The "快捷回复 (Quick reply)" tile translates typed text directly.
 - **Turn it back on after locking.** Recent Android versions end screen recording when the phone locks; tap the orb after unlocking.
-- **On-device text recognition, low battery use.** PP-OCRv6 runs on the phone. Screen recording stops 5 minutes after you pause, and the app quits after a long idle period.
+- **On-device text recognition, low battery use.** PP-OCRv6 runs on the phone. Screen recording stops 5 minutes after you pause auto-translate, and the app quits after a long idle period.
 - **In-app updates.** Checks for new releases automatically, downloads APKs over Wi-Fi, and installs with one tap.
 
 ## Privacy

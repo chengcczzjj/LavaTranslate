@@ -43,11 +43,16 @@ class FloatService : Service(), LiveHost.Owner {
     /** 录屏授权还有效 */
     val granted get() = projection.active
 
-    /** 正在自动翻译 / 暂停了 */
-    val translating get() = host.active
+    /** 悬浮球开着，可以翻译 / 自动翻译暂停了 */
+    val running get() = host.running
     val paused get() = host.paused
 
-    private val onSettings: () -> Unit = { main.post { scheduleIdle() } }
+    private val onSettings: () -> Unit = {
+        main.post {
+            scheduleIdle()
+            host.settingsChanged()
+        }
+    }
 
     /** 上次用到的时间（elapsedRealtime，含休眠），用于「长时间不用自动退出」 */
     private var lastUse = SystemClock.elapsedRealtime()
@@ -92,7 +97,7 @@ class FloatService : Service(), LiveHost.Owner {
         when (intent?.action) {
             ACTION_CONSENT -> intent?.let { onConsent(it) }
             ACTION_QUICK -> {
-                quickOnly = !granted && !host.active && !host.paused && !shown
+                quickOnly = !granted && !host.running && !host.paused && !shown
                 // 等通知栏、中转页收起
                 main.postDelayed({ host.quick() }, SHADE_MS)
             }
@@ -154,7 +159,7 @@ class FloatService : Service(), LiveHost.Owner {
         host.start(intent.getBooleanExtra(EXTRA_NOW, false))
     }
 
-    /** 授权还在时再次「开始翻译」：继续 */
+    /** 授权还在时再点「打开悬浮球」「翻译这一屏」：不用重新授权 */
     fun resume(now: Boolean) {
         used()
         if (now) main.postDelayed({ host.refresh() }, SHADE_MS) else host.start(false)
@@ -269,17 +274,18 @@ class FloatService : Service(), LiveHost.Owner {
     private fun serviceIntent(code: Int, action: String) = PendingIntent.getService(this, code, Intent(this, FloatService::class.java).setAction(action), PENDING)
 
     private fun notification(): Notification {
-        val on = host.active
+        val on = host.running
+        val auto = host.auto
         val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_tile)
-            .setContentTitle(if (on) "正在自动翻译" else if (host.paused) "翻译已暂停" else "翻译未开启")
-            .setContentText(if (on) "照常滑动，停下来就会翻译" else "点悬浮球或「开始翻译」")
+            .setContentTitle(if (on) (if (auto) "自动翻译已开启" else "悬浮球已开启") else if (host.paused) "自动翻译已暂停" else "翻译未开启")
+            .setContentText(if (!on) "点悬浮球或「翻译这一屏」" else if (auto) "照常滑动，停下来就会翻译" else "点一下悬浮球，翻译眼前这一屏")
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, SettingsActivity::class.java), PENDING))
             .setOngoing(true)
             .setColor(LAVA)
-        if (on) b.addAction(Notification.Action.Builder(null, "暂停", serviceIntent(5, ACTION_PAUSE)).build())
-        else b.addAction(Notification.Action.Builder(null, "开始翻译", consentIntent(1)).build())
-        return b.addAction(Notification.Action.Builder(null, "退出", serviceIntent(2, ACTION_STOP)).build()).build()
+        if (on && auto) b.addAction(Notification.Action.Builder(null, "暂停", serviceIntent(5, ACTION_PAUSE)).build())
+        else b.addAction(Notification.Action.Builder(null, "翻译这一屏", consentIntent(1)).build())
+        return b.addAction(Notification.Action.Builder(null, "关闭", serviceIntent(2, ACTION_STOP)).build()).build()
     }
 
     private fun startForegroundCompat(withProjection: Boolean) {

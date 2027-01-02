@@ -11,7 +11,7 @@ import android.widget.Toast
 
 /**
  * 开启翻译的唯一入口，透明的中转页：弹出系统录屏授权框（只有 Activity 能弹），允许后启动悬浮球。
- * 应用里的「开始翻译」、悬浮球、通知、下拉快捷开关都经过这里；从通知栏来时，打开页面会让通知栏收起。
+ * 应用里的「打开悬浮球」、悬浮球、通知、下拉快捷开关都经过这里；从通知栏来时，打开页面会让通知栏收起。
  */
 class ConsentActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,7 +55,7 @@ class ConsentActivity : Activity() {
         finish()
     }
 
-    /** 在应用里点的「开始翻译」：退出应用界面，回到之前的页面 */
+    /** 在应用里点的「打开悬浮球」：退出应用界面，回到之前的页面 */
     private fun leaveApp() {
         SettingsActivity.instance?.finishAndRemoveTask()
     }

@@ -10,6 +10,13 @@ export interface MobileSettings {
   replyTone: 'auto' | 'formal' | 'casual'
   styleHint: string
   keepProperNouns: boolean
+  /** 滑动停下来就自动翻译；关着时点一下悬浮球翻译一屏 */
+  autoTranslate: boolean
+  /** 第一次用到某个功能时在悬浮球旁边说明一次 */
+  guide: boolean
+  /** 说明过的（逗号分隔） */
+  guideSeen: string
+  bubbleSize: 'small' | 'medium' | 'large'
   bubbleSide: 'left' | 'right'
   bubbleY: number
   firstRunDone: boolean

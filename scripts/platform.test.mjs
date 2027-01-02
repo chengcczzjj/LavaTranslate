@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { stripTypeScriptTypes } from 'node:module'
 import { matchesTargetLanguage } from '../src/main/ocr-language.ts'
-import { coverColor, fillPixels, inkColor, joinRows } from '../src/mobile/src/overlay/see-through.ts'
+import { cornerColors, coverColor, darkPage, fillPixels, inkPaint, joinRows, readable, veiled, veilFor } from '../src/mobile/src/overlay/see-through.ts'
 
 test('skip aligned OCR locally, preserving mixed languages and Chinese script conversion', async () => {
   for (const [target, texts, expected] of [
@@ -85,14 +85,17 @@ test('Android see-through patches hide the original text at the window opacity l
     return px
   }
   const rect = { x: 0, y: 0, w: W, h: H }
-  for (const [name, bg, ink] of [
-    ['black on white', [255, 255, 255], [0, 0, 0]],
-    ['white on black', [0, 0, 0], [255, 255, 255]],
-    ['white on blue', [0, 122, 255], [255, 255, 255]],
-    ['grey on dark', [28, 28, 30], [142, 142, 147]]
+  // 最后一列：译文底色和旁边的页面最多差多少。页面底色要正好一样；纯蓝按钮上的白字，红色最低只能到 51
+  for (const [name, bg, ink, off] of [
+    ['black on white', [255, 255, 255], [0, 0, 0], 1],
+    ['white on black', [0, 0, 0], [255, 255, 255], 1],
+    ['white on blue', [0, 122, 255], [255, 255, 255], 51],
+    ['grey on dark', [28, 28, 30], [142, 142, 147], 1]
   ]) {
     const px = page(bg, ink)
-    const shown = coverColor(px, W, H, [rect], bg, ALPHA)
+    const veil = veilFor(ALPHA, darkPage(px, W, H))
+    const around = veiled(bg, veil)
+    const shown = coverColor(px, W, H, [rect], around, ALPHA)
     const drawn = fillPixels(px, W, H, rect, shown, ALPHA, [0, 0, 0, 0])
     const seen = (i, c) => ALPHA * drawn[i * 4 + c] + (1 - ALPHA) * px[i * 4 + c]
     for (let c = 0; c < 3; c++) {
@@ -102,13 +105,36 @@ test('Android see-through patches hide the original text at the window opacity l
         lo = Math.min(lo, seen(i, c))
         hi = Math.max(hi, seen(i, c))
       }
-      assert.ok(hi - lo <= 6, `${name}: original text shows through by ${hi - lo} levels`)
-      assert.ok(Math.abs(shown[c] - bg[c]) <= 50, `${name}: patch drifts too far from the page colour`)
+      assert.ok(hi - lo <= 2, `${name}: original text shows through by ${hi - lo} levels`)
+      // 整页蒙上一层以后，译文的底色和旁边的页面一样，不会是一块块补丁
+      assert.ok(Math.abs(shown[c] - around[c]) <= off, `${name}: patch differs from the page around it (${shown} vs ${around})`)
     }
-    const text = inkColor(ink, bg, shown, ALPHA).map((v, c) => ALPHA * v + (1 - ALPHA) * bg[c])
+    // 文字叠在底色那层上面：压在原文笔画上的地方和旁边一样深浅
+    const want = coverColor(px, W, H, [rect], veiled(readable(ink, bg), veil), ALPHA)
+    const { color, blend } = inkPaint(want, shown, bg, ALPHA)
+    assert.notEqual(blend, 'normal', name)
     const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
-    assert.ok(Math.abs(lum(text) - lum(shown)) >= Math.abs(lum(ink) - lum(bg)) * 0.6, `${name}: translated text loses its contrast`)
+    for (let i = 0; i < W * H; i++) {
+      const text = [0, 1, 2].map((c) => {
+        const under = drawn[i * 4 + c]
+        const top = blend === 'difference' ? Math.abs(under - color[c]) : Math.min(255, under + color[c])
+        return ALPHA * top + (1 - ALPHA) * px[i * 4 + c]
+      })
+      assert.ok([0, 1, 2].every((c) => Math.abs(text[c] - want[c]) <= 3), `${name}: original strokes show inside the translated text (${text} vs ${want})`)
+      assert.ok(Math.abs(lum(text) - lum(shown)) >= 80, `${name}: translated text loses its contrast`)
+    }
   }
+  assert.equal(darkPage(page([255, 255, 255], [0, 0, 0]), W, H), false)
+  assert.equal(darkPage(page([18, 18, 20], [240, 240, 240]), W, H), true)
+  // 取色取到了和底色差不多的颜色：推开到看得清
+  assert.ok(readable([240, 240, 240], [255, 255, 255])[0] < 160)
+  // 渐变上的文字：四角各取一个颜色；纯色的地方用统一的底色
+  const gradient = new Uint8Array(W * H * 4)
+  for (let i = 0; i < W * H; i++) gradient.set([60 + (i % W) * 2, 80, 120, 255], i * 4)
+  const inner = { x: 10, y: 6, w: 40, h: 8 }
+  const corners = cornerColors(gradient, W, H, inner, [120, 80, 120])
+  assert.ok(corners && corners[0][0] < corners[1][0] - 20 && corners[2][0] < corners[3][0] - 20)
+  assert.equal(cornerColors(page([255, 255, 255], [255, 255, 255]), W, H, inner, [255, 255, 255]), null)
   // 窗口完全不透明时（菜单、回复框打开）不用补偿
   assert.deepEqual(coverColor(page([255, 255, 255], [0, 0, 0]), W, H, [rect], [255, 255, 255], 1), [255, 255, 255])
   // 同一段相邻的几行合成一整块，旁边一栏的文字不并进来
@@ -119,6 +145,8 @@ test('Android see-through patches hide the original text at the window opacity l
   ])
   // 译文比原文宽时，同一行会有两块起点相同的底色，也要并进来
   assert.deepEqual(joinRows([lines[0], { x: 0, y: 0, w: 60, h: 11 }], 3, () => true), [{ x: 0, y: 0, w: 60, h: 11, round: [3, 3, 3, 3] }])
+  // 原文、译文的位置高低略有出入：合成一块，边上没有台阶
+  assert.equal(joinRows([{ x: 0, y: 2, w: 50, h: 10 }, { x: 0, y: 0, w: 30, h: 13 }], 3, () => false).length, 1)
   // 短的那行后面有图标：不盖住它，只填两行之间的缝
   assert.deepEqual(joinRows(lines.slice(0, 2), 3, () => false), [
     { x: 0, y: 0, w: 50, h: 10, round: [3, 3, 0, 0] },
@@ -131,6 +159,28 @@ test('Android has a single way to start: screen-recording consent, no accessibil
   const manifest = readFileSync(new URL('../android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8')
   assert.equal(/BIND_ACCESSIBILITY_SERVICE|AccessibilityService/.test(manifest), false)
   assert.match(manifest, /android:foregroundServiceType="mediaProjection\|specialUse"/)
+})
+
+test('Android translates only when asked by default, and each guide bubble shows once', () => {
+  const src = (f) => readFileSync(new URL(`../android/app/src/main/java/com/lavatranslate/app/${f}`, import.meta.url), 'utf8')
+  const store = src('SettingsStore.kt')
+  assert.match(store, /\.put\("autoTranslate", false\)/)
+  assert.match(store, /\.put\("guide", true\)/)
+  assert.match(store, /\.put\("bubbleSize", "small"\)/)
+  const host = src('LiveHost.kt')
+  const body = (sig) => host.slice(host.indexOf(sig)).match(/\{([\s\S]*?)\n    \}/)?.[1] ?? ''
+  assert.match(body('fun start(now: Boolean)'), /if \(now\) return refresh\(\)\s*rest\(\)/, 'opening the orb must not start translating')
+  assert.match(body('private fun rest()'), /if \(auto\) State\.WAITING else State\.IDLE/)
+  assert.match(body('private fun touched()'), /if \(!auto\) return rest\(\)/, 'a touch only dismisses the translation unless auto-translate is on')
+  const guide = body('private fun guide(id: String, text: String)')
+  assert.match(guide, /!app\.settings\.bool\("guide"\)/)
+  assert.match(guide, /if \(id in seen\) return false[\s\S]*guideSeen[\s\S]*say\(/)
+  // 进度只在悬浮球外圈上，不弹气泡
+  const progress = body('private fun progress(a: JSONObject)')
+  assert.equal(/"ocr" ->/.test(progress), false)
+  assert.equal(/"translating" ->[^\n]*say\(/.test(progress), false)
+  // 重新打开引导时从头再说一遍
+  assert.match(readFileSync(new URL('../src/mobile/src/settings/MorePage.tsx', import.meta.url), 'utf8'), /guide: true, guideSeen: ''/)
 })
 
 test('Android LiveHost resets shift state cleanly and handles canceled OCR and early projection stop', () => {

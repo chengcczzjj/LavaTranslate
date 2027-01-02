@@ -26,7 +26,7 @@
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.Lava">
 
-        <!-- 应用界面：开始翻译、设置 -->
+        <!-- 应用界面：打开悬浮球、设置 -->
         <activity
             android:name=".SettingsActivity"
             android:autoRemoveFromRecents="true"

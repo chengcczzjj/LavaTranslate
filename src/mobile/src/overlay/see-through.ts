@@ -4,14 +4,42 @@
 //   看到的 = alpha × 画的 + (1 - alpha) × 下面的原文
 // 直接画译文，原文会透出两成，叠成重影。截图里有下面每个像素的颜色，于是反过来算出该画什么，让看到的正好是想要的颜色：
 //   画的 = (想要的 - (1 - alpha) × 原文) / alpha
-// 画的颜色超不出 0..255，所以白底最多只能盖到浅灰（约 208）、黑底最多盖到深灰（约 47），文字颜色跟着一起移，保持对比度。
+// 画的颜色超不出 0..255，所以白底黑字的地方最多只能盖到浅灰（204），黑底白字最多盖到深灰（51）。
+// 只有译文那几块变灰会像打了一块块补丁，所以整页蒙上一层（Veil），浅色页面压暗、深色页面提亮到同样的程度：
+// 译文的底色和旁边的页面正好一样，看起来就是原来的页面换了文字。
 
 export type Rgb = [number, number, number]
 
-/** 允许原文留下的痕迹（0..255 的色差）：小到看不出来 */
-const GHOST = 4
+/** 蒙在整页上的一层：看到的 = (1 - amount) × 原来的 + amount × tone */
+export interface Veil {
+  amount: number
+  /** 0 压暗，255 提亮 */
+  tone: 0 | 255
+}
+
+/** 蒙到译文底色正好能做到的程度，再多没有用 */
+export const veilFor = (alpha: number, dark: boolean): Veil => ({ amount: 1 - Math.min(1, alpha), tone: dark ? 255 : 0 })
+
+/** 蒙上以后的颜色 */
+export const veiled = (c: Rgb, v: Veil): Rgb => c.map((x) => Math.round(x * (1 - v.amount) + v.tone * v.amount)) as Rgb
+
+/** 页面是不是深色的：大半的地方偏暗 */
+export function darkPage(px: Uint8Array, W: number, H: number): boolean {
+  let dark = 0
+  let n = 0
+  const dy = Math.max(1, H >> 5)
+  const dx = Math.max(1, W >> 4)
+  for (let y = dy >> 1; y < H; y += dy)
+    for (let x = dx >> 1; x < W; x += dx) {
+      const i = (y * W + x) * 4
+      if (luma([px[i], px[i + 1], px[i + 2]]) < 90) dark++
+      n++
+    }
+  return dark * 2 > n
+}
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
+const luma = (c: Rgb) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
 
 export const parseHex = (hex: string): Rgb => {
   const v = parseInt(hex.slice(1), 16)
@@ -49,8 +77,8 @@ export function coverColor(px: Uint8Array, W: number, H: number, rects: PixelRec
     // 最深、最浅的颜色，忽略 1% 的零星杂点
     const lo = quantile(hist[c], n * 0.01)
     const hi = 255 - quantile(hist[c].slice().reverse(), n * 0.01)
-    const min = (1 - alpha) * hi - GHOST
-    const max = 255 * alpha + (1 - alpha) * lo + GHOST
+    const min = (1 - alpha) * hi
+    const max = 255 * alpha + (1 - alpha) * lo
     out[c] = Math.round(clamp(clamp(bg[c], min, max), 0, 255))
   }
   return out
@@ -68,13 +96,72 @@ function quantile(hist: Uint32Array, target: number) {
 /** 原文是 under 时该画什么，看到的才是 want */
 export const compensate = (want: number, under: number, alpha: number) => clamp(Math.round((want - (1 - alpha) * under) / alpha), 0, 255)
 
-/** 文字该画的颜色：底色从 bg 变成 shown 时跟着移同样多，再抵消透出来的底色 */
-export function inkColor(fg: Rgb, bg: Rgb, shown: Rgb, alpha: number): Rgb {
-  return [0, 1, 2].map((c) => compensate(clamp(fg[c] + shown[c] - bg[c], 0, 255), bg[c], alpha)) as Rgb
+/** 文字至少要和底色差这么多（亮度，0..255） */
+const CONTRAST = 110
+
+/** 和底色太接近的文字（原文是浅灰小字，或者取色取到了笔画边缘）往远离底色的方向推开 */
+export function readable(fg: Rgb, bg: Rgb): Rgb {
+  const gap = luma(fg) - luma(bg)
+  const dir = Math.abs(gap) < 12 ? (luma(bg) > 110 ? -1 : 1) : Math.sign(gap)
+  const push = Math.max(0, CONTRAST - Math.abs(gap)) * dir
+  return fg.map((v) => Math.round(clamp(v + push, 0, 255))) as Rgb
 }
 
-/** 一块底色的像素：逐点抵消下面的原文。round：四角的圆角半径（左上、右上、右下、左下），圆角外留透明 */
-export function fillPixels(px: Uint8Array, W: number, H: number, r: PixelRect, shown: Rgb, alpha: number, round: [number, number, number, number]): Uint8ClampedArray<ArrayBuffer> {
+export interface Ink {
+  color: Rgb
+  /** 文字怎么叠在底色上（CSS mix-blend-mode） */
+  blend: 'difference' | 'plus-lighter' | 'normal'
+}
+
+/**
+ * 文字怎么画。底色那层已经逐点抵消了原文，文字只要在它上面整体加深（或提亮）同样多，笔画里就不会透出原文的深浅条纹：
+ *   该画的文字 = 该画的底色 ∓ (底色 - 文字) / alpha
+ * shown、ink：底色、文字想看到的颜色，都要是盖得住原文的（coverColor）；bg：下面页面的底色。
+ * 有的通道要加深、有的要提亮（红字蓝底）时没有这样的叠法，按底色算一个颜色直接画
+ */
+export function inkPaint(ink: Rgb, shown: Rgb, bg: Rgb, alpha: number): Ink {
+  const d = ink.map((v, c) => (v - shown[c]) / alpha)
+  const k = d.map((v) => Math.round(clamp(Math.abs(v), 0, 255))) as Rgb
+  if (d.every((v) => v <= 4)) return { color: d.map((v, c) => (v > 0 ? 0 : k[c])) as Rgb, blend: 'difference' }
+  if (d.every((v) => v >= -4)) return { color: d.map((v, c) => (v < 0 ? 0 : k[c])) as Rgb, blend: 'plus-lighter' }
+  return { color: ink.map((v, c) => compensate(v, bg[c], alpha)) as Rgb, blend: 'normal' }
+}
+
+/** 四角的颜色：左上、右上、左下、右下 */
+export type Corners = [Rgb, Rgb, Rgb, Rgb]
+
+/**
+ * 底色不是纯色时（渐变、照片）四角各取一个颜色，中间平滑过渡，盖上去不会是突兀的一整块。
+ * 取的是紧挨着这块外面的一圈；纯色，或者四周差别太大（旁边是别的东西）时返回 null，用统一的底色
+ */
+export function cornerColors(px: Uint8Array, W: number, H: number, r: PixelRect, bg: Rgb): Corners | null {
+  const near = Math.max(2, Math.round(r.h * 0.12))
+  const pick = (left: boolean, top: boolean): Rgb => {
+    const cs: number[][] = [[], [], []]
+    const add = (x: number, y: number) => {
+      const i = (clamp(Math.round(y), 0, H - 1) * W + clamp(Math.round(x), 0, W - 1)) * 4
+      for (let c = 0; c < 3; c++) cs[c].push(px[i + c])
+    }
+    const y = top ? r.y - near : r.y + r.h - 1 + near
+    const x = left ? r.x - near : r.x + r.w - 1 + near
+    const span = Math.min(r.w / 2, r.h * 2)
+    for (let t = 0; t < 1; t += 1 / 16) {
+      add(left ? r.x + t * span : r.x + r.w - t * span, y)
+      if (t < 0.5) add(x, top ? r.y + t * r.h : r.y + r.h - t * r.h)
+    }
+    return cs.map((v) => v.sort((a, b) => a - b)[v.length >> 1]) as Rgb
+  }
+  const out: Corners = [pick(true, true), pick(false, true), pick(true, false), pick(false, false)]
+  const off = Math.max(...out.flatMap((c) => c.map((v, i) => Math.abs(v - bg[i]))))
+  return off > 10 && off < 90 ? out : null
+}
+
+/**
+ * 一块底色的像素：逐点抵消下面的原文。shown：想看到的颜色，或者四角的颜色（中间过渡）；
+ * round：四角的圆角半径（左上、右上、右下、左下），圆角外留透明
+ */
+export function fillPixels(px: Uint8Array, W: number, H: number, r: PixelRect, shown: Rgb | Corners, alpha: number, round: [number, number, number, number]): Uint8ClampedArray<ArrayBuffer> {
+  if (shown.length === 4) return soften(px, W, H, r, shown, alpha, Math.max(3, Math.round(Math.max(...round) / 2.5)))
   const out = new Uint8ClampedArray(r.w * r.h * 4)
   const lut = shown.map((want) => Uint8Array.from({ length: 256 }, (_, under) => compensate(want, under, alpha)))
   for (let y = 0; y < r.h; y++) {
@@ -99,6 +186,26 @@ export function fillPixels(px: Uint8Array, W: number, H: number, r: PixelRect, s
   return out
 }
 
+/** 四角过渡的底色。边上 soft 个像素逐渐变透明，和周围接得上 */
+function soften(px: Uint8Array, W: number, H: number, r: PixelRect, corners: Corners, alpha: number, soft: number): Uint8ClampedArray<ArrayBuffer> {
+  const out = new Uint8ClampedArray(r.w * r.h * 4)
+  for (let y = 0; y < r.h; y++) {
+    const v = r.h > 1 ? y / (r.h - 1) : 0
+    const sy = clamp(r.y + y, 0, H - 1)
+    for (let x = 0; x < r.w; x++) {
+      const u = r.w > 1 ? x / (r.w - 1) : 0
+      const i = (sy * W + clamp(r.x + x, 0, W - 1)) * 4
+      const o = (y * r.w + x) * 4
+      for (let c = 0; c < 3; c++) {
+        const want = (corners[0][c] * (1 - u) + corners[1][c] * u) * (1 - v) + (corners[2][c] * (1 - u) + corners[3][c] * u) * v
+        out[o + c] = compensate(want, px[i + c], alpha)
+      }
+      out[o + 3] = Math.min(1, (Math.min(x, y, r.w - 1 - x, r.h - 1 - y) + 1) / soft) * 255
+    }
+  }
+  return out
+}
+
 export interface Fill extends PixelRect {
   round: [number, number, number, number]
 }
@@ -109,7 +216,7 @@ export interface Fill extends PixelRect {
  */
 export function joinRows(rows: PixelRect[], radius: number, flat: (r: PixelRect) => boolean): Fill[] {
   const out: Fill[] = []
-  const left = [...rows].sort((a, b) => a.y - b.y)
+  const left = mergeOverlaps(rows).sort((a, b) => a.y - b.y)
   while (left.length) {
     const group = [left.shift()!]
     for (let i = 0; i < left.length; ) {
@@ -146,6 +253,28 @@ export function joinRows(rows: PixelRect[], radius: number, flat: (r: PixelRect)
       const gap = next ? next.y - r.y - r.h : 0
       if (next && gap > 0) out.push({ x: x0, y: r.y + r.h, w: x1 - x0, h: gap, round: [0, 0, 0, 0] })
     })
+  }
+  return out
+}
+
+/** 同一行上交叠的（原文的位置、译文的位置）合成一个，不然边上会有高低错落的台阶 */
+function mergeOverlaps(rows: PixelRect[]): PixelRect[] {
+  const out: PixelRect[] = []
+  for (const r of rows) {
+    let m = r
+    for (let i = 0; i < out.length; ) {
+      const b = out[i]
+      const dx = Math.min(m.x + m.w, b.x + b.w) - Math.max(m.x, b.x)
+      const dy = Math.min(m.y + m.h, b.y + b.h) - Math.max(m.y, b.y)
+      if (dx > 0 && dy >= Math.min(m.h, b.h) * 0.6) {
+        const x = Math.min(m.x, b.x)
+        const y = Math.min(m.y, b.y)
+        m = { x, y, w: Math.max(m.x + m.w, b.x + b.w) - x, h: Math.max(m.y + m.h, b.y + b.h) - y }
+        out.splice(i, 1)
+        i = 0
+      } else i++
+    }
+    out.push(m)
   }
   return out
 }

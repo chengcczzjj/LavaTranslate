@@ -21,7 +21,7 @@ import com.lavatranslate.app.web.Bridge
 import com.lavatranslate.app.web.createWebView
 import org.json.JSONObject
 
-/** 应用界面（开始翻译、设置）：网页（settings.html）+ 各种系统权限的跳转 */
+/** 应用界面（打开悬浮球、设置）：网页（settings.html）+ 各种系统权限的跳转 */
 class SettingsActivity : Activity() {
     private val app get() = LavaApp.instance
     private lateinit var web: WebView
@@ -115,7 +115,7 @@ class SettingsActivity : Activity() {
     private fun status(): JSONObject = JSONObject()
         .put("overlay", Settings.canDrawOverlays(this))
         .put("notifications", Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
-        .put("running", FloatService.instance?.translating == true)
+        .put("running", FloatService.instance?.running == true)
         .put("paused", FloatService.instance?.paused == true)
         .put("battery", getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName))
         .put("brand", Build.MANUFACTURER)
@@ -161,7 +161,7 @@ class SettingsActivity : Activity() {
                 if (url.startsWith("https://")) open(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 reply.ok()
             }
-            /** 开始翻译：第一次先请求通知权限，然后弹出系统录屏授权 */
+            /** 打开悬浮球：第一次先请求通知权限，然后弹出系统录屏授权 */
             "start" -> {
                 if (!Settings.canDrawOverlays(this)) return reply.err("overlay")
                 reply.ok()
@@ -280,7 +280,7 @@ class SettingsActivity : Activity() {
     @Deprecated("onRequestPermissionsResult")
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         refresh()
-        // 不管允不允许通知，都接着开始翻译
+        // 不管允不允许通知，都接着打开悬浮球
         if (requestCode == REQ_START) begin()
     }
 }

@@ -11,7 +11,6 @@ import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
-import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -31,8 +30,8 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
- * 悬浮球：贴边、可拖动；单击暂停 / 继续，长按打开菜单。外观随 [mode] 变，一眼看出在做什么。
- * 画法与应用图标一致：深色玻璃球里一滴从朱红到琥珀的发光熔岩，里面两行文字。
+ * 悬浮球：贴边、可拖动；单击翻译，长按打开菜单（见 [LiveHost]）。外观随 [mode] 变，一眼看出在做什么。
+ * 白色瓷面，里面一滴熔岩和两行文字（形状同应用图标：scripts/icons/lava.py；网页里的同款见 OrbGlyph.tsx）。
  *
  * 它还负责发现「手指碰了屏幕」：窗口带 FLAG_WATCH_OUTSIDE_TOUCH，别处按下时系统通知一声（[onOutside]），
  * 那一下照常交给下面的应用。
@@ -41,21 +40,22 @@ import kotlin.math.roundToInt
 class BubbleView(
     ctx: Context,
     private val wm: WindowManager,
+    sizeDp: Int,
     private val onTap: () -> Unit,
     private val onLongPress: () -> Unit,
     private val onOutside: () -> Unit,
     private val onMoved: (side: String, yFraction: Double) -> Unit
 ) : View(ctx) {
     enum class Mode {
-        /** 开着，等画面停下 */
+        /** 开着，没在翻译 */
         READY,
         /** 正在识别、翻译：外圈转动，按进度填满 */
         WORKING,
-        /** 译文已显示：绿色对勾 */
+        /** 译文已显示：整颗变成熔岩色 */
         DONE,
-        /** 用户暂停了：灰色 + 暂停符号 */
+        /** 自动翻译暂停了：两道竖线 */
         PAUSED,
-        /** 没有录屏授权：灰色 + 黄点 */
+        /** 没有录屏授权：灰色的一滴 */
         OFF,
         /** 出错了：红色叹号 */
         ERROR
@@ -66,19 +66,37 @@ class BubbleView(
             if (field == v) return
             field = v
             progress = 0f
-            val filter = if (v == Mode.PAUSED || v == Mode.OFF) grey else null
-            for (p in arrayOf(lava, glow, shade)) p.colorFilter = filter
-            contentDescription = when (v) {
-                Mode.READY -> "LavaTranslate，自动翻译已开启，点按暂停，长按打开菜单"
-                Mode.WORKING -> "LavaTranslate，正在翻译"
-                Mode.DONE -> "LavaTranslate，已翻译，点按暂停，长按打开菜单"
-                Mode.PAUSED -> "LavaTranslate，已暂停，点按继续"
-                Mode.OFF -> "LavaTranslate，点按开启翻译"
-                Mode.ERROR -> "LavaTranslate，翻译出错"
-            }
+            drop.colorFilter = if (v == Mode.OFF) grey else null
+            describe()
             if (attached && visibility == VISIBLE) wake()
             invalidate()
         }
+
+    /** 自动翻译开着：外面多一道细圈 */
+    var auto = false
+        set(v) {
+            field = v
+            describe()
+            invalidate()
+        }
+
+    /** 眼前是聊天，可以直接回复：右上角一个绿点 */
+    var chat = false
+        set(v) {
+            field = v
+            invalidate()
+        }
+
+    private fun describe() {
+        contentDescription = "LavaTranslate，" + when (mode) {
+            Mode.READY -> if (auto) "自动翻译已开启，点按暂停，长按打开菜单" else "点按翻译这一屏，长按打开菜单"
+            Mode.WORKING -> "正在翻译"
+            Mode.DONE -> if (auto) "已翻译，点按暂停，长按打开菜单" else "已翻译，点按收起译文，长按打开菜单"
+            Mode.PAUSED -> "自动翻译已暂停，点按继续"
+            Mode.OFF -> "点按重新开启翻译"
+            Mode.ERROR -> "翻译出错，点按重试"
+        }
+    }
 
     /** 翻译进度 0..1（[Mode.WORKING]），0 表示还在识别 */
     var progress = 0f
@@ -88,8 +106,8 @@ class BubbleView(
         }
 
     private val density = resources.displayMetrics.density
-    val orb = (ORB_DP * density).roundToInt()
-    private val pad = (PAD_DP * density).roundToInt() // 留给阴影
+    private var orb = (sizeDp * density).roundToInt()
+    private val pad = (PAD_DP * density).roundToInt() // 留给阴影、外圈
     private val margin = (MARGIN_DP * density).roundToInt()
 
     val params = WindowManager.LayoutParams(
@@ -110,144 +128,104 @@ class BubbleView(
         layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
     }
 
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = density
-        color = Color.argb(46, 255, 255, 255)
+    // 以下都按直径 40 的球画，onDraw 里整体缩放到实际大小
+    private val face = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val edge = stroke(0.8f).apply { color = Color.argb(20, 0, 0, 0) }
+    private val lava = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = LinearGradient(0f, 0f, 40f, 40f, intArrayOf(Color.rgb(255, 138, 60), Color.rgb(255, 90, 43), Color.rgb(240, 52, 47)), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
     }
-    private val lava = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val shine = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(242, 255, 255, 255) }
+    private val halo = stroke(2f).apply { shader = LinearGradient(0f, -3f, 0f, 43f, TOP, BOTTOM, Shader.TileMode.CLAMP) }
+    private val track = stroke(3f).apply { color = Color.argb(70, 255, 120, 60) }
+    private val arc = stroke(3f).apply { color = Color.rgb(255, 106, 46) }
+    private val bars = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(138, 138, 144) }
     private val badge = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 2 * density
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-        color = Color.WHITE
+    private val mark = stroke(1.7f).apply { color = Color.WHITE }
+    private val ring = RectF(20 - RING, 20 - RING, 20 + RING, 20 + RING)
+
+    // 图案：坐标同应用图标的 1024 视口，中心 (512, 499)
+    private val shape = Path().apply {
+        moveTo(512f, 146f)
+        lineTo(307.91f, 497.5f)
+        arcTo(276f, 380f, 748f, 852f, 210.14f, -240.28f, false)
+        close()
     }
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 4 * density
-        color = Color.argb(150, 13, 11, 10)
-    }
-    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 4 * density
-        strokeCap = Paint.Cap.ROUND
-        color = Color.rgb(255, 170, 40)
-    }
-    private val ring = RectF()
-    private val check = Path()
+    private val drop = glyph().apply { shader = LinearGradient(0f, 146f, 0f, 852f, TOP, BOTTOM, Shader.TileMode.CLAMP) }
+    private val white = glyph().apply { color = Color.WHITE }
+    private val cut = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 90, 43) }
     private val grey = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
-    private val badgeRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+
+    private fun stroke(w: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 2 * density
-        color = Color.rgb(13, 11, 10)
+        strokeWidth = w
+        strokeCap = Paint.Cap.ROUND
     }
-    private val drop = Path()
-    private val lines = ArrayList<RectF>()
+
+    /** 描一圈同色的边，尖角变圆 */
+    private fun glyph() = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL_AND_STROKE
+        strokeWidth = 40f
+        strokeJoin = Paint.Join.ROUND
+    }
 
     init {
-        val o = pad.toFloat()
-        val c = o + orb / 2f
-        val r = orb / 2f
-        // 深色玻璃球，里面一滴发光的熔岩（与应用图标同一画法：scripts/icons/lava.py）
-        fill.shader = RadialGradient(c, c - r * 0.45f, r * 1.35f, Color.rgb(48, 40, 37), Color.rgb(13, 11, 10), Shader.TileMode.CLAMP)
-        glow.shader = RadialGradient(c, c + r * 0.3f, r * 0.85f, Color.argb(110, 255, 138, 0), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-        // 熔岩滴：图标 1024 视口里底部圆心 (512, 616)、半径 236，尖端在圆心上方 470；整体竖向中心 499
-        val k = orb * 0.6f / 706f
-        val ox = c - 512f * k
-        val oy = c - 499f * k
-        val cx = ox + 512f * k
-        val cy = oy + 616f * k
-        val dr = 236f * k
-        val tip = 470f * k
-        val beta = Math.toDegrees(Math.acos((dr / tip).toDouble())).toFloat()
-        val start = 180f + (90f - beta) // 左侧切点（屏幕坐标，顺时针为正）
-        drop.apply {
-            moveTo(cx, cy - tip)
-            val a = Math.toRadians(start.toDouble())
-            lineTo(cx + dr * Math.cos(a).toFloat(), cy + dr * Math.sin(a).toFloat())
-            arcTo(cx - dr, cy - dr, cx + dr, cy + dr, start, -(360f - 2 * (90f - beta)) , false)
-            close()
-        }
-        val top = cy - tip
-        val bottom = cy + dr
-        lava.shader = LinearGradient(0f, top, 0f, bottom, intArrayOf(Color.rgb(255, 45, 45), Color.rgb(255, 90, 31), Color.rgb(255, 182, 39)), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        shade.shader = RadialGradient(cx - dr + 2 * dr * 0.7f, top + (bottom - top) * 0.85f, (bottom - top) * 0.6f, intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(90, 122, 20, 0)), floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP)
-        shine.shader = RadialGradient(cx - dr + 2 * dr * 0.36f, top + (bottom - top) * 0.42f, 2 * dr * 0.32f, Color.argb(140, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-        for ((x, y, w) in listOf(Triple(392f, 600f, 240f), Triple(392f, 684f, 160f))) lines.add(RectF(ox + x * k, oy + y * k, ox + (x + w) * k, oy + (y + 50f) * k))
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) = outline.setOval(pad, pad, pad + orb, pad + orb)
         }
-        elevation = 7 * density
+        elevation = 5 * density
         alpha = 0f
+        describe()
     }
 
     override fun onDraw(canvas: Canvas) {
-        val c = pad + orb / 2f
-        val r = orb / 2f
-        canvas.drawCircle(c, c, r, fill)
-        canvas.drawCircle(c, c, r, glow)
-        canvas.drawCircle(c, c, r - density / 2, rim)
-        canvas.drawPath(drop, lava)
-        canvas.drawPath(drop, shade)
-        canvas.drawPath(drop, shine)
-        if (mode == Mode.PAUSED) {
-            // 两道竖线代替两行文字
-            val bw = orb * 0.075f
-            val bh = orb * 0.2f
-            val cy = lines[0].top + (lines[1].bottom - lines[0].top) / 2
-            for (dx in floatArrayOf(-orb * 0.08f, orb * 0.08f)) canvas.drawRoundRect(c + dx - bw / 2, cy - bh / 2, c + dx + bw / 2, cy + bh / 2, bw / 2, bw / 2, text)
-        } else for (l in lines) canvas.drawRoundRect(l, l.height() / 2, l.height() / 2, text)
+        canvas.save()
+        canvas.translate(pad.toFloat(), pad.toFloat())
+        canvas.scale(orb / 40f, orb / 40f)
+        if (mode == Mode.WORKING) drawRing(canvas)
+        else if (auto && (mode == Mode.READY || mode == Mode.DONE)) canvas.drawOval(ring, halo)
+        canvas.drawCircle(20f, 20f, 20f, if (mode == Mode.DONE) lava else face)
+        if (mode != Mode.DONE) canvas.drawCircle(20f, 20f, 19.6f, edge)
         when (mode) {
-            Mode.WORKING -> drawRing(canvas, c, r)
-            Mode.DONE -> drawBadge(canvas, Color.rgb(38, 178, 104)) { x, y, s ->
-                check.rewind()
-                check.moveTo(x - s * 0.45f, y + s * 0.02f)
-                check.lineTo(x - s * 0.1f, y + s * 0.36f)
-                check.lineTo(x + s * 0.46f, y - s * 0.32f)
-                canvas.drawPath(check, mark)
-            }
-            Mode.OFF -> drawBadge(canvas, Color.rgb(255, 196, 10)) { _, _, _ -> }
-            Mode.ERROR -> drawBadge(canvas, Color.rgb(230, 50, 50)) { x, y, s ->
-                canvas.drawLine(x, y - s * 0.45f, x, y + s * 0.08f, mark)
-                canvas.drawPoint(x, y + s * 0.46f, mark)
-            }
-            else -> {}
+            Mode.PAUSED -> for (x in floatArrayOf(14.2f, 21.8f)) canvas.drawRoundRect(x, 13f, x + 4f, 27f, 2f, 2f, bars)
+            Mode.DONE -> drawDrop(canvas, 0.5f, white, cut)
+            else -> drawDrop(canvas, 0.54f, drop, face)
         }
+        if (mode == Mode.ERROR) {
+            drawBadge(canvas, 5.6f, Color.rgb(226, 44, 44))
+            canvas.drawLine(34.6f, 2.9f, 34.6f, 5.9f, mark)
+            canvas.drawPoint(34.6f, 8.5f, mark)
+        } else if (chat && mode == Mode.DONE) drawBadge(canvas, 4.6f, Color.rgb(38, 190, 108))
+        canvas.restore()
+    }
+
+    private fun drawDrop(canvas: Canvas, size: Float, body: Paint, lines: Paint) {
+        canvas.save()
+        canvas.translate(20f, 20.3f)
+        canvas.scale(40 * size / 746, 40 * size / 746)
+        canvas.translate(-512f, -499f)
+        canvas.drawPath(shape, body)
+        canvas.drawRoundRect(400f, 560f, 624f, 616f, 28f, 28f, lines)
+        canvas.drawRoundRect(400f, 664f, 540f, 720f, 28f, 28f, lines)
+        canvas.restore()
     }
 
     /** 外圈：识别时一小段一直转；翻译时从顶上开始按进度填，同时有一点光在走，看得出没卡住 */
-    private fun drawRing(canvas: Canvas, c: Float, r: Float) {
-        val rr = r + 3 * density
-        ring.set(c - rr, c - rr, c + rr, c + rr)
+    private fun drawRing(canvas: Canvas) {
         canvas.drawOval(ring, track)
         val turn = SystemClock.uptimeMillis() % TURN_MS * 360f / TURN_MS
-        if (progress <= 0f) {
-            arc.alpha = 255
-            canvas.drawArc(ring, turn - 90f, 90f, false, arc)
-        } else {
-            arc.alpha = 255
+        arc.alpha = 255
+        if (progress <= 0f) canvas.drawArc(ring, turn - 90f, 90f, false, arc)
+        else {
             canvas.drawArc(ring, -90f, 360f * progress.coerceAtMost(1f), false, arc)
-            arc.alpha = 120
+            arc.alpha = 110
             canvas.drawArc(ring, turn - 90f, 40f, false, arc)
         }
         if (visibility == VISIBLE) postInvalidateDelayed(FRAME_MS)
     }
 
-    private inline fun drawBadge(canvas: Canvas, color: Int, symbol: (x: Float, y: Float, r: Float) -> Unit) {
-        val br = orb * 0.17f
-        val bx = pad + orb - br * 0.8f
-        val by = pad + br * 0.8f
+    private fun drawBadge(canvas: Canvas, r: Float, color: Int) {
+        canvas.drawCircle(34.6f, 5.4f, r + 1.5f, face)
         badge.color = color
-        canvas.drawCircle(bx, by, br, badge)
-        canvas.drawCircle(bx, by, br, badgeRim)
-        symbol(bx, by, br)
+        canvas.drawCircle(34.6f, 5.4f, r, badge)
     }
 
     // ------------------------------------------------------------ 位置
@@ -262,6 +240,19 @@ class BubbleView(
         params.x = edgeX(side, size.x)
         params.y = clampY((yFraction * size.y).roundToInt() - pad, size.y)
         if (attached) wm.updateViewLayout(this, params)
+    }
+
+    /** 换大小；返回是不是真的变了 */
+    fun resize(sizeDp: Int): Boolean {
+        val size = (sizeDp * density).roundToInt()
+        if (size == orb) return false
+        orb = size
+        params.width = orb + pad * 2
+        params.height = orb + pad * 2
+        invalidateOutline()
+        invalidate()
+        place(side, yFraction)
+        return true
     }
 
     private fun edgeX(side: String, screenW: Int) = if (side == "left") margin - pad else screenW - margin - orb - pad
@@ -413,9 +404,15 @@ class BubbleView(
     }
 
     companion object {
-        private const val ORB_DP = 52
-        private const val PAD_DP = 14
+        private const val PAD_DP = 12
         private const val MARGIN_DP = 6
+
+        /** 外圈的半径（球的半径是 20） */
+        private const val RING = 22.6f
+
+        /** 熔岩：从朱红到琥珀 */
+        private val TOP = Color.rgb(255, 74, 51)
+        private val BOTTOM = Color.rgb(255, 168, 46)
 
         /** 外圈转一圈的时间、每隔多久画一帧（不用跟满刷新率，省电） */
         private const val TURN_MS = 1100L

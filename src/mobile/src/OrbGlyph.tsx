@@ -1,27 +1,16 @@
-/** 一滴发光的熔岩，里面两行文字（与应用图标同一画法：scripts/icons/lava.py，1024 视口） */
+/** 一滴熔岩，里面两行文字：悬浮球上的图案（与原生 BubbleView 同一画法，形状同应用图标，1024 视口） */
 export function OrbGlyph() {
   return (
-    <svg className="m-orb-glyph" viewBox="236 106 552 786">
+    <svg viewBox="236 106 552 786">
       <defs>
         <linearGradient id="og-lava" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#FF2D2D" />
-          <stop offset="0.55" stopColor="#FF5A1F" />
-          <stop offset="1" stopColor="#FFB627" />
+          <stop offset="0" stopColor="#FF4A33" />
+          <stop offset="1" stopColor="#FFA82E" />
         </linearGradient>
-        <radialGradient id="og-hl" cx="0.36" cy="0.42" r="0.32">
-          <stop offset="0" stopColor="#fff" stopOpacity="0.55" />
-          <stop offset="1" stopColor="#fff" stopOpacity="0" />
-        </radialGradient>
-        <radialGradient id="og-sd" cx="0.7" cy="0.85" r="0.6">
-          <stop offset="0.4" stopColor="#7A1400" stopOpacity="0" />
-          <stop offset="1" stopColor="#7A1400" stopOpacity="0.35" />
-        </radialGradient>
       </defs>
-      <path d={DROP} fill="url(#og-lava)" />
-      <path d={DROP} fill="url(#og-sd)" />
-      <path d={DROP} fill="url(#og-hl)" />
-      <rect x="392" y="600" width="240" height="50" rx="25" fill="#fff" fillOpacity="0.95" />
-      <rect x="392" y="684" width="160" height="50" rx="25" fill="#fff" fillOpacity="0.95" />
+      <path d={DROP} fill="url(#og-lava)" stroke="url(#og-lava)" strokeWidth="40" strokeLinejoin="round" />
+      <rect x="400" y="560" width="224" height="56" rx="28" fill="#fff" />
+      <rect x="400" y="664" width="140" height="56" rx="28" fill="#fff" />
     </svg>
   )
 }

@@ -99,8 +99,8 @@ class SettingsStore(ctx: Context) {
     fun offChange(l: () -> Unit) = listeners.remove(l)
 
     companion object {
-        /** 老版本（无障碍模式）留下的设置，读取时丢掉 */
-        private val REMOVED = setOf("captureMode", "bubbleEnabled", "shortcutNotice", "panelOpen", "panelY", "capsuleSide", "capsuleY", "capsuleTips")
+        /** 老版本留下的设置，读取时丢掉 */
+        private val REMOVED = setOf("captureMode", "bubbleEnabled", "shortcutNotice", "panelOpen", "panelY", "capsuleSide", "capsuleY", "capsuleTips", "liveTips")
 
         val DEFAULTS: JSONObject = JSONObject()
             .put("targetLang", "zh-Hans")
@@ -113,8 +113,13 @@ class SettingsStore(ctx: Context) {
             .put("bubbleSide", "right")
             .put("bubbleY", 0.38)
             .put("firstRunDone", false)
-            // 前几次翻译完成时在悬浮球旁边说明怎么用，已经说过几次；请求过一次通知权限
-            .put("liveTips", 0)
+            .put("bubbleSize", "small")
+            // 滑动停下来就自动翻译；关着时点一下悬浮球翻译一屏
+            .put("autoTranslate", false)
+            // 操作引导：第一次用到某个功能时在悬浮球旁边说明一次；说明过的（逗号分隔，见 LiveHost.guide）
+            .put("guide", true)
+            .put("guideSeen", "")
+            // 请求过一次通知权限
             .put("askedNotifications", false)
             // 应用内更新：自动检查（Wi-Fi 下自动下载）、上次检查时间
             .put("autoUpdate", true)

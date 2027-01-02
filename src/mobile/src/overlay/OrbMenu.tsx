@@ -1,15 +1,9 @@
 import { motion } from 'motion/react'
-import { useMemo } from 'react'
+import { ChevronRight, Copy, Languages, MessageSquareReply, Power, Repeat, ScanText, Settings2 } from 'lucide-react'
 
-// 长按悬浮球的菜单：围着悬浮球展开的一列胶囊。悬浮球本身是原生的（BubbleView），一直在最上面，点它收起菜单
+// 长按悬浮球的菜单：挨着悬浮球的一张卡片。悬浮球本身是原生的（BubbleView），一直在最上面，点它或点空白处收起
 
-export interface MenuItem {
-  id: string
-  label: string
-  icon: React.ReactNode
-  /** 退出这类操作：图标用红色 */
-  danger?: boolean
-}
+export type MenuAction = 'refresh' | 'auto' | 'lang' | 'reply' | 'copy' | 'settings' | 'quit'
 
 interface Props {
   /** 悬浮球（CSS 像素） */
@@ -18,50 +12,65 @@ interface Props {
   vh: number
   safeTop: number
   safeBottom: number
-  items: MenuItem[]
-  onPick: (id: string) => void
+  /** 译成哪种语言 */
+  target: string
+  auto: boolean
+  /** 屏幕上有译文 */
+  has: boolean
+  active: boolean
+  onPick: (id: MenuAction) => void
 }
 
-/** 菜单弧线半径、相邻两项的间距、胶囊高度 */
-const ARC = 132
-const STEP = 54
-const PILL = 44
+const WIDTH = 232
+const ROW = 48
+const FOOT = 46
+const GAP = 12
 
-export function OrbMenu({ orb, vw, vh, safeTop, safeBottom, items, onPick }: Props) {
-  // 沿弧线排在球的内侧，图标在弧上、文字朝屏幕内；靠近顶部 / 底部时整列平移，不出屏幕
-  const cx = orb.x + orb.size / 2
+export function OrbMenu({ orb, vw, vh, safeTop, safeBottom, target, auto, has, active, onPick }: Props) {
+  const right = orb.x + orb.size / 2 > vw / 2
   const cy = orb.y + orb.size / 2
-  const side = cx < vw / 2 ? 'left' : 'right'
-  const spots = useMemo(() => {
-    const lo = safeTop + 10 + PILL / 2
-    const hi = vh - safeBottom - 10 - PILL / 2
-    const span = (items.length - 1) * STEP
-    const first = Math.max(lo, Math.min(hi - span, cy - span / 2))
-    return items.map((_, i) => {
-      const y = first + i * STEP
-      const dy = Math.max(-0.96, Math.min(0.96, (y - cy) / ARC))
-      const dx = ARC * Math.cos(Math.asin(dy))
-      return { x: side === 'right' ? cx - dx : cx + dx, y }
-    })
-  }, [items, cx, cy, vh, safeTop, safeBottom, side])
-
-  return items.map((it, i) => {
-    const at = spots[i]
-    const from = { x: cx - at.x, y: cy - at.y }
-    return (
-      <motion.button
-        key={it.id}
-        className={`m-fan ${side}${it.danger ? ' danger' : ''}`}
-        style={side === 'right' ? { right: vw - at.x - PILL / 2, top: at.y - PILL / 2, height: PILL } : { left: at.x - PILL / 2, top: at.y - PILL / 2, height: PILL }}
-        initial={{ ...from, scale: 0.3, opacity: 0 }}
-        animate={{ x: 0, y: 0, scale: 1, opacity: 1 }}
-        exit={{ ...from, scale: 0.3, opacity: 0, transition: { duration: 0.14 } }}
-        transition={{ type: 'spring', stiffness: 560, damping: 32, delay: i * 0.022 }}
-        onClick={() => onPick(it.id)}
-      >
-        <span className="m-fan-icon">{it.icon}</span>
-        <span className="m-fan-label">{it.label}</span>
-      </motion.button>
-    )
-  })
+  const height = (has ? 5 : 4) * ROW + FOOT + 13
+  const top = Math.max(safeTop + 10, Math.min(vh - safeBottom - 10 - height, cy - height / 2))
+  const row = (id: MenuAction, icon: React.ReactNode, label: string, end?: React.ReactNode) => (
+    <button className="m-item" style={{ height: ROW }} onClick={() => onPick(id)}>
+      {icon}
+      <span>{label}</span>
+      {end}
+    </button>
+  )
+  return (
+    <motion.div
+      className="m-menu"
+      style={{ top, width: WIDTH, transformOrigin: `${right ? '100%' : '0%'} ${cy - top}px`, ...(right ? { right: vw - orb.x + GAP } : { left: orb.x + orb.size + GAP }) }}
+      initial={{ opacity: 0, scale: 0.86 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.94, transition: { duration: 0.12 } }}
+      transition={{ type: 'spring', stiffness: 520, damping: 36 }}
+    >
+      {row('refresh', <ScanText size={19} />, active && has ? '重新翻译' : '翻译这一屏')}
+      <button className="m-item" style={{ height: ROW }} role="switch" aria-checked={auto} onClick={() => onPick('auto')}>
+        <Repeat size={18} />
+        <span>自动翻译</span>
+        <i className={`m-switch${auto ? ' on' : ''}`} />
+      </button>
+      {row(
+        'lang',
+        <Languages size={19} />,
+        '译成',
+        <em>
+          {target} <ChevronRight size={15} />
+        </em>
+      )}
+      {row('reply', <MessageSquareReply size={19} />, has ? '回复对方' : '输入翻译')}
+      {has && row('copy', <Copy size={18} />, '复制全部译文')}
+      <div className="m-foot" style={{ height: FOOT }}>
+        <button onClick={() => onPick('settings')}>
+          <Settings2 size={16} /> 设置
+        </button>
+        <button onClick={() => onPick('quit')}>
+          <Power size={15} /> 关闭
+        </button>
+      </div>
+    </motion.div>
+  )
 }

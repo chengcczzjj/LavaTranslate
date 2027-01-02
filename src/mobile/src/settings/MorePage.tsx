@@ -1,5 +1,5 @@
 import { motion } from 'motion/react'
-import { AlertCircle, BatteryLow, Check, ExternalLink, Languages, MessageSquareReply, RefreshCw, ShieldCheck, Sparkles, Timer, Type } from 'lucide-react'
+import { AlertCircle, BatteryLow, Check, CircleDot, ExternalLink, Languages, Lightbulb, MessageSquareReply, RefreshCw, ShieldCheck, Sparkles, Timer, Type } from 'lucide-react'
 import { useState } from 'react'
 import { call } from '../bridge'
 import type { MobileSettings as S } from '../engine'
@@ -10,6 +10,7 @@ export function MorePage({ s, st, u, update, onBack }: { s: S; st: Status; u: Up
   return (
     <>
       <PageHead title="更多设置" onBack={onBack} />
+      <OrbCard s={s} update={update} />
       <PrefsCard s={s} update={update} />
       <TilesCard />
       <PowerCard s={s} update={update} />
@@ -25,6 +26,41 @@ export function MorePage({ s, st, u, update, onBack }: { s: S; st: Status; u: Up
   )
 }
 
+const SIZES = [
+  { id: 'small', label: '小' },
+  { id: 'medium', label: '中' },
+  { id: 'large', label: '大' }
+] as const
+
+function OrbCard({ s, update }: { s: S; update: Update }) {
+  return (
+    <section className="s-card">
+      <h2>悬浮球</h2>
+      <div className="s-stack">
+        <div>
+          <div className="s-field-head">
+            <CircleDot size={15} /> 大小
+          </div>
+          <div className="s-langs">
+            {SIZES.map((o) => (
+              <button key={o.id} className={`s-lang${s.bubbleSize === o.id ? ' on' : ''}`} onClick={() => void update({ bubbleSize: o.id })}>
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <Toggle
+          icon={<Lightbulb size={16} />}
+          title="操作引导"
+          desc="第一次用到某个功能时，在悬浮球旁边说明一次。关掉再打开会重新说明"
+          on={s.guide}
+          onClick={() => void update(s.guide ? { guide: false } : { guide: true, guideSeen: '' })}
+        />
+      </div>
+    </section>
+  )
+}
+
 function PrefsCard({ s, update }: { s: S; update: Update }) {
   const [hint, setHint] = useState(s.styleHint)
   return (
@@ -34,7 +70,7 @@ function PrefsCard({ s, update }: { s: S; update: Update }) {
         <Toggle
           icon={<MessageSquareReply size={16} />}
           title="聊天时提示回复"
-          desc="翻译的是聊天、评论时，悬浮球旁边出现「回复」：用中文写，自动译成对方的语言"
+          desc="翻译的是聊天、评论时，悬浮球上出现绿色小圆点：长按它，用自己的语言写，自动译成对方的语言"
           on={s.replyAssist}
           onClick={() => void update({ replyAssist: !s.replyAssist })}
         />

@@ -8,7 +8,7 @@ export interface Status {
   /** 「显示在其他应用上层」权限 */
   overlay: boolean
   notifications: boolean
-  /** 正在自动翻译 */
+  /** 悬浮球开着，可以翻译 */
   running: boolean
   paused: boolean
   /** 不受电池优化限制 */

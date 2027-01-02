@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { Check, ChevronRight, Hand, KeyRound, Languages, Layers, ListPlus, Pause, Play, Settings2, Sparkles, Square } from 'lucide-react'
+import { Check, ChevronRight, CircleDot, Hand, KeyRound, Languages, Layers, ListPlus, Play, Repeat, Settings2, Sparkles, Square } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { LANGUAGES, providerInfo } from '@shared/types'
 import { call, on } from '../bridge'
@@ -7,7 +7,7 @@ import { engineProblem, type MobileSettings as S } from '../engine'
 import { OrbGlyph } from '../OrbGlyph'
 import { MorePage, type UpdateInfo } from './MorePage'
 import { ServicePage } from './ServicePage'
-import { Row, Sheet, type Patch, type Status, type Update } from './ui'
+import { Row, Sheet, Switch, type Patch, type Status, type Update } from './ui'
 
 // 应用界面。首页只回答三件事：现在开没开、下一步点哪里、怎么用；其余都在「翻译服务」「更多设置」两个子页里。
 
@@ -61,7 +61,7 @@ export function MobileSettings() {
   return (
     <div className="s-wrap" style={{ paddingTop: insets.top + 14, paddingBottom: Math.max(insets.bottom, insets.ime) + 24 }}>
       <motion.div key={page} className="s-page" initial={moved.current ? { opacity: 0, x: page === 'home' ? -18 : 18 } : false} animate={{ opacity: 1, x: 0, transitionEnd: { transform: 'none' } }} transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}>
-        {page === 'home' && <Home s={s} st={st} upd={upd} go={go} openLangs={() => setSheet(true)} />}
+        {page === 'home' && <Home s={s} st={st} upd={upd} go={go} update={update} openLangs={() => setSheet(true)} />}
         {page === 'service' && <ServicePage s={s} update={update} sheet={sheet} setSheet={setSheet} insets={insets} onBack={() => go('home')} />}
         {page === 'more' && <MorePage s={s} st={st} u={upd} update={update} onBack={() => go('home')} />}
       </motion.div>
@@ -94,11 +94,12 @@ export function MobileSettings() {
 }
 
 // ------------------------------------------------------------------ 首页
-function Home({ s, st, upd, go, openLangs }: { s: S; st: Status; upd: UpdateInfo | null; go: (p: Page) => void; openLangs: () => void }) {
+function Home({ s, st, upd, go, update, openLangs }: { s: S; st: Status; upd: UpdateInfo | null; go: (p: Page) => void; update: Update; openLangs: () => void }) {
   const problem = engineProblem(s)
   const info = providerInfo(s.provider)
   const model = s.providers[info.id]?.model
   const on = st.running || st.paused
+  const auto = s.autoTranslate
   const ready = !problem && st.overlay
   // 第一次用要做的两步；做完就不再出现
   const steps = [
@@ -128,8 +129,8 @@ function Home({ s, st, upd, go, openLangs }: { s: S; st: Status; upd: UpdateInfo
         <div className={`s-orb${st.running ? ' on' : ''}`}>
           <OrbGlyph />
         </div>
-        <h1>{st.running ? '正在自动翻译' : st.paused ? '翻译已暂停' : ready ? '翻译屏幕上的外语' : `还差 ${left.length} 步就能用`}</h1>
-        <p>{st.running ? '打开要看的页面，停下来就会翻译' : st.paused ? '点「继续」，或者点一下悬浮球' : ready ? '系统会问能不能录屏，同意就开始' : '只用设置一次'}</p>
+        <h1>{st.running ? (auto ? '自动翻译已开启' : '悬浮球已开启') : st.paused ? '翻译已暂停' : ready ? '翻译屏幕上的外语' : `还差 ${left.length} 步就能用`}</h1>
+        <p>{st.running ? (auto ? '打开要看的页面，停下来就会翻译' : '打开要看的页面，点一下悬浮球') : st.paused ? '点「继续」，或者点一下悬浮球' : ready ? '系统会问能不能录屏，同意后出现悬浮球' : '只用设置一次'}</p>
 
         {!ready && !on && (
           <ol className="s-steps-list">
@@ -148,11 +149,11 @@ function Home({ s, st, upd, go, openLangs }: { s: S; st: Status; upd: UpdateInfo
         {/* 永远只有一个主按钮：下一步该做什么就是什么 */}
         {st.running ? (
           <button className="s-main stop" onClick={() => void call('stop')}>
-            <Square size={17} fill="currentColor" /> 停止翻译
+            <Square size={17} fill="currentColor" /> 关闭悬浮球
           </button>
         ) : ready || st.paused ? (
           <button className="s-main" onClick={start}>
-            <Play size={18} fill="currentColor" /> {st.paused ? '继续翻译' : '开始翻译'}
+            <Play size={18} fill="currentColor" /> {st.paused ? '继续翻译' : '打开悬浮球'}
           </button>
         ) : (
           <button className="s-main" onClick={left[0].run}>
@@ -161,13 +162,21 @@ function Home({ s, st, upd, go, openLangs }: { s: S; st: Status; upd: UpdateInfo
         )}
         {st.paused && (
           <button className="s-quiet" onClick={() => void call('stop')}>
-            停止并关闭悬浮球
+            关闭悬浮球
           </button>
         )}
       </section>
 
       <section className="s-list">
         <Row icon={<Languages size={18} />} label="译成" value={LANGUAGES.find((l) => l.code === s.targetLang)?.name} onClick={openLangs} />
+        <div className="s-row">
+          <Repeat size={18} />
+          <span className="s-row-label">
+            自动翻译
+            <small>{auto ? '滑动停下来就翻译新内容' : '打开后，滑动停下来就翻译'}</small>
+          </span>
+          <Switch on={auto} onClick={() => void update({ autoTranslate: !auto })} />
+        </div>
         <Row icon={<Sparkles size={18} />} label="翻译服务" value={problem ? '未设置' : `${info.name} · ${model}`} warn={!!problem} onClick={() => go('service')} />
         <Row icon={<Settings2 size={18} />} label="更多设置" value={`v${st.version}`} onClick={() => go('more')} />
       </section>
@@ -175,21 +184,23 @@ function Home({ s, st, upd, go, openLangs }: { s: S; st: Status; upd: UpdateInfo
       <section className="s-how">
         <h2>怎么用</h2>
         <div>
-          <Hand size={17} />
+          <CircleDot size={17} />
           <span>
-            <b>照常滑动</b>，停下来自动翻译新内容
+            <b>点悬浮球</b>
+            {auto ? '暂停，再点一下继续' : '翻译这一屏，再点一下收起'}
           </span>
         </div>
         <div>
-          <Pause size={17} />
+          <Hand size={17} />
           <span>
-            <b>点悬浮球</b>暂停，再点一下继续
+            <b>照常滑动</b>
+            {auto ? '，停下来自动翻译新内容' : '，手指一碰译文就让开'}
           </span>
         </div>
         <div>
           <ListPlus size={17} />
           <span>
-            <b>长按悬浮球</b>回复、复制、换语言、退出
+            <b>长按悬浮球</b>回复、复制、换语言、关闭
           </span>
         </div>
       </section>

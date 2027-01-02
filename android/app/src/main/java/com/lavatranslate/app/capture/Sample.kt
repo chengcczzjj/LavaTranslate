@@ -3,6 +3,7 @@ package com.lavatranslate.app.capture
 import android.graphics.Rect
 import android.media.Image
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 屏幕的稀疏采样：均匀取 [COLS]×[ROWS] 个点的颜色。两份采样一比就知道画面动没动、动了多大一片，
@@ -11,10 +12,12 @@ import kotlin.math.abs
 class Sample private constructor(private val w: Int, private val h: Int, private val rgb: IntArray) {
     /**
      * 变了的点占多少（0..1）。top：状态栏高度，那里的时钟、图标不算；ignore：这些地方不算（自己的悬浮球、译文）。
-     * 几乎整屏都不算时看不出来，返回 0
+     * 几乎整屏都不算时看不出来，返回 0。
+     * veil、tone：这次采样时屏幕上蒙了一层（翻译时整页压暗或提亮），把 other 也按蒙上以后的颜色来比
      */
-    fun changed(other: Sample, top: Int, ignore: List<Rect>): Float {
+    fun changed(other: Sample, top: Int, ignore: List<Rect>, veil: Float = 0f, tone: Int = 0): Float {
         if (other.w != w || other.h != h) return 1f
+        val seenAs = IntArray(256) { (it * (1 - veil) + tone * veil).roundToInt() }
         var seen = 0
         var diff = 0
         for (i in rgb.indices) {
@@ -24,7 +27,7 @@ class Sample private constructor(private val w: Int, private val h: Int, private
             seen++
             val a = rgb[i]
             val b = other.rgb[i]
-            if (abs((a shr 16) - (b shr 16)) > LEVEL || abs((a shr 8 and 0xFF) - (b shr 8 and 0xFF)) > LEVEL || abs((a and 0xFF) - (b and 0xFF)) > LEVEL) diff++
+            if (abs((a shr 16) - seenAs[b shr 16]) > LEVEL || abs((a shr 8 and 0xFF) - seenAs[b shr 8 and 0xFF]) > LEVEL || abs((a and 0xFF) - seenAs[b and 0xFF]) > LEVEL) diff++
         }
         return if (seen < rgb.size / 20) 0f else diff.toFloat() / seen
     }

@@ -1,5 +1,6 @@
 package com.lavatranslate.app
 
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -8,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Base64
 import android.view.WindowManager
@@ -31,19 +33,21 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * 悬浮翻译：悬浮球 + 盖在应用上面的译文。开着的时候自动循环：
+ * 悬浮翻译：悬浮球 + 盖在应用上面的译文。两种用法（设置 autoTranslate）：
  *
- *   手指碰了屏幕 → 译文立刻让开（[moving]，同一下就在滑动、点按应用）→ 盯着画面，停稳了（[settle]）
- *   → 截一帧、识别、翻译（[translate]）→ 译文盖在原文上（触摸穿透）→ 等下一次触摸
+ * 手动（默认）：点一下悬浮球 → 截一帧、识别、翻译（[translate]）→ 译文盖在原文上（触摸穿透）
+ *   → 手指碰了屏幕，或再点一下悬浮球 → 译文收起（[rest]），等下一次点
+ * 自动：手指碰了屏幕 → 译文立刻让开（[moving]，同一下就在滑动、点按应用）→ 盯着画面，停稳了（[settle]）就翻译
+ *   → 等下一次触摸。点悬浮球暂停 / 继续
  *
- * 每次都重新截屏、识别、翻译，不留任何历史译文。
+ * 每次都重新截屏、识别、翻译，不留任何历史译文。长按悬浮球：菜单（网页画）。
  *
  * - 怎么知道手指碰了屏幕：悬浮球窗口带 FLAG_WATCH_OUTSIDE_TOUCH，别处按下时收到一次通知（只有按下那一下，没有坐标）；
  * - 怎么知道停稳了：[ProjectionCapturer.watch] 给出屏幕采样，连续 [QUIET_MS] 没有明显变化就算停；
- * - 译文出来以后页面才变（网页刚加载完、手指还按着又拖了一下）：触摸后的 [FOLLOW_MS] 内继续盯着译文以外的地方，变了就重来。
- *   每次触摸至多重来 [MAX_REDO] 次，有视频、动画的页面不会没完没了地翻译。
+ * - 开始翻译以后页面才变（网页刚加载完、惯性还在滚）：[FOLLOW_MS] 内继续盯着译文以外的地方，变了就重来，
+ *   至多 [MAX_REDO] 次，有视频、动画的页面不会没完没了地翻译。手动时译文已经出来了就只是收起。
  *
- * 单击悬浮球：暂停 / 继续；长按：菜单（网页画）。
+ * 进度只用悬浮球的外圈表示。旁边的气泡只用来说明第一次用到的功能（[guide]）、报错、回应用户刚点的操作。
  */
 class LiveHost(
     private val ctx: Context,
@@ -74,9 +78,11 @@ class LiveHost(
     private enum class State {
         /** 没有录屏授权 */
         OFF,
-        /** 用户暂停了 */
+        /** 自动翻译暂停了 */
         PAUSED,
-        /** 等第一次触摸，或等画面停下 */
+        /** 手动：等用户点悬浮球 */
+        IDLE,
+        /** 自动：等下一次触摸，或等画面停下；手动：点了悬浮球，马上截屏 */
         WAITING,
         /** 正在截屏、识别、翻译，或译文已经显示 */
         SHOWING
@@ -91,7 +97,7 @@ class LiveHost(
     private var gen = 0
 
     private val chip = HintChip(ctx, wm)
-    private val bubble = BubbleView(ctx, wm, onTap = { tap() }, onLongPress = { menu() }, onOutside = { touched() }, onMoved = { side, y -> moved(side, y) })
+    private val bubble = BubbleView(ctx, wm, orbSize(), onTap = { tap() }, onLongPress = { menu() }, onOutside = { touched() }, onMoved = { side, y -> moved(side, y) })
 
     private var overlay: OverlayHost? = null
     private var webReady = false
@@ -104,72 +110,108 @@ class LiveHost(
     private var forced = false
     private val typing get() = keyboard && !forced
 
-    val active get() = state == State.WAITING || state == State.SHOWING
+    /** 滑动停下来就自动翻译（设置） */
+    var auto = app.settings.bool("autoTranslate")
+        private set
+
+    /** 正在翻译、译文显示着，或者（自动时）盯着屏幕 */
+    private val active get() = state == State.WAITING || state == State.SHOWING
+
+    /** 可以翻译：有授权，没暂停 */
+    val running get() = state != State.OFF && state != State.PAUSED
     val paused get() = state == State.PAUSED
     val panelOpen get() = panel
 
     // ------------------------------------------------------------ 开始、暂停
-    /** 拿到录屏授权了。now：马上翻译眼前这一屏；否则等用户打开要翻译的应用、碰一下屏幕 */
+    /** 拿到录屏授权了。now：马上翻译眼前这一屏；否则等用户打开要翻译的应用 */
     fun start(now: Boolean) {
-        // 提前载入翻译界面的网页，第一次翻译不用等
-        overlay()
         showBubble()
         if (now) return refresh()
-        gen++
-        state = State.WAITING
-        bubble.mode = BubbleView.Mode.READY
-        say("翻译已开启\n打开要看的页面，停下来就自动翻译", 8000, HintChip.Tone.OK)
+        rest()
+        // 提前载入翻译界面的网页，第一次翻译不用等
+        overlay()
         owner.stateChanged()
+        if (auto) guideAuto() else guide("start", "打开要看的页面\n点一下悬浮球，翻译这一屏；长按有更多功能")
     }
 
-    /** 录屏授权结束了（锁屏、用户在状态栏停止共享）：悬浮球留着，点一下重新授权 */
+    /** 录屏授权结束了（锁屏、用户在状态栏停止共享）：悬浮球变灰留着，点一下重新授权 */
     fun lost() {
         reset(State.OFF)
         showBubble()
         bubble.mode = BubbleView.Mode.OFF
-        remindLost()
+        guideLost()
         owner.stateChanged()
-        scheduleRelease()
+        scheduleRelease(WARM_MS)
     }
 
-    private fun remindLost() = say("录屏授权已结束\n点悬浮球重新开启", 6000, HintChip.Tone.WARN) { owner.requestConsent() }
-
-    /** 暂停太久，录屏授权已经收回（不用提醒，点悬浮球时会重新请求） */
+    /** 暂停太久，录屏授权已经收回（点悬浮球时会重新请求） */
     fun expired() {
         reset(State.OFF)
         bubble.mode = BubbleView.Mode.OFF
         owner.stateChanged()
     }
 
-    /** 翻译眼前这一屏（悬浮球、通知栏、快捷开关、菜单里的「重新翻译」） */
-    fun refresh() {
+    /** 翻译眼前这一屏（悬浮球、通知栏、快捷开关、菜单里的「重新翻译」）；min：至少等这么久再截屏 */
+    fun refresh(min: Long = START_MS) {
         if (!capturer.active) return owner.requestConsent()
-        val resumed = !active
+        val resumed = !running
         lastTouch = SystemClock.uptimeMillis()
         redo = 0
         restless = false
         forced = true
         showBubble()
-        moving(START_MS)
+        moving(min)
         if (resumed) owner.stateChanged()
     }
 
     fun pause() {
-        if (!active) return
+        if (!auto || !active) return
         reset(State.PAUSED)
         bubble.mode = BubbleView.Mode.PAUSED
-        say("已暂停 · 点悬浮球继续", 2600)
+        guide("pause", "自动翻译已暂停\n再点一下悬浮球继续")
         owner.stateChanged()
-        scheduleRelease()
+        scheduleRelease(WARM_MS)
     }
+
+    /** 收起译文。自动：等下一次触摸；手动：等用户点悬浮球 */
+    private fun rest() {
+        reset(if (auto) State.WAITING else State.IDLE)
+        forced = false
+        bubble.mode = BubbleView.Mode.READY
+        if (!auto) scheduleRelease(IDLE_WARM_MS)
+    }
+
+    /** 出错以后点悬浮球做什么（重试，或去设置），和气泡上写的一样 */
+    private var fix: (() -> Unit)? = null
 
     private fun tap() {
         owner.used()
-        if (panel) {
-            overlay?.bridge?.emit("back")
-            return
+        val f = fix
+        when {
+            panel -> overlay?.bridge?.emit("back")
+            f != null -> f()
+            !active -> refresh(TAP_MS)
+            auto -> pause()
+            else -> rest()
         }
-        if (active) pause() else refresh()
+    }
+
+    /** 设置改了（菜单里，或应用界面里） */
+    fun settingsChanged() {
+        if (bubble.resize(orbSize())) chip.hide()
+        val a = app.settings.bool("autoTranslate")
+        if (a == auto) return
+        auto = a
+        bubble.auto = a
+        // 正在翻译、译文显示着的不动，下一次触摸起按新的来
+        if (state == State.IDLE || state == State.PAUSED || (state == State.WAITING && !forced)) rest()
+        owner.stateChanged()
+    }
+
+    private fun orbSize() = when (app.settings.str("bubbleSize")) {
+        "large" -> 56
+        "medium" -> 48
+        else -> 40
     }
 
     /** 作废这一轮，收起译文 */
@@ -185,6 +227,11 @@ class LiveHost(
         imageJob = null
         FrameStore.current = null
         cover = emptyList()
+        latest = null
+        fading = false
+        veil = 0f
+        fix = null
+        bubble.chat = false
         chip.hide()
         overlay?.let {
             it.bridge.emit("stop")
@@ -209,7 +256,9 @@ class LiveHost(
 
     /** 手指碰了屏幕（这一下照常交给下面的应用） */
     private fun touched() {
-        if (!active || panel) return
+        if (panel) return
+        if (!active) return chip.dismiss()
+        if (!auto) return rest()
         lastTouch = SystemClock.uptimeMillis()
         redo = 0
         restless = false
@@ -220,12 +269,14 @@ class LiveHost(
     /** 译文让开，等画面停稳再翻译；至少等 min 毫秒 */
     private fun moving(min: Long) {
         reset(State.WAITING)
-        bubble.mode = BubbleView.Mode.READY
+        main.removeCallbacks(releaseTask)
+        bubble.mode = if (forced) BubbleView.Mode.WORKING else BubbleView.Mode.READY
         if (panel || typing) return
         val now = SystemClock.uptimeMillis()
         waitFrom = now
         notBefore = now + min
-        lastChange = now
+        // 用户刚点的翻译：画面多半本来就停着，不用再等满 QUIET_MS
+        lastChange = if (forced && min > 0) now + min - QUIET_MS else now
         base = null
         val g = gen
         capturer.watch { s -> main.post { if (g == gen) sampled(s) } }
@@ -235,7 +286,8 @@ class LiveHost(
     private fun sampled(s: Sample) {
         if (state == State.SHOWING) return follow(s)
         val b = base
-        if (b == null || s.changed(b, statusBar(), own()) > MOVE) {
+        if (b == null) base = s
+        else if (s.changed(b, statusBar(), own()) > MOVE) {
             base = s
             lastChange = SystemClock.uptimeMillis()
         }
@@ -246,14 +298,14 @@ class LiveHost(
             if (state != State.WAITING || panel || typing) return
             val now = SystemClock.uptimeMillis()
             // 自己的界面开着：等离开再说
-            if (SettingsActivity.visible) {
+            if (SettingsActivity.visible && !forced) {
                 waitFrom = now
                 lastChange = now
                 main.postDelayed(this, 300)
                 return
             }
             val ready = max(notBefore, lastChange + QUIET_MS)
-            restless = now < ready && now - waitFrom > ENDLESS_MS
+            restless = now < ready && now - waitFrom > if (forced) HURRY_MS else ENDLESS_MS
             if (now >= ready || restless) translate() else main.postDelayed(this, (ready - now).coerceAtMost(200))
         }
     }
@@ -300,6 +352,7 @@ class LiveHost(
             textJob = text
             imageJob = image
             base = first
+            latest = null
             overlay().bridge.emit("open", message().put("frame", JSONObject().put("id", f.id).put("w", f.width).put("h", f.height).put("content", rect(f.content))))
             // 识别、翻译的时候页面又变了：这一轮作废
             if (!restless && redo < MAX_REDO) {
@@ -321,16 +374,39 @@ class LiveHost(
 
     private fun failed(message: String) {
         capturer.unwatch()
-        bubble.mode = BubbleView.Mode.ERROR
-        say("$message · 点这里重试", 8000, HintChip.Tone.WARN) { refresh() }
+        trouble(message, "点这里重试") { refresh() }
     }
+
+    /** 出错了：悬浮球上一个叹号，旁边说明原因、点它做什么 */
+    private fun trouble(message: String, label: String, action: () -> Unit) {
+        bubble.mode = BubbleView.Mode.ERROR
+        fix = action
+        // 自动翻译时同样的错误只说一次，之后只留叹号
+        if (forced || message != lastTrouble) say(message, 8000, label, action)
+        lastTrouble = message
+    }
+
+    private var lastTrouble = ""
 
     // ------------------------------------------------------------ 译文出来以后页面又变了
     private var shifted = false
+    private var latest: Sample? = null
+
+    /** 网页蒙在整页上的一层（见 see-through.ts）：占多少、什么颜色；正在蒙上或撤掉时先不比较 */
+    private var veil = 0f
+    private var veilTone = 0
+    private var fading = false
+
+    /** 手动时译文已经出来了 */
+    private val settled get() = !auto && bubble.mode != BubbleView.Mode.WORKING
 
     private fun follow(s: Sample) {
+        latest = s
+        // 键盘、系统导航条在译文窗口上面，没有蒙上那一层
+        if (fading || keyboard) return
         val b = base ?: return
-        val now = s.changed(b, statusBar(), own() + cover) > SHIFT
+        // 译文出来以后：弹出一条通知这样的小变化不用收起
+        val now = s.changed(b, statusBar(), own() + cover + navBar(), veil, veilTone) > if (settled) TURNED else SHIFT
         if (now == shifted) return
         shifted = now
         main.removeCallbacks(confirmShift)
@@ -338,10 +414,21 @@ class LiveHost(
         if (now) main.postDelayed(confirmShift, SHIFT_MS)
     }
 
+    private fun veiled(a: JSONObject) {
+        fading = a.optBoolean("moving")
+        shifted = false
+        main.removeCallbacks(confirmShift)
+        if (fading) return
+        veil = a.optDouble("amount", 0.0).toFloat()
+        veilTone = a.optInt("tone")
+        latest?.let { follow(it) }
+    }
+
     private val confirmShift = Runnable {
         if (state != State.SHOWING || panel || typing) return@Runnable
-        redo++
         dbg("page changed, redo $redo")
+        if (settled) return@Runnable rest()
+        redo++
         moving(0)
     }
 
@@ -393,7 +480,7 @@ class LiveHost(
             State.WAITING -> moving(QUIET_MS)
             else -> {
                 overlay?.conceal(pauseWeb = true)
-                scheduleRelease()
+                scheduleRelease(if (state == State.IDLE) IDLE_WARM_MS else WARM_MS)
             }
         }
         owner.panelClosed()
@@ -428,10 +515,8 @@ class LiveHost(
         keyboard = open
         if (!active || panel) return
         dbg("keyboard $open")
-        if (open) {
-            reset(State.WAITING)
-            bubble.mode = BubbleView.Mode.READY
-        } else moving(QUIET_MS)
+        // 键盘本来就开着时点了悬浮球：照常翻译（去碰输入框会先收到触摸，那时 forced 已经清掉）
+        if (open) { if (!forced) rest() } else if (auto) moving(QUIET_MS)
     }
 
     private fun showBubble() {
@@ -442,18 +527,41 @@ class LiveHost(
         if (!panel) bubble.show()
     }
 
-    /** 悬浮球旁边的一句话；ms = 0：一直留到下一句；action：点它做什么（默认只是收起） */
-    private fun say(text: String, ms: Long, tone: HintChip.Tone = HintChip.Tone.NORMAL, action: () -> Unit = {}) {
+    /** 悬浮球旁边的气泡；label：最后一行，说明点它会怎样；action：点它做什么（默认只是收起） */
+    private fun say(text: String, ms: Long, label: String? = null, action: () -> Unit = {}) {
         if (panel || !bubble.attached) return
-        chip.show(text, bubble.orbRect(), bubble.side, tone, ms) {
+        chip.show(text, label, bubble.orbRect(), bubble.side, ms) {
             chip.hide()
             owner.used()
             action()
         }
     }
 
+    /** 操作引导：同一件事只说一次（设置里可以关掉；重新打开时从头再说一遍）。返回这次说没说 */
+    private fun guide(id: String, text: String): Boolean {
+        if (panel || !bubble.attached || !app.settings.bool("guide")) return false
+        val seen = app.settings.str("guideSeen").split(',').filter { it.isNotEmpty() }
+        if (id in seen) return false
+        app.settings.update(JSONObject().put("guideSeen", (seen + id).joinToString(",")))
+        say(text, GUIDE_MS, "知道了")
+        return true
+    }
+
+    private fun guideAuto() = guide("auto", "自动翻译已打开\n照常滑动，停下来就翻译；点悬浮球可以暂停")
+
+    /** 锁着屏时说了也看不见，等解锁 */
+    private fun guideLost() {
+        val locked = ctx.getSystemService(KeyguardManager::class.java).isKeyguardLocked || !ctx.getSystemService(PowerManager::class.java).isInteractive
+        if (!locked) guide("lost", "锁屏后系统会停止录屏\n悬浮球变灰时，点一下重新开启")
+    }
+
     /** 自己画在屏幕上的东西（悬浮球、旁边的提示）：识别时抹掉，判断画面变化时不算 */
     private fun own(): List<Rect> = listOf(bubble.bounds(), chip.bounds())
+
+    private fun navBar(): Rect {
+        val size = Screen.size(ctx)
+        return Rect(0, size.y - Screen.navBottom(ctx), size.x, size.y)
+    }
 
     private fun statusBar() = Screen.content(ctx, 1, Screen.size(ctx).y).top
 
@@ -466,16 +574,16 @@ class LiveHost(
         screen = now
         chip.hide()
         bubble.place(app.settings.str("bubbleSide"), app.settings.num("bubbleY"))
-        if (active) moving(TOUCH_MS)
+        if (active) if (auto) moving(TOUCH_MS) else rest()
     }
 
     // ------------------------------------------------------------ 释放
     private val releaseTask = Runnable { release() }
     private val closeOcr = Runnable { app.worker.execute { app.ocr.close() } }
 
-    private fun scheduleRelease() {
+    private fun scheduleRelease(after: Long) {
         main.removeCallbacks(releaseTask)
-        main.postDelayed(releaseTask, WARM_MS)
+        main.postDelayed(releaseTask, after)
     }
 
     /** 释放网页和 OCR 模型（下次用时重新载入） */
@@ -490,22 +598,20 @@ class LiveHost(
 
     private val screenState = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            // 锁屏会让系统收回录屏授权：解锁后说一声
+            // 锁屏会让系统收回录屏授权：第一次遇到时，解锁后说明一下
             if (intent.action == Intent.ACTION_USER_PRESENT) {
-                if (state == State.OFF && !panel) remindLost()
+                if (state == State.OFF) guideLost()
                 return
             }
-            // 关屏：译文作废，释放内存；亮屏后碰一下屏幕再接着翻译
+            // 关屏：译文作废，释放内存
             if (panel) panelClosed()
-            if (active) {
-                reset(State.WAITING)
-                bubble.mode = BubbleView.Mode.READY
-            }
+            if (active) rest()
             release()
         }
     }
 
     init {
+        bubble.auto = auto
         bubble.place(app.settings.str("bubbleSide"), app.settings.num("bubbleY"))
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_USER_PRESENT) }
         // 解锁广播由系统界面（另一个 uid）发出，不导出就收不到；这两个都是受保护的广播，别的应用发不了
@@ -581,6 +687,11 @@ class LiveHost(
                 if (state == State.SHOWING && a.optInt("frame") == FrameStore.current?.id) progress(a)
                 reply.ok()
             }
+            /** 整页开始蒙上（或撤掉）一层，以及蒙好以后的样子 */
+            "veil" -> {
+                if (state == State.SHOWING && a.optInt("frame") == FrameStore.current?.id) veiled(a)
+                reply.ok()
+            }
             "panel" -> {
                 if (a.optBoolean("open")) panelShown(a.optBoolean("orb")) else panelClosed()
                 reply.ok()
@@ -591,7 +702,7 @@ class LiveHost(
                 reply.ok()
             }
             "say" -> {
-                say(a.optString("text"), 1800, HintChip.Tone.OK)
+                say(a.optString("text"), 1500)
                 reply.ok()
             }
             "refresh" -> {
@@ -612,51 +723,38 @@ class LiveHost(
         }
     }
 
-    /** 识别、翻译的进度，显示在悬浮球上 */
+    /** 识别、翻译的进度，只显示在悬浮球上 */
     private fun progress(a: JSONObject) {
         val total = a.optInt("total")
         val done = a.optInt("done")
         when (a.optString("phase")) {
-            "ocr" -> say("识别文字…", 0)
-            "translating" -> {
-                bubble.progress = if (total > 0) (done.toFloat() / total).coerceAtLeast(0.04f) else 0f
-                say(if (total > 0) "翻译中 $done/$total" else "翻译中…", 0)
-            }
+            "translating" -> bubble.progress = if (total > 0) (done.toFloat() / total).coerceAtLeast(0.04f) else 0f
             "done" -> {
                 bubble.mode = BubbleView.Mode.DONE
-                when {
-                    // 前几次说明怎么用；聊天页面提示可以直接回复
-                    tip() -> say("译好了\n直接往下滑，停下来会自动翻译新内容", 5000, HintChip.Tone.OK)
-                    a.optBoolean("chat") -> say("译好了 · 点这里用${a.optString("mine")}回复", 5000, HintChip.Tone.OK) { openPanel("reply") }
-                    else -> say("译好了", 1400, HintChip.Tone.OK)
-                }
+                bubble.chat = a.optBoolean("chat")
+                lastTrouble = ""
+                val said = if (auto) guideAuto() else guide("done", "看完碰一下屏幕，译文就收起\n再点悬浮球也可以")
+                if (!said && bubble.chat) guide("reply", "这一屏是聊天\n长按悬浮球，用${a.optString("mine")}写回复，自动译成对方的语言")
             }
-            // 没有要翻译的：轻轻说一声
+            // 没有要翻译的：用户点的才说一声
             "none" -> {
-                bubble.mode = BubbleView.Mode.READY
-                say(a.optString("message"), 1500)
+                val asked = forced
+                if (auto) bubble.mode = BubbleView.Mode.READY else rest()
+                if (asked) say(a.optString("message"), 1500)
             }
             "error" -> {
-                bubble.mode = BubbleView.Mode.ERROR
-                val config = a.optString("code") == "config" || a.optString("code") == "auth"
-                say(a.optString("message") + if (config) "\n点这里去设置" else "\n点这里重试", 8000, HintChip.Tone.WARN) {
-                    if (config) openApp() else refresh()
-                }
+                val code = a.optString("code")
+                if (code == "config" || code == "auth") trouble(a.optString("message"), "点这里去设置") { openApp() }
+                else trouble(a.optString("message"), "点这里重试") { refresh() }
             }
         }
     }
 
-    /** 打开应用界面；译文先收起，等从应用里出来再接着翻译 */
+    /** 打开应用界面；译文先收起，自动翻译等从应用里出来再接着 */
     private fun openApp() {
-        if (active) moving(1200)
+        forced = false
+        if (active) if (auto) moving(1200) else rest()
         owner.openApp()
-    }
-
-    /** 前三次翻译完成时说明用法 */
-    private fun tip(): Boolean {
-        val n = app.settings.num("liveTips").let { if (it.isNaN()) 0 else it.toInt() }
-        if (n < 3) app.settings.update(JSONObject().put("liveTips", n + 1))
-        return n < 3
     }
 
     private fun dbg(msg: String) {
@@ -667,14 +765,18 @@ class LiveHost(
         /** 手指碰了屏幕后至少等这么久（一次滑动、点按的反应时间） */
         private const val TOUCH_MS = 600L
 
-        /** 主动开始时至少等这么久（授权框、通知栏收起） */
-        private const val START_MS = 350L
+        /** 主动开始时至少等这么久（授权框、通知栏、菜单收起）；直接点悬浮球时没有东西要收起 */
+        private const val START_MS = 400L
+        private const val TAP_MS = 250L
 
         /** 画面这么久没有明显变化就算停稳 */
         private const val QUIET_MS = 400L
 
         /** 一直停不下来（视频、动画）时最多等这么久 */
         private const val ENDLESS_MS = 5000L
+
+        /** 用户点了翻译时不多等：视频上也很快就截 */
+        private const val HURRY_MS = 1500L
 
         /** 变了的点超过这个比例算画面在动（光标闪烁、小图标转圈不算） */
         private const val MOVE = 0.012f
@@ -683,13 +785,20 @@ class LiveHost(
         private const val SHIFT = 0.04f
         private const val SHIFT_MS = 180L
 
+        /** 手动翻译的译文出来后，变了这么多才算换了页面 */
+        private const val TURNED = 0.25f
+
         /** 触摸后这么久以内页面再变就重新翻译，每次触摸至多 [MAX_REDO] 次 */
         private const val FOLLOW_MS = 8000L
         private const val MIN_FOLLOW_MS = 2500L
         private const val MAX_REDO = 2
 
-        /** 网页和 OCR 模型用完后再留这么久 */
+        /** 操作引导显示多久 */
+        private const val GUIDE_MS = 7000L
+
+        /** 网页和 OCR 模型用完后再留这么久；手动时隔一阵点一下，网页多留一会 */
         private const val WARM_MS = 3 * 60_000L
+        private const val IDLE_WARM_MS = 10 * 60_000L
 
         private fun rect(r: Rect) = JSONObject().put("x", r.left).put("y", r.top).put("w", r.width()).put("h", r.height())
 

@@ -3,7 +3,7 @@ import type { BlockColors, OcrLine, Rect, TranslatedBlock } from '@shared/types'
 import { Skeletons, TextBlock } from '@renderer/components/TranslationLayer'
 import { isRtl } from '@renderer/lib/fit'
 import { layoutBlocksIncremental, type IncrementalLayoutState, type Layout } from '@renderer/lib/layout'
-import { coverColor, fillPixels, inkColor, isFlat, joinRows, parseHex, toHex, type Fill, type PixelRect, type Rgb } from './see-through'
+import { cornerColors, coverColor, fillPixels, inkPaint, isFlat, joinRows, parseHex, readable, toHex, veiled, type Corners, type Fill, type Ink, type PixelRect, type Rgb, type Veil } from './see-through'
 
 // 盖在实时屏幕上的译文：只画译文那几块（底色 + 文字），其余地方完全透明，下面的应用照常显示、照常滑动。
 // 排版与桌面版相同（layout.ts）；底色按半透明窗口做补偿（see-through.ts）画在一张画布上，文字用 DOM。
@@ -27,6 +27,8 @@ interface Props {
   scale: number
   /** 窗口的不透明度 */
   alpha: number
+  /** 蒙在整页上的一层（由 MobileOverlay 画），译文的底色、文字跟着变 */
+  veil: Veil
   targetLang: string
   pending: Set<number> | null
   /** 这次会画到的地方（屏幕物理像素），在画出来之前调用 */
@@ -35,10 +37,11 @@ interface Props {
 
 interface Painted {
   L: Layout
-  fills: { fill: Fill; color: Rgb }[]
+  fills: { fill: Fill; color: Rgb | Corners }[]
+  blend: Ink['blend']
 }
 
-export const LiveLayer = memo(function LiveLayer({ frame, lines, blocks, colors, scale, alpha, targetLang, pending, onCover }: Props) {
+export const LiveLayer = memo(function LiveLayer({ frame, lines, blocks, colors, scale, alpha, veil, targetLang, pending, onCover }: Props) {
   const { content, px } = frame
   const canvas = useRef<HTMLCanvasElement>(null)
   const inc = useRef<IncrementalLayoutState | null>(null)
@@ -48,18 +51,41 @@ export const LiveLayer = memo(function LiveLayer({ frame, lines, blocks, colors,
     return r.layouts
   }, [blocks, lines, colors, scale, content, targetLang])
 
-  // 每段只算一次颜色：译文一段段流式到达，前面的不用重算
-  const cache = useRef({ frame, alpha, map: new WeakMap<Layout, Painted>() })
-  if (cache.current.frame !== frame || cache.current.alpha !== alpha) cache.current = { frame, alpha, map: new WeakMap() }
-  const painted = useMemo(
+  // 原文在按钮、标题栏里居中，译文短一些时也居中，不留在左边
+  const single = useMemo(() => new Map(blocks.filter((b) => b.lineIds.length === 1).map((b) => [b.key, b.lineIds[0]])), [blocks])
+  const centred = useRef(new WeakMap<Layout, Layout>())
+  const placed = useMemo(
     () =>
       layouts.map((L) => {
+        let c = centred.current.get(L)
+        if (c) return c
+        c = L
+        const texts = L.pieces.filter((p) => p.text)
+        const q = texts[0]
+        const line = texts.length === 1 && lines.find((l) => l.id === single.get(L.key))
+        if (line && L.align === 'left' && !q.vertical && !q.sideways && q.w <= line.box.w / scale && isCentred(frame, line.box, colors[line.id]?.bg)) {
+          const x = line.box.x / scale
+          const w = line.box.w / scale
+          c = { ...L, align: 'center', pieces: [{ ...q, x, w }], box: { ...L.box, x, w } }
+        }
+        centred.current.set(L, c)
+        return c
+      }),
+    [layouts, single, lines, colors, frame, scale]
+  )
+
+  // 每段只算一次颜色：译文一段段流式到达，前面的不用重算
+  const cache = useRef({ frame, alpha, veil, map: new WeakMap<Layout, Painted>() })
+  if (cache.current.frame !== frame || cache.current.alpha !== alpha || cache.current.veil !== veil) cache.current = { frame, alpha, veil, map: new WeakMap() }
+  const painted = useMemo(
+    () =>
+      placed.map((L) => {
         const map = cache.current.map
         let p = map.get(L)
-        if (!p) map.set(L, (p = paint(L, frame, scale, alpha)))
+        if (!p) map.set(L, (p = paint(L, frame, scale, alpha, veil)))
         return p
       }),
-    [layouts, frame, scale, alpha]
+    [placed, frame, scale, alpha, veil]
   )
 
   // 先告诉原生会画到哪里，再画：原生据此分辨「页面变了」和「译文出来了」
@@ -110,15 +136,37 @@ export const LiveLayer = memo(function LiveLayer({ frame, lines, blocks, colors,
     <div className="m-layer" style={{ left: content.x / scale, top: content.y / scale, width: content.w / scale, height: content.h / scale }}>
       <canvas ref={canvas} className="m-patches" style={{ width: content.w / scale, height: content.h / scale }} />
       <Skeletons lines={lines} pending={pending} scale={scale} />
-      {painted.map(({ L }) => (
-        <TextBlock key={L.key} L={L} peek={false} delay={0} rtl={rtl} isHover={false} />
+      {painted.map(({ L, blend }) => (
+        <div key={L.key} style={{ mixBlendMode: blend }}>
+          <TextBlock L={L} peek={false} delay={0} rtl={rtl} isHover={false} />
+        </div>
       ))}
     </div>
   )
 })
 
-/** 算出一段译文每块底色的位置、颜色，以及文字颜色 */
-function paint(L: Layout, frame: LiveFrame, scale: number, alpha: number): Painted {
+/** 这行字两边离按钮（或屏幕）边缘一样远：往两边走，直到颜色和底色不一样 */
+function isCentred({ px, w: W, h: H, content }: LiveFrame, box: Rect, bg?: string) {
+  if (!bg) return false
+  const b = parseHex(bg)
+  const y = Math.min(H - 1, Math.round(content.y + box.y + box.h / 2))
+  const walk = (x: number, step: number) => {
+    let n = 0
+    for (; x >= 0 && x < W; x += step, n++) {
+      const i = (y * W + x) * 4
+      if (Math.abs(px[i] - b[0]) + Math.abs(px[i + 1] - b[1]) + Math.abs(px[i + 2] - b[2]) > 48) break
+    }
+    return n
+  }
+  const pad = Math.round(box.h * 0.25)
+  const l = walk(Math.round(content.x + box.x) - pad, -1)
+  const r = walk(Math.round(content.x + box.x + box.w) + pad, 1)
+  // 左对齐、几乎占满一行的文字两边也差不多，所以两边都要空出一截
+  return Math.min(l, r) > Math.max(box.h * 0.6, box.w * 0.15) && Math.abs(l - r) < Math.max(box.h * 0.6, (l + r) * 0.08)
+}
+
+/** 算出一段译文每块底色的位置、颜色，以及文字的颜色、叠法 */
+function paint(L: Layout, frame: LiveFrame, scale: number, alpha: number, veil: Veil): Painted {
   const { content, px } = frame
   // 同一段里底色相同（或只差一点点，多半是取样误差）的行放在一起算，整段的底色才一致
   const groups: { bg: Rgb; rows: PixelRect[] }[] = []
@@ -134,12 +182,18 @@ function paint(L: Layout, frame: LiveFrame, scale: number, alpha: number): Paint
     else groups.push({ bg, rows: [{ x, y, w, h }] })
   }
   const fills: Painted['fills'] = []
-  let fg = L.fg
+  let ink: Ink = { color: parseHex(L.fg), blend: 'normal' }
   for (const { bg, rows } of groups) {
-    const color = coverColor(px, frame.w, frame.h, rows, bg, alpha)
-    if (!fills.length) fg = toHex(inkColor(parseHex(L.fg), bg, color, alpha))
+    const cover = (c: Rgb) => coverColor(px, frame.w, frame.h, rows, veiled(c, veil), alpha)
+    const color = cover(bg)
+    if (!fills.length) ink = inkPaint(cover(readable(parseHex(L.fg), bg)), color, bg, alpha)
     const radius = Math.min(Math.round(5 * scale), Math.floor(rows[0].h / 4))
-    for (const fill of joinRows(rows, radius, (r) => isFlat(px, frame.w, frame.h, r, bg))) fills.push({ fill, color })
+    for (const fill of joinRows(rows, radius, (r) => isFlat(px, frame.w, frame.h, r, bg))) {
+      const corners = cornerColors(px, frame.w, frame.h, fill, bg)
+      // 底色做不到和周围一样时（深色按钮上的白字）边缘也柔和过渡；和别的行拼在一起的不行，中间会露出缝
+      const off = color.some((v, i) => Math.abs(v - veiled(bg, veil)[i]) > 3) && fill.round.every((r) => r > 0)
+      fills.push({ fill, color: corners ? (corners.map(cover) as Corners) : off ? [color, color, color, color] : color })
+    }
   }
-  return { L: fg === L.fg ? L : { ...L, fg }, fills }
+  return { L: { ...L, fg: toHex(ink.color) }, fills, blend: ink.blend }
 }
